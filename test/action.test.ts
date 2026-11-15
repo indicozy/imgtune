@@ -188,9 +188,10 @@ describe("action.yml diff mode: which steps run in which mode", () => {
     expect(stepIf("Scan")).toBe("inputs.mode != 'diff'");
   });
 
-  it("runs the base walk and the diff scan on a pull request in diff mode", () => {
-    expect(stepIf("Find the base scan (pull request)")).toBe("inputs.mode == 'diff' && github.event_name == 'pull_request'");
-    expect(stepIf("Diff scan (pull request)")).toBe("inputs.mode == 'diff' && github.event_name == 'pull_request'");
+  it("runs the base walk and the diff scan on a pull request, or a deployment_status (Vercel previews), in diff mode", () => {
+    const condition = "inputs.mode == 'diff' && (github.event_name == 'pull_request' || github.event_name == 'deployment_status')";
+    expect(stepIf("Find the base scan (pull request)")).toBe(condition);
+    expect(stepIf("Diff scan (pull request)")).toBe(condition);
   });
 
   it("runs the push steps only on a push to the default branch in diff mode", () => {

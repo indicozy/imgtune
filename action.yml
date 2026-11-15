@@ -145,7 +145,7 @@ runs:
     # commits back). Without one the diff runs with no base: touched and untouched findings only.
     - name: Find the base scan (pull request)
       id: base
-      if: inputs.mode == 'diff' && github.event_name == 'pull_request'
+      if: inputs.mode == 'diff' && (github.event_name == 'pull_request' || github.event_name == 'deployment_status')
       shell: bash
       env:
         IMGTUNE_BASE_REF: ${{ inputs.base || github.base_ref }}
@@ -155,6 +155,7 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
       run: |
         mkdir -p "$IMGTUNE_RESULTS"
+        if [ -z "$IMGTUNE_BASE_REF" ]; then echo "::error::set base: this event has no base branch (a deployment_status event needs it)"; exit 2; fi
         git fetch --no-tags --quiet origin "$IMGTUNE_BASE_REF"
         merge_base=$(git merge-base FETCH_HEAD HEAD || true)
         if [ -z "$merge_base" ]; then echo "::error::no merge base with $IMGTUNE_BASE_REF: set actions/checkout fetch-depth: 0"; exit 2; fi
@@ -170,7 +171,7 @@ runs:
 
     - name: Diff scan (pull request)
       id: diff-scan
-      if: inputs.mode == 'diff' && github.event_name == 'pull_request'
+      if: inputs.mode == 'diff' && (github.event_name == 'pull_request' || github.event_name == 'deployment_status')
       shell: bash
       env:
         IMGTUNE_TARGET: ${{ steps.dev.outputs.origin || inputs.urls }}
