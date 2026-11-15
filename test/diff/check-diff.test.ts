@@ -115,6 +115,14 @@ describe("imgtune check with a diff, end to end (browser stubbed)", () => {
     expect(manifest.diff.siteWide).toEqual([{ file: "package.json", reason: "package.json" }]);
   });
 
+  it("writes the diff's hint lines into the run folder, for hints --diff", async () => {
+    const { hintsDiffCommand } = await import("../../src/diff/pages-command.js");
+    const out = await hintsDiffCommand(["--diff", join(repo, "out-1")], repo);
+    expect(out.exitCode).toBe(0);
+    expect(await readFile(join(repo, "out-1", "diff-hints.txt"), "utf8")).toBe(out.output);
+    await expect(hintsDiffCommand(["--diff", join(repo, "no-such-run")], repo)).rejects.toThrow("has no diff");
+  });
+
   it("refuses --since with --changed-files before any scan", async () => {
     await expect(checkCommand(["--urls-from", "sitemap.xml", "--since", "main", "--changed-files", "changed.txt"], repo, () => {})).rejects.toThrow(
       "--since and --changed-files cannot be used together",
