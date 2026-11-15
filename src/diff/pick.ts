@@ -313,10 +313,11 @@ export async function pickPages(input: PickInput): Promise<PickResult> {
     }
     for (const hit of mapped.hits) addPage(hit.url, hit.reason);
 
-    if (unresolvedFiles.has(path)) unmapped.push({ file: path, why: "unresolved import" });
+    // Listed only when no picker mapped the file, once: an unresolved (alias) import is then its reason.
     if (mapped.hits.length === 0) {
       let why: UnmappedWhy;
-      if (mapped.dynamic) why = "dynamic route, no known URL";
+      if (unresolvedFiles.has(path)) why = "unresolved import";
+      else if (mapped.dynamic) why = "dynamic route, no known URL";
       else if (SCRIPT_FILE.test(path) && isServerOnly(path, await readOrUndefined(readFile, path))) why = "not a page file";
       else if (API_FILE.test(path) || ROUTE_HANDLER.test(path) || !FRONT_END_FILE.test(path)) why = "not a page file";
       else why = "no page";

@@ -33,6 +33,7 @@
   `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
 - Asset references: a public/ file a page loads is traced to the pages that load it, through the base scan or, without a base,
   through every text file that names its path (binary files are not read).
+- The diff pick lists a changed file as "unresolved import" only when no picker mapped it, once. A file the index or the import graph maps is no longer listed for an alias import it could not resolve.
 - Opt-in checks. `--checks <list>` turns on the checks that are off by default: `audio`, `vector`, or `all` (a comma list,
   case-insensitive). It is accepted by `scan`, `check`, `audit` and `run`, and the composite action takes it as the input
   `checks`. An unknown or empty name is an error that lists the valid names; the scan never runs with fewer checks than asked.
