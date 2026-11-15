@@ -2,6 +2,7 @@
 // run, so they run once after all pages (here), and their findings are merged into each page's resources. Also the text lines
 // of the JavaScript and CSS section, and the merge of a page's resource findings with these.
 
+import { EMBED_VENDORS, hostOfVendor } from "../embeds.js";
 import { findingTier, resourceTotalsLine } from "../resources/report.js";
 import type { ResourceFinding } from "../resources/types.js";
 import { jsCssFindings, JS_TEXT_ROWS, type PageJsCss } from "./findings.js";
@@ -10,9 +11,68 @@ import type { PageJsCssInput } from "./page-input.js";
 /** Whether a finding is a JavaScript or CSS one (its own section in the text output). */
 export const isJsCss = (finding: ResourceFinding): boolean => finding.kind === "js" || finding.kind === "css";
 
-/** A page's resource findings with the JavaScript and CSS ones added, in the resource order (the tier, then the saving). */
+/**
+ * The JavaScript and CSS lines that a loading finding of the page already claims: an embed-no-embed finding (the loader and
+ * the vendor's frames, see loading.ts) and an unused preload of a script or stylesheet (its whole file). Those lines claim
+ * nothing more: the loading line counts the file's bytes once.
+ */
+export function withoutLoadingClaims(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
+  const embeds = existing.filter((f) => f.details?.check === "embed-no-embed");
+  const preloads = existing.filter((f) => f.details?.check === "unused-preload" && f.savedBytes > 0 && (f.details.as === "script" || f.details.as === "style"));
+  if (embeds.length === 0 && preloads.length === 0) return added;
+  return added.map((f) => {
+    if (f.savedBytes === 0 || !isJsCss(f)) return f;
+    if (preloads.some((p) => p.url === f.url)) return { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "preload" } };
+    const embed = embeds.find((e) => {
+      if (e.url === f.url) return true;
+      const vendor = EMBED_VENDORS.find((v) => v.vendor === e.details?.vendor);
+      return vendor !== undefined && hostOfVendor(f.url, vendor);
+    });
+    return embed === undefined ? f : { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "embed" } };
+  });
+}
+
+/**
+ * A page's resource findings with the JavaScript and CSS ones added, in the resource order (the tier, then the saving). A
+ * JavaScript or CSS line never claims the bytes of an embed-no-embed finding (see withoutEmbedClaims).
+ */
 export function mergeResources(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
-  return [...existing, ...added].sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+  // A script that ran (its coverage shows used bytes) is not an unused preload of that file.
+  const ran = new Set(added.filter((f) => isJsCss(f) && (f.details?.usedBytes as number | undefined ?? 0) > 0).map((f) => f.url));
+  const kept = existing.map((f) =>
+    f.kind === "loading" && f.details?.check === "unused-preload" && f.savedBytes > 0 && ran.has(f.url) ? { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "executed" } } : f,
+  );
+  const merged = capClaimsPerFile([...kept, ...withoutLoadingClaims(kept, added)]);
+  return merged.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+}
+
+/** The priority of a claim on a file: a loading finding first, then the JavaScript and CSS lines, then the other kinds. */
+const claimRank = (f: ResourceFinding): number => (f.kind === "loading" ? 0 : isJsCss(f) ? 1 : f.kind === "font" ? 2 : f.kind === "compression" ? 4 : 3);
+
+/**
+ * One claim per byte across the kinds: the claims on one file add up to at most the file's bytes. They are taken in priority
+ * order (claimRank), each one capped at what the file has left; a claim cut to 0 keeps its finding with savedBytes 0.
+ */
+export function capClaimsPerFile(findings: ResourceFinding[]): ResourceFinding[] {
+  const byUrl = new Map<string, ResourceFinding[]>();
+  for (const f of findings) {
+    if (f.url === undefined || f.savedBytes <= 0) continue;
+    byUrl.set(f.url, [...(byUrl.get(f.url) ?? []), f]);
+  }
+  const capped = new Map<ResourceFinding, number>();
+  for (const claims of byUrl.values()) {
+    // Two claims of one kind on one URL are one file's own lines (the inline blocks of a page share its URL, and each
+    // block is already sized to its share), so the cap is across kinds only.
+    if (claims.length < 2 || new Set(claims.map((f) => f.kind)).size < 2) continue;
+    const size = Math.max(...claims.map((f) => f.bytes));
+    let left = size;
+    for (const f of [...claims].sort((a, b) => claimRank(a) - claimRank(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id))) {
+      const saved = Math.min(f.savedBytes, Math.max(0, left));
+      left -= saved;
+      if (saved < f.savedBytes) capped.set(f, saved);
+    }
+  }
+  return findings.map((f) => (capped.has(f) ? { ...f, savedBytes: capped.get(f) ?? 0 } : f));
 }
 
 /** The page inputs with their route types. The route type of a page is the run's grouping of its URL (routes.ts). */

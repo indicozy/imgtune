@@ -91,9 +91,10 @@ function fileFinding(c: ChunkInput, unusedShare: number): ResourceFinding {
 }
 
 /** The minify finding of one file: the estimated saving applied to its transfer bytes. */
-function minifyFinding(c: ChunkInput, verdict: MinifyVerdict): ResourceFinding {
+function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare = 0): ResourceFinding {
   const file = fileOf(c.url);
-  const saved = verdict.savedShare * c.transferBytes;
+  // The minify saving is of the bytes the unused line does not claim, so a file's two lines add up to at most its bytes.
+  const saved = verdict.savedShare * c.transferBytes * (1 - claimedShare);
   return {
     id: `${c.kind}:minify:${hash(c.url)}`,
     kind: c.kind,
@@ -212,26 +213,36 @@ function duplicateFinding(d: ReturnType<typeof duplicatePackages>[number], ratio
  */
 export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindings[]> {
   const perPage: ResourceFinding[][] = pages.map(() => []);
+  // Site-wide: the items of every page, and the ones flagged unused on every page. A flagged item claims all of its bytes
+  // once (the everywhere line below), so its per-file line and its minify line claim nothing more.
+  const itemsPerPage = pages.map((page) => itemsOf(page));
+  const everywhere = unusedEverywhere(pages.map((page, i) => ({ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) })));
+  const flaggedKeys = new Set(everywhere.map((f) => f.key));
   for (let i = 0; i < pages.length; i++) {
+    const keyOf = new Map(itemsPerPage[i].map((item) => [item.url, item.key]));
     for (const c of pages[i].chunks) {
-      if (c.totalBytes > 0) {
+      const flagged = flaggedKeys.has(keyOf.get(c.url) ?? c.url);
+      // The share of the file's bytes already claimed by its file line (the minify line claims the rest).
+      let claimedShare = flagged ? 1 : 0;
+      if (c.totalBytes > 0 && !flagged) {
         const unusedShare = (c.totalBytes - c.usedBytes) / c.totalBytes;
-        if (unusedShare >= FILE_UNUSED_MIN) perPage[i].push(fileFinding(c, unusedShare));
+        if (unusedShare >= FILE_UNUSED_MIN) {
+          perPage[i].push(fileFinding(c, unusedShare));
+          claimedShare = unusedShare;
+        }
       }
-      if (c.minify !== undefined) perPage[i].push(minifyFinding(c, c.minify));
+      if (c.minify !== undefined && claimedShare < 1) perPage[i].push(minifyFinding(c, c.minify, claimedShare));
     }
   }
 
   neverRunFindings(pages, perPage);
 
-  // Site-wide: the vendor table over every page, for the pages count of each vendor; and the files every page loads.
+  // Site-wide: the vendor table over every page, for the pages count of each vendor.
   const scripts = pages.flatMap((page) =>
     page.chunks.filter((c) => c.kind === "js").map((c) => ({ url: c.url, bytes: c.transferBytes, usedBytes: usedOf(c), pageUrl: page.pageUrl })),
   );
   const sitePages = new Set(pages.map((p) => p.pageUrl)).size;
   const vendorPages = new Map(vendorTable(scripts).map((row) => [row.vendor, row.pages]));
-  const itemsPerPage = pages.map((page) => itemsOf(page));
-  const everywhere = unusedEverywhere(pages.map((page, i) => ({ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) })));
 
   pages.forEach((page, i) => {
     const out = perPage[i];
@@ -255,25 +266,6 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
       });
     }
 
-    const urlOf = new Map<string, string>();
-    for (const item of itemsPerPage[i]) urlOf.set(item.key, item.url);
-    for (const row of vendorTable(scripts.filter((s) => s.pageUrl === page.pageUrl))) {
-      const url = urlOf.get(row.vendor);
-      if (url === undefined) continue;
-      const bytes = row.bytesPerView;
-      out.push({
-        id: `js:vendor:${hash(row.vendor)}`,
-        kind: "js",
-        url,
-        bytes,
-        savedBytes: bytes * (1 - row.usedShare),
-        estimate: true,
-        title: `${shown(row.vendor, 60)}: ${kib(bytes)} per view, ${pct(row.usedShare)} used on this page (on ${vendorPages.get(row.vendor) ?? 1} of ${sitePages} pages)`,
-        fix: ["load on interaction or only on pages that use it"],
-        details: { vendor: row.vendor, domain: row.domain, pages: vendorPages.get(row.vendor) ?? 1, usedShare: row.usedShare },
-      });
-    }
-
     for (const flagged of everywhere) {
       const item = itemsPerPage[i].find((x) => x.key === flagged.key);
       if (item === undefined) continue;
@@ -289,12 +281,43 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
         details: { pages: flagged.pages, usedShare: flagged.usedShare },
       });
     }
+
+    // The vendor line claims the unused bytes of its files that no other line claims (the file, minify, duplicate, polyfill
+    // and everywhere lines above), so a vendor's bytes are counted once.
+    const urlOf = new Map<string, string>();
+    for (const item of itemsPerPage[i]) urlOf.set(item.key, item.url);
+    for (const row of vendorTable(scripts.filter((s) => s.pageUrl === page.pageUrl))) {
+      const url = urlOf.get(row.vendor);
+      if (url === undefined) continue;
+      const vendorUrls = new Set(itemsPerPage[i].filter((item) => item.key === row.vendor).map((item) => item.url));
+      const claimed = out.reduce((total, f) => (vendorUrls.has(f.url) ? total + f.savedBytes : total), 0);
+      const bytes = row.bytesPerView;
+      out.push({
+        id: `js:vendor:${hash(row.vendor)}`,
+        kind: "js",
+        url,
+        bytes,
+        savedBytes: Math.max(0, bytes * (1 - row.usedShare) - claimed),
+        estimate: true,
+        title: `${shown(row.vendor, 60)}: ${kib(bytes)} per view, ${pct(row.usedShare)} used on this page (on ${vendorPages.get(row.vendor) ?? 1} of ${sitePages} pages)`,
+        fix: ["load on interaction or only on pages that use it"],
+        details: { vendor: row.vendor, domain: row.domain, pages: vendorPages.get(row.vendor) ?? 1, usedShare: row.usedShare },
+      });
+    }
   });
 
-  return pages.map((page, i) => ({
-    pageUrl: page.pageUrl,
-    findings: perPage[i].map((f) => labelFinding(f, page.pageUrl)).sort((a, b) => b.savedBytes - a.savedBytes || a.id.localeCompare(b.id)),
-  }));
+  // A file line already counts the bytes of its modules: a module's never-runs line claims nothing more.
+  return pages.map((page, i) => {
+    // A file line (its unused share, or the whole file when unused everywhere) claims the file's bytes, and a module's bytes lie in it.
+    const wholeFiles = new Set(perPage[i].filter((f) => f.id.includes(":unused:") || /^(js|css):[^:]+$/.test(f.id)).map((f) => f.url));
+    const findings = perPage[i].map((f) =>
+      f.id.includes(":never:") && wholeFiles.has(f.url) ? { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "file" } } : f,
+    );
+    return {
+      pageUrl: page.pageUrl,
+      findings: findings.map((f) => labelFinding(f, page.pageUrl)).sort((a, b) => b.savedBytes - a.savedBytes || a.id.localeCompare(b.id)),
+    };
+  });
 }
 
 /** The used share of a file's transfer bytes: its used code units over its size (1 for an empty file). */

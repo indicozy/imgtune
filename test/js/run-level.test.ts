@@ -80,7 +80,7 @@ describe("mergeResources", () => {
   const finding = (id: string, savedBytes: number, extra: Partial<ResourceFinding> = {}): ResourceFinding => ({
     id,
     kind: "js",
-    url: APP,
+    url: `${SITE}/${id}.js`,
     bytes: 0,
     savedBytes,
     estimate: false,
@@ -159,5 +159,138 @@ describe("jsCssLinesOf", () => {
     expect(lines[0]).toBe("  JavaScript and CSS");
     expect(lines.filter((l) => l.startsWith("    js: ")).length).toBe(10);
     expect(lines[lines.length - 1]).toBe("    ... 2 more in the JSON (resources)");
+  });
+});
+
+describe("an embed-no-embed claim is counted once", () => {
+  const finding = (over: Partial<ResourceFinding>): ResourceFinding => ({
+    id: "x",
+    kind: "js",
+    url: "https://app.example/app.js",
+    bytes: 1000,
+    savedBytes: 1000,
+    estimate: false,
+    title: "t",
+    fix: ["f"],
+    ...over,
+  });
+
+  it("zeroes the JS lines on the loader's host and keeps the others", () => {
+    const embed = finding({
+      id: "loading:embed:x:1",
+      kind: "loading",
+      url: "https://platform.twitter.com/widgets.js",
+      bytes: 1500,
+      savedBytes: 1500,
+      details: { check: "embed-no-embed", vendor: "x" },
+    });
+    const merged = mergeResources(
+      [embed],
+      [
+        finding({ id: "js:vendor:1", url: "https://platform.twitter.com/widgets.js", bytes: 1000, savedBytes: 800 }),
+        finding({ id: "js:2", url: "https://platform.twitter.com/widget_iframe.html", bytes: 500, savedBytes: 400 }),
+        finding({ id: "js:3", url: "https://app.example/app.js", bytes: 1000, savedBytes: 300 }),
+      ],
+    );
+    const byId = new Map(merged.map((f) => [f.id, f]));
+    expect(byId.get("js:vendor:1")?.savedBytes).toBe(0);
+    expect(byId.get("js:2")?.savedBytes).toBe(0);
+    expect(byId.get("js:3")?.savedBytes).toBe(300);
+    expect(byId.get("loading:embed:x:1")?.savedBytes).toBe(1500);
+  });
+});
+
+describe("one claim per byte: inline blocks, variants of one file, and preloads", () => {
+  const page = `${SITE}/`;
+  const document = (transferBytes: number, bytes: number) => ({
+    url: page,
+    pageUrl: page,
+    viewport: "d",
+    resourceType: "document",
+    contentType: "text/html",
+    bytes,
+    transferBytes,
+    status: 200,
+    thirdParty: false,
+  });
+
+  it("gives each inline block of the page a share of the document's transfer bytes, not the whole document", async () => {
+    const coverage: CoverageRead = {
+      js: [
+        { url: page, text: "x".repeat(4000), functions: [fn(1, 1000)] },
+        { url: page, text: "y".repeat(1000), functions: [fn(1, 100)] },
+      ],
+      css: [],
+    };
+    const input = await pageJsCssInput(page, [{ coverage, resources: [document(2500, 10000)] }], noMap, budgeted);
+    const transfers = input!.chunks.map((c) => c.transferBytes);
+    expect(transfers.reduce((total, t) => total + t, 0)).toBeLessThanOrEqual(2500);
+    for (const t of transfers) expect(t).toBeLessThan(2500);
+  });
+
+  it("keeps one chunk for a stylesheet served in two variants, so its transfer bytes are claimed once", async () => {
+    const css = (length: number) => ({ url: `${SITE}/css2`, text: "c".repeat(length), ranges: [{ start: 0, end: length }] });
+    const coverage: CoverageRead = { js: [], css: [css(600), css(500)] };
+    const input = await pageJsCssInput(page, [{ coverage, resources: [{ ...document(900, 900), url: `${SITE}/css2`, resourceType: "stylesheet" }] }], noMap, budgeted);
+    expect(input!.chunks.filter((c) => c.url === `${SITE}/css2`)).toHaveLength(1);
+  });
+
+  it("zeroes the JavaScript line of a script whose unused preload already claims its whole file", () => {
+    const preload: ResourceFinding = {
+      id: "loading:preload:script:1",
+      kind: "loading",
+      url: `${SITE}/ui.js`,
+      bytes: 1000,
+      savedBytes: 1000,
+      estimate: false,
+      title: "unused preload ui.js",
+      fix: ["move the preload"],
+      details: { check: "unused-preload", as: "script" },
+    };
+    const js: ResourceFinding = { id: "js:1", kind: "js", url: `${SITE}/ui.js`, bytes: 1000, savedBytes: 800, estimate: true, title: "ui.js", fix: ["split"] };
+    const merged = mergeResources([preload], [js]);
+    expect(merged.find((f) => f.id === "js:1")?.savedBytes).toBe(0);
+    expect(merged.find((f) => f.id === "loading:preload:script:1")?.savedBytes).toBe(1000);
+  });
+});
+
+describe("the unused share is applied to the compressed size", () => {
+  it("sizes a file served uncompressed at its compressed size, so its unused line and the compression line add up to the served bytes", async () => {
+    const text = "function a(){return 1}\n".repeat(400);
+    const coverage: CoverageRead = { js: [{ url: APP, text, functions: [fn(1, 100)] }], css: [] };
+    const served = text.length;
+    const input = await pageJsCssInput(`${SITE}/`, [{ coverage, resources: [{ url: APP, pageUrl: `${SITE}/`, viewport: "d", resourceType: "script", contentType: "text/javascript", bytes: served, transferBytes: served, status: 200, thirdParty: false }] }], noMap, budgeted);
+    const chunk = input!.chunks[0];
+    expect(chunk.transferBytes).toBeLessThan(served / 5);
+  });
+});
+
+describe("a file's claims across kinds never exceed its bytes", () => {
+  it("caps the lower-priority claims on a file at what the file has left", () => {
+    const file = `${SITE}/badge.svg`;
+    const preload: ResourceFinding = { id: "loading:preload:image:1", kind: "loading", url: file, bytes: 10804, savedBytes: 10804, estimate: false, title: "preload", fix: ["move"], details: { check: "media-preload" } };
+    const svg: ResourceFinding = { id: "svg:1", kind: "svg", url: file, bytes: 10804, savedBytes: 1673, estimate: false, title: "svgo", fix: ["minify"] };
+    const merged = mergeResources([preload], [svg]);
+    const total = merged.filter((f) => f.url === file).reduce((sum, f) => sum + f.savedBytes, 0);
+    expect(total).toBeLessThanOrEqual(10804);
+    expect(merged.find((f) => f.id === "loading:preload:image:1")?.savedBytes).toBe(10804);
+    expect(merged.find((f) => f.id === "svg:1")?.savedBytes).toBe(0);
+  });
+});
+
+describe("an executed script is not an unused preload, and claims stay within a file", () => {
+  it("zeroes the unused-preload claim on a script whose coverage shows it ran", () => {
+    const preload: ResourceFinding = { id: "loading:preload:script:2", kind: "loading", url: `${SITE}/ui.js`, bytes: 1000, savedBytes: 1000, estimate: false, title: "unused preload ui.js", fix: ["move"], details: { check: "unused-preload", as: "script" } };
+    const js: ResourceFinding = { id: "js:2", kind: "js", url: `${SITE}/ui.js`, bytes: 1000, savedBytes: 780, estimate: true, title: "ui.js", fix: ["split"], details: { unusedShare: 0.78, totalBytes: 9000, usedBytes: 1000 } };
+    const merged = mergeResources([preload], [js]);
+    expect(merged.find((f) => f.id === "loading:preload:script:2")?.savedBytes).toBe(0);
+    expect(merged.find((f) => f.id === "js:2")?.savedBytes).toBe(780);
+  });
+
+  it("does not cap two claims of one kind on the same URL (inline blocks of the page share its URL)", () => {
+    const a: ResourceFinding = { id: "js:a", kind: "js", url: `${SITE}/`, bytes: 1000, savedBytes: 900, estimate: true, title: "a", fix: ["x"] };
+    const b: ResourceFinding = { id: "js:b", kind: "js", url: `${SITE}/`, bytes: 250, savedBytes: 200, estimate: true, title: "b", fix: ["x"] };
+    const merged = mergeResources([], [a, b]);
+    expect(merged.find((f) => f.id === "js:b")?.savedBytes).toBe(200);
   });
 });

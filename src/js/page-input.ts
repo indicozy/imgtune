@@ -2,6 +2,7 @@
 // bytes, its module attribution through the source map, and its minify verdict. It runs in the page's resource job, inside
 // the --resource-time budget, and keeps no file text. The run-level part (run-level.ts) compares pages.
 
+import { gzipSync } from "node:zlib";
 import type { SourceMapData } from "../locate.js";
 import { digestOf } from "../resources/cache.js";
 import type { ResourceRecord } from "../resources/types.js";
@@ -53,12 +54,31 @@ export async function pageJsCssInput(
       transfer.set(r.url, Math.max(transfer.get(r.url) ?? 0, bytes));
     }
   }
+  // The page's own URL is the document: its inline blocks (scripts and styles with no src) are parts of it, so each takes
+  // its share of the document's transfer bytes (the compression ratio of the document times its size), not the whole.
+  let documentRatio = 1;
+  for (const v of views) {
+    for (const r of v.resources ?? []) {
+      if (r.url === pageUrl && r.bytes > 0 && r.transferBytes !== undefined) documentRatio = r.transferBytes / r.bytes;
+    }
+  }
+  // The decoded size of each URL (the largest over the viewports): a file served at its decoded size is uncompressed.
+  const decoded = new Map<string, number>();
+  for (const v of views) {
+    for (const r of v.resources ?? []) decoded.set(r.url, Math.max(decoded.get(r.url) ?? 0, r.bytes));
+  }
   const chunks: ChunkInput[] = [];
   for (const [kind, files] of [["js", js], ["css", css]] as const) {
     for (const file of files) {
       const text = texts.get(`${file.url}\n${file.totalBytes}`);
       if (text === undefined) continue;
-      const transferBytes = transfer.get(file.url) ?? Buffer.byteLength(text, "utf8");
+      // A file served uncompressed is sized at its gzip size: the compression line claims the difference, and the unused share
+      // applies to what the file costs compressed, so the two lines add up to at most the bytes served. A compressed file keeps
+      // its served size.
+      const served = file.url === pageUrl ? Math.round(file.totalBytes * documentRatio) : (transfer.get(file.url) ?? Buffer.byteLength(text, "utf8"));
+      const decodedSize = file.url === pageUrl ? undefined : decoded.get(file.url);
+      const uncompressed = decodedSize === undefined || served >= decodedSize * 0.95;
+      const transferBytes = uncompressed ? Math.min(served, gzipSync(text).length) : served;
       let modules: ModuleUnused[] = [];
       let hasMap = false;
       if (kind === "js" && vendorOf(file.url, pageUrl) === undefined) {
@@ -82,5 +102,14 @@ export async function pageJsCssInput(
       });
     }
   }
-  return { pageUrl, afterScroll: true, chunks };
+  // A file served in more than one variant (its text differs by the user agent) is one file: one chunk, the largest variant.
+  const largest = new Map<string, ChunkInput>();
+  for (const chunk of chunks) {
+    if (chunk.url === pageUrl) continue;
+    const key = `${chunk.kind}\n${chunk.url}`;
+    const known = largest.get(key);
+    if (known === undefined || chunk.totalBytes > known.totalBytes) largest.set(key, chunk);
+  }
+  const kept = chunks.filter((chunk) => chunk.url === pageUrl || largest.get(`${chunk.kind}\n${chunk.url}`) === chunk);
+  return { pageUrl, afterScroll: true, chunks: kept };
 }

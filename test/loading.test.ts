@@ -111,6 +111,18 @@ describe("lcpFindings: the LCP image is lazy", () => {
     const [f] = lcpFindings(input(images, views));
     expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image ProductCard (for the first 2 items of the list)');
   });
+  it("says the first item, not the first 1 items, when one list item is in the first viewport", () => {
+    const items = [0, 1, 2, 3].map((i) => imageRecord(`card-${i}`, i === 0 ? ["iphone-15"] : [], { lazy: true, component: "ProductCard", domIndex: i }));
+    const images = items.map((r, i) => ({ ...r, perViewport: [row("iphone-15", { lcp: i === 0, domIndex: i })] }));
+    const views = [
+      view("iphone-15", {
+        lcp: { kind: "image", index: 0 },
+        images: [0, 1, 2, 3].map((i) => observed(i, `${page}card-${i}.jpg`, { inFirstViewport: i < 1 })),
+      }),
+    ];
+    const [f] = lcpFindings(input(images, views));
+    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image ProductCard (for the first item of the list)');
+  });
 
   it("is not reported as priority too: the lazy finding replaces the priority one", () => {
     const record = imageRecord("hero", ["iphone-15"], { lazy: true, notInHtml: true });
@@ -230,10 +242,53 @@ describe("videoFindings: a video that loads a large file before play", () => {
   });
 
   it("names only the viewports where the video loads the large file", () => {
-    const v = videoRecord({ preload: "metadata", poster: "/still.webp", bytes: [900 * 1024, 40 * 1024] });
+    const v = { ...videoRecord({ preload: "metadata", poster: "/still.webp", bytes: [900 * 1024, 40 * 1024] }), bytes: { perView: 0, perPlay: 71 * 1024 * 1024, perViewBasis: "observed" as const, browserDependent: false, fullBytesKnown: true } };
     const [f] = videoFindings({ ...input([], []), videos: [v] });
     expect(f.details?.viewports).toEqual(["mobile"]);
     expect(f.savedBytes).toBe(900 * 1024);
+  });
+});
+
+describe("videoFindings: bytes loaded on page load, one claim per file", () => {
+  /** A record whose claim is 0 (preload metadata claims no bytes) and whose loaded bytes are the scan's. */
+  function metadataVideo(loaded: number[], over: Partial<VideoRecord> = {}): VideoRecord {
+    const v = videoRecord({ preload: "metadata", poster: "/still.webp" });
+    return {
+      ...v,
+      bytes: { ...v.bytes, perPlay: 71 * 1024 * 1024 },
+      ...over,
+      perViewport: [
+        { viewport: "mobile", boxWidth: 390, dpr: 2, inFirstViewport: false, bytes: 0, loadBytes: loaded[0] },
+        { viewport: "desktop", boxWidth: 1280, dpr: 1, inFirstViewport: false, bytes: 0, loadBytes: loaded[1] },
+      ],
+    };
+  }
+
+  it("judges a metadata video by the bytes it loads on page load, not by its per-view claim", () => {
+    const [f] = videoFindings({ ...input([], []), videos: [metadataVideo([2_400 * 1024, 2_400 * 1024])] });
+    expect(f?.savedBytes).toBe(2_400 * 1024);
+    expect(f?.details?.viewports).toEqual(["mobile", "desktop"]);
+  });
+
+  it("does not claim a metadata preload whose read spans the whole file: its bytes on load are not measured", () => {
+    const whole = 71 * 1024 * 1024;
+    // With a poster the video cannot be judged (its bytes are unknown and the poster is there): no claim at all.
+    expect(videoFindings({ ...input([], []), videos: [metadataVideo([whole, whole])] })).toEqual([]);
+    // With no poster it is still a preload to fix, reported with no saving and the bytes marked as not measured.
+    const noPoster = { ...metadataVideo([whole, whole]), attributes: { autoplay: false, muted: true, loop: false, playsinline: true, preload: "metadata", poster: "" } };
+    const [f] = videoFindings({ ...input([], []), videos: [noPoster] });
+    expect(f?.savedBytes).toBe(0);
+    expect(f?.estimate).toBe(true);
+    expect(f?.title).toContain("not measured");
+    expect(f?.details).toMatchObject({ measured: false });
+  });
+
+  it("counts a file once when two elements play it, and once for a mobile and desktop twin pair", () => {
+    const first = metadataVideo([2_400 * 1024, 2_400 * 1024]);
+    const second = { ...metadataVideo([2_400 * 1024, 2_400 * 1024]), id: "video:def456", locator: { ...first.locator, selector: "aside > video" } };
+    const found = videoFindings({ ...input([], []), videos: [first, second] });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.savedBytes).toBe(2_400 * 1024);
   });
 });
 

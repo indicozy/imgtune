@@ -185,7 +185,7 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
     const locator = { selector: record.locator.selector, ...(record.locator.file !== undefined ? { file: record.locator.file, line: record.locator.line } : {}) };
     if (record.lazy === true) {
       const items = firstViewportItemsOf(record, input.images, input.views, viewports[0]);
-      const list = items !== undefined ? ` (for the first ${items} items of the list)` : "";
+      const list = items === undefined ? "" : items === 1 ? " (for the first item of the list)" : ` (for the first ${items} items of the list)`;
       out.push({
         id: `loading:lcp-lazy:${record.id}`,
         kind: "loading",
@@ -272,30 +272,67 @@ const kbOf = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
 /**
  * The video preload check: a `<video>` whose preload fetches on load (auto, metadata or the default), where the scan saw at
  * least LARGE_PRELOAD_BYTES fetched at a viewport, or that has no poster (or an empty one). Autoplay is not a case: its
- * bytes are the video's own claim already. Its saving is the bytes fetched on load, at the viewports where it holds.
+ * bytes are the video's own claim already. The bytes are the ones the browser fetched on load (loadBytes), not the claim:
+ * a metadata preload claims 0 per view. Its saving is those bytes, at the viewports where it holds.
+ *
+ * One finding per file: two elements that play the same file, or a desktop and mobile copy of it, are one claim, so the
+ * file's bytes count once (the browser fetches a file once per viewport).
  */
 export function videoFindings(input: LoadingInput): ResourceFinding[] {
-  const out: ResourceFinding[] = [];
+  const files = new Map<string, { first: VideoRecord; kind: string; noPoster: boolean; loaded: Map<string, number>; unmeasured: Set<string>; elements: number }>();
   for (const video of input.videos) {
     const kind = preloadKindOf(video.attributes);
     if (kind === "autoplay" || kind === "none") continue;
-    const noPoster = !video.attributes.poster;
-    const rows = video.perViewport.filter((row) => row.bytes > 0 && (row.bytes >= LARGE_PRELOAD_BYTES || noPoster));
+    const entry = files.get(video.src) ?? { first: video, kind, noPoster: false, loaded: new Map<string, number>(), unmeasured: new Set<string>(), elements: 0 };
+    entry.elements += 1;
+    entry.noPoster = entry.noPoster || !video.attributes.poster;
+    // A metadata or default preload reads a header range. A read that spans the whole file is an open-ended range the browser
+    // may have cut short: the bytes it took are not known, so they are not claimed (auto is browser-dependent and labelled so).
+    const whole = kind !== "auto" && video.bytes.perPlay > 0 ? video.bytes.perPlay * 0.9 : Number.POSITIVE_INFINITY;
+    for (const row of video.perViewport) {
+      const bytes = row.loadBytes ?? row.bytes;
+      if (bytes >= whole) entry.unmeasured.add(row.viewport);
+      else if (bytes > 0) entry.loaded.set(row.viewport, Math.max(entry.loaded.get(row.viewport) ?? 0, bytes));
+    }
+    files.set(video.src, entry);
+  }
+  const out: ResourceFinding[] = [];
+  for (const [src, { first, kind, noPoster, loaded, unmeasured, elements }] of files) {
+    if (loaded.size === 0 && noPoster && unmeasured.size > 0) {
+      // No poster and a read that spans the file: the video is a preload to fix, but its bytes are not measured.
+      const viewports = [...unmeasured];
+      const where = whereOfLocator(first.locator);
+      out.push({
+        id: `loading:video-preload:${first.id}`,
+        kind: "loading",
+        url: src,
+        bytes: 0,
+        savedBytes: 0,
+        estimate: true,
+        title: `video ${where}: preload=${kind} with no poster; bytes on load not measured (the read spans the whole file) (${names(viewports)})`,
+        fix: [`set preload="none" and give the <video> a poster image (a still frame at its rendered width) ${where}`],
+        details: { check: "video-preload", viewports, preload: kind, poster: false, elements, measured: false },
+        locator: { selector: first.locator.selector, ...(first.locator.file !== undefined ? { file: first.locator.file, line: first.locator.line } : {}) },
+      });
+      continue;
+    }
+    const rows = [...loaded.entries()].filter(([, bytes]) => bytes >= LARGE_PRELOAD_BYTES || noPoster);
     if (rows.length === 0) continue;
-    const viewports = rows.map((row) => row.viewport);
-    const bytes = Math.max(...rows.map((row) => row.bytes));
-    const where = whereOfLocator(video.locator);
+    const viewports = rows.map(([viewport]) => viewport);
+    const bytes = Math.max(...rows.map(([, b]) => b));
+    const where = whereOfLocator(first.locator);
+    const more = elements > 1 ? ` (and ${elements - 1} more ${elements === 2 ? "element" : "elements"} of this file)` : "";
     out.push({
-      id: `loading:video-preload:${video.id}`,
+      id: `loading:video-preload:${first.id}`,
       kind: "loading",
-      url: video.src,
+      url: src,
       bytes,
       savedBytes: bytes,
-      estimate: video.bytes.browserDependent,
-      title: `video ${where}: preload=${kind} loads ${kbOf(bytes)} before play${noPoster ? ", no poster" : ""} (${names(viewports)})`,
+      estimate: first.bytes.browserDependent,
+      title: `video ${where}: preload=${kind} loads ${kbOf(bytes)} before play${noPoster ? ", no poster" : ""} (${names(viewports)})${more}`,
       fix: [`set preload="none" and give the <video> a poster image (a still frame at its rendered width) ${where}`],
-      details: { check: "video-preload", viewports, preload: kind, poster: !noPoster },
-      locator: { selector: video.locator.selector, ...(video.locator.file !== undefined ? { file: video.locator.file, line: video.locator.line } : {}) },
+      details: { check: "video-preload", viewports, preload: kind, poster: !noPoster, elements, measured: true },
+      locator: { selector: first.locator.selector, ...(first.locator.file !== undefined ? { file: first.locator.file, line: first.locator.line } : {}) },
     });
   }
   return out;

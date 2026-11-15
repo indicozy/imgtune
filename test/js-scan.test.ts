@@ -92,15 +92,18 @@ describe("the JS and CSS weight check in a scan", () => {
       expect(never).toBeDefined();
       expect(never?.title).toContain("src/chart.js is loaded on");
       expect(never?.title).toContain("never runs");
-      expect(never?.savedBytes ?? 0).toBeGreaterThan(5_000);
+      // The bundle is unused on the one page, so its file line claims the whole file: the module keeps its named finding with
+      // no saving of its own (claimedBy file), so the bytes count once.
+      expect(never?.savedBytes ?? 0).toBe(0);
+      expect(never?.details?.claimedBy).toBe("file");
       expect(never?.url).toBe(`${base}/bundle.js`);
       expect(never?.fix).toContain("import it with dynamic()/import() where it is used");
 
-      const minify = findings.find((f) => f.kind === "css" && f.id.includes(":minify:"));
-      expect(minify).toBeDefined();
-      expect(minify?.title).toContain("site.css is not minified");
-      expect(minify?.estimate).toBe(true);
-      expect(minify?.savedBytes ?? 0).toBeGreaterThan(0);
+      // The stylesheet is unused on the page, so its bytes are claimed by the unused line once; no minify line claims them again.
+      const unused = findings.find((f) => f.kind === "css" && f.url === `${base}/site.css` && f.savedBytes > 0);
+      expect(unused).toBeDefined();
+      const claimed = findings.filter((f) => f.kind === "css" && f.url === `${base}/site.css`).reduce((total, f) => total + f.savedBytes, 0);
+      expect(claimed).toBeLessThanOrEqual(unused?.bytes ?? 0);
     } finally {
       await rm(out, { recursive: true, force: true });
     }

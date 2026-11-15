@@ -27,6 +27,8 @@ import {
 
 /** The note printed once when the vectorizer is missing: what installing it adds. */
 export const VECTOR_NOTE = "install @neplex/vectorizer to check vector art";
+/** The note printed when --checks vector runs with --no-quality: the trace is scored by the quality measurement, so it does not run. */
+export const VECTOR_QUALITY_NOTE = "--checks vector needs the SSIMULACRA2 quality measurement: drop --no-quality to trace flat images";
 /** Images traced at once. */
 export const VECTOR_CONCURRENCY = 4;
 /** The folder of the traced SVGs, under the scan's folder. */
@@ -143,7 +145,7 @@ export async function runVectorPhase(pages: PageResult[], opts: VectorPhaseOptio
   const skip = !opts.enabled ? "vector check off" : opts.survey ? "survey" : !opts.quality ? "quality off" : opts.budget === 0 ? "svg-budget 0" : undefined;
   if (skip !== undefined) {
     for (const c of candidates) byUrl.set(c.url, { notChecked: skip });
-    return { byUrl };
+    return skip === "quality off" ? { byUrl, note: VECTOR_QUALITY_NOTE } : { byUrl };
   }
   if ((await loadVectorizer()) === undefined) {
     for (const c of candidates) byUrl.set(c.url, { notChecked: "vectorizer not installed" });
