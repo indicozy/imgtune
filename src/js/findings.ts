@@ -89,7 +89,8 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string): ResourceF
     estimate: true,
     title: `${file}: ${pct(unusedShare)} unused on this page (${kib(saved)} of transfer)`,
     fix: [`split or lazy-load: ${file} uses ${pct(1 - unusedShare)} on this page`],
-    details: { unusedShare, totalBytes: c.totalBytes, usedBytes: c.usedBytes },
+    // The sizes are of the captured text (decoded); the saving is the unused share of the transfer bytes.
+    details: { unusedShare, decodedBytes: c.totalBytes, usedBytes: c.usedBytes },
   };
 }
 

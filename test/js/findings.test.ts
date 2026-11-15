@@ -42,6 +42,17 @@ describe("file-level unused share", () => {
   });
 });
 
+describe("the basis of a file's bytes", () => {
+  it("labels a file's size in the details as decoded (the captured text), and its saving as transfer", async () => {
+    const css = chunk({ url: `${SITE}/site.css`, kind: "css", totalBytes: 20000, usedBytes: 10000, transferBytes: 9000 });
+    const [f] = (await findingsOf([page(`${SITE}/`, "home", [css])])).filter((x) => x.kind === "css");
+    expect(f.details).toMatchObject({ unusedShare: 0.5, decodedBytes: 20000 });
+    expect(f.details).not.toHaveProperty("totalBytes");
+    expect(f.savedBytes).toBeCloseTo(4500, 6);
+    expect(f.title).toContain("50% unused");
+  });
+});
+
 describe("tiny CSS savings", () => {
   it("does not report a CSS file whose saving is under 1 KB, and reports one that clears 1 KB and 5% of the file", async () => {
     const tiny = chunk({ url: `${SITE}/p.css`, kind: "css", totalBytes: 5, usedBytes: 0, transferBytes: 5 });
