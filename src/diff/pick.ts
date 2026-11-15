@@ -59,6 +59,8 @@ const STYLE_FILE = /\.(?:css|scss|sass|less)$/i;
 const ROUTE_HANDLER = /(?:^|\/)route\.[cm]?[jt]sx?$/;
 const API_FILE = /^(?:src\/)?(?:app\/api|pages\/api)\//;
 const SCRIPT_FILE = /\.[cm]?[jt]sx?$/i;
+/** The text files a public/ asset can be referenced from. Binary files (images, fonts, media) are never read for a reference. */
+const TEXT_FILE = /\.(?:js|jsx|ts|tsx|mjs|cjs|mdx|md|astro|vue|svelte|css|scss|html|json|yml|yaml)$/i;
 const USE_SERVER = /^\s*(['"])use server\1/m;
 const JSX_TAG = /<[A-Za-z][\w.:-]*[\s/>]/;
 
@@ -168,7 +170,7 @@ async function mapAsset(path: string, src: AssetSources): Promise<Mapped> {
     return out;
   }
   for (const file of src.files) {
-    if (file === path || isIgnored(file, src.ignore)) continue;
+    if (file === path || !TEXT_FILE.test(file) || isIgnored(file, src.ignore)) continue;
     const text = await readOrUndefined(src.readFile, file);
     if (!text?.includes(urlPath)) continue;
     const reason = `references ${urlPath} in ${file}`;

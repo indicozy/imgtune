@@ -57,6 +57,35 @@ to read" list built from the run.
 `--qualities <list>` snaps each quality target up to an allowed value, and a snapped target's quality saving counts as 0.
 `check` does not change the scan's numbers: the survey and deep pages are the same scans `scan` writes.
 
+## Diff checks (0.4.0)
+
+`check` and `audit` take a change and scan only the pages it can affect:
+
+- `--since <ref>`: the change since `ref` (`merge-base(ref, HEAD)` to `HEAD`, and the working tree's edits unless `CI=true`).
+- `--changed-files <file|->`: the change as a unified diff or a path list, from a file or standard input. It is the CI form,
+  for a checkout without history. `--since` and `--changed-files` cannot be used together.
+- `--base-scan <dir>`: an earlier `check` or `audit` folder. A base made by another imgtune version, or whose pages were scanned
+  with other settings, is refused with the reason.
+- `--base-url <url>`: scan the same pages on this origin, for the base.
+- `--max-pages <N>`: the most pages picked (1 to 500, default 30). The pages over it are listed as capped.
+- `--fail-on-added <KB>`: exit 3 when the added and grew bytes per view, summed over the pages, are over this value.
+- `--diff-ignore <glob,...>`: more paths to ignore, on top of the defaults (tests, stories, docs outside routes, `.github/`,
+  `*.d.ts`, nested lockfiles).
+
+Without a base, the report has the touched and untouched findings only. A site-wide change (the root lockfile, `package.json`,
+a framework config, a root layout, middleware, global CSS, or a file in 90% of the indexed pages) runs the sampled check over
+the whole list instead.
+
+The file list is `git ls-files` of the repo; the diff check needs a git repository.
+
+## pages
+
+`imgtune pages --since <ref> | --changed-files <file|-> [target | --urls-from <file|sitemap-url>] [--base-scan dir] [--max-pages N] [--format text|json]`
+
+Prints the pick of a diff check: the pages with their reasons, the site-wide files, the unmapped files and the capped pages.
+Nothing is scanned, and the exit code is 0. A URL list line may carry a reason after `#` (`https://shop.example/pricing  # new
+hero`): the reason is `agent: new hero`, and a URL with no comment gets `agent`.
+
 ## audit
 
 ```sh
@@ -283,6 +312,9 @@ Vimeo) are not reported. Static GIFs get the normal image hints.
 See the README section "GIFs and video" for the reasoning behind these rules.
 
 ## hints
+
+`imgtune hints --diff <check or audit run dir>` prints the added, grew and touched hints of a diff check, from its
+`diff-hints.txt`.
 
 ```sh
 npx imgtune hints <scan.json> [options]

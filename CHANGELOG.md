@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- Diff checks: `check` and `audit` take `--since <ref>` or `--changed-files <file|->` and scan only the pages the change can
+  affect. The pages come from the import graph (a changed component reaches the routes that render it), the route files and
+  their layouts, the public/ assets they load, and a URL list. A global stylesheet under a root layout, or a file in 90% of the
+  indexed pages, is site-wide, and the whole list is then checked by sample.
+- The diff's report leads with one line: "This change: +X KB per view on N pages (added A, grew G), fixed F KB". Added and grew
+  findings come first, then fixed and touched. In a PR comment the touched findings are collapsed. The run.json has a `diff`
+  object (see output-json.md).
+- Base results for a diff: `--base-scan <dir>` reads an earlier check or audit folder (refused on another imgtune version or
+  other scan settings); `--base-url <url>` scans the same pages on another origin.
+- `--max-pages <N>` (1 to 500, default 30) caps the picked pages; `--fail-on-added <KB>` exits 3 when the added and grew bytes
+  per view are over the value; `--diff-ignore <glob,...>` adds to the default ignore list.
+- `imgtune pages` prints the pick (pages with reasons, site-wide, unmapped, capped) without scanning, in text or JSON.
+  `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
+- Asset references: a public/ file a page loads is traced to the pages that load it, through the base scan or, without a base,
+  through every text file that names its path (binary files are not read).
 - Opt-in checks. `--checks <list>` turns on the checks that are off by default: `audio`, `vector`, or `all` (a comma list,
   case-insensitive). It is accepted by `scan`, `check`, `audit` and `run`, and the composite action takes it as the input
   `checks`. An unknown or empty name is an error that lists the valid names; the scan never runs with fewer checks than asked.

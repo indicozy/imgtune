@@ -125,6 +125,22 @@ For a whole site by hand, survey first: `npx imgtune scan --urls-from sitemap.xm
 viewports, exact savings only, no estimate), rank the route types, then full-scan only the heaviest page of each. `compare` refuses to
 pair a survey with a full scan.
 
+## Check a pull request
+
+Check only the pages a change can affect. Four steps:
+
+1. Run `imgtune pages --since <base>` (or `--changed-files <file>` in CI). It prints the pages the change reaches, each with its
+   reason, and the changed files that map to no page (unmapped), and the site-wide files. It scans nothing.
+2. Read the diff of the change and the unmapped list. A changed file that maps to no page is one the mapping cannot see.
+3. Add the URLs the mapping could not see: a modal route, a logged-in view, a page built from CMS data the component renders.
+   Write them into a file, one per line, with the reason after `#`: `https://shop.example/checkout  # the new coupon field`.
+   Each gets the reason `agent: <why>`.
+4. Run `imgtune check --since <base> --urls-from <file>` with the reviewed list. The report leads with the change's headline,
+   then the added and grew findings, then fixed and touched (`imgtune hints --diff <run dir>` prints the hints of those).
+
+A site-wide file (the lockfile, `package.json`, a framework config, a root layout, global CSS) makes the run the sampled check
+over the whole list, and the report says so.
+
 ## Commands
 
 Every flag below is checked against `--help`; use only these.

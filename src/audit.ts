@@ -13,7 +13,9 @@ import { isLocalTarget } from "./address.js";
 import { learnedValues, matchRoute, routeFileOf, routesFromFiles, seedUrlsOf, staticRouteUrls, type AppRoute } from "./app-routes.js";
 import { CRAWL_DEPTH, crawlSite } from "./crawl.js";
 import { nextQualities } from "./next-config.js";
-import { DEFAULT_CHECK_SAMPLE, finishCheck, parseCheckFlags, routeMapOf, sampleUrls, scanCheckPages, type CheckArgs, type CheckSettings } from "./check.js";
+import { DEFAULT_CHECK_SAMPLE, diffResultOf, finishCheck, parseCheckFlags, routeMapOf, sampleUrls, scanCheckPages, type CheckArgs, type CheckSettings } from "./check.js";
+import { planDiff, type DiffPlan } from "./diff/run.js";
+import { type DiffRun } from "./diff/result.js";
 import { groupRoutes, routeGrouping, type RouteGrouping, type RouteMapRule, type RouteOf } from "./routes.js";
 import { urlsFromSource } from "./urls.js";
 import { devUrlOf, type RunManifest } from "./run.js";
@@ -351,7 +353,17 @@ export async function auditCommand(argv: string[], cwd: string, log: (message: s
   const routeFiles = routeFilesByType(fullRoutes, appRoutes);
   const sample = args.flags.samplePerPattern ?? DEFAULT_CHECK_SAMPLE;
   const picked = sampleUrls(listed, fullRoutes, sample, log);
-  const scans = await scanCheckPages({ cwd, log, outRoot, urls: picked.urls, routes: picked.routes, settings, storageState });
+  // A diff run (--since, --changed-files) full-scans the pages the pick chose; a site-wide change keeps the sampled check.
+  const plan: DiffPlan | undefined = args.flags.diff !== undefined ? await planDiff({ cwd, options: args.flags.diff, urls: listed, agent: [], samplePerPattern: sample, log }) : undefined;
+  const diffRunning = plan !== undefined && !plan.siteWide;
+  const scanUrls = plan !== undefined && diffRunning ? plan.scanUrls : picked.urls;
+  const scanRoutes = plan !== undefined && diffRunning ? groupRoutes(scanUrls, { routeMap }) : picked.routes;
+  const scans = await scanCheckPages({ cwd, log, outRoot, urls: scanUrls, routes: scanRoutes, settings, storageState, deepAll: diffRunning });
+  const diffCommands: RunManifest["commands"] = [];
+  const diff: DiffRun | undefined =
+    plan !== undefined
+      ? await diffResultOf({ cwd, log, outRoot, args: args.flags, plan, scans, routeMap, storageState, headLabel: args.prod, extraCommands: diffCommands })
+      : undefined;
 
   // 4. Locate the deep pages on the dev server, when --dev is given.
   const warnings: string[] = [];
@@ -388,11 +400,13 @@ export async function auditCommand(argv: string[], cwd: string, log: (message: s
     scans,
     storageState: args.flags.storageState !== undefined,
     extraPhases,
-    extraCommands,
+    extraCommands: [...extraCommands, ...diffCommands],
     warnings,
     qualitiesNote: quality.note,
     dev: args.dev,
     routeFiles,
+    diff,
+    failOnAdded: args.flags.diff?.failOnAdded,
   });
   return { output: finished.output, exitCode: finished.exitCode };
 }

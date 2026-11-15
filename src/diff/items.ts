@@ -1,0 +1,91 @@
+// The findings of a page as the diff check counts them (items.ts): each image, video and resource finding of a measured page
+// becomes one DiffItem, keyed so that the same finding on the base and the head pairs up. Images use the join key of the
+// locate step (joinKeyOfRecord); videos use their URL; resources use their kind and URL, with the finding's id suffix when a URL
+// has several. An image or resource whose URL is a file under public/ names that file, so a change to the file marks it
+// touched. The rendered lines (the hint or the resource text) travel with the item for the report. Pure functions.
+import { joinKeyOfRecord } from "../locate-join.js";
+import { hintsOf, renderHint, videoLines, videoSavingOf } from "../hints.js";
+import type { PageResult } from "../remote.js";
+import type { DiffItem } from "./classify.js";
+
+/** The mean bytes per view of an image or video: the measured viewports' served bytes, averaged (0 when none). */
+function meanOf(values: number[]): number {
+  const kept = values.filter((v) => v > 0);
+  return kept.length === 0 ? 0 : kept.reduce((sum, v) => sum + v, 0) / kept.length;
+}
+
+/** The public/ file a URL names, when the repo has it (the URL's path under the site root, as the file under public/). */
+function assetPathOf(url: string | undefined, pageUrl: string, repoFiles: ReadonlySet<string>): string | undefined {
+  if (url === undefined || url === "") return undefined;
+  let path: string;
+  try {
+    path = new URL(url, pageUrl).pathname;
+  } catch {
+    return undefined;
+  }
+  const candidate = `public${decodeURI(path)}`;
+  return repoFiles.has(candidate) ? candidate : undefined;
+}
+
+/** The part of a resource id after its kind and hash (`:2` for the second finding of a URL), or "". */
+function suffixOf(id: string): string {
+  const parts = id.split(":");
+  return parts.length > 2 ? `:${parts.slice(2).join(":")}` : "";
+}
+
+export interface ItemContext {
+  /** The page URL the items are reported under (the head URL, also for a base page). */
+  page: string;
+  /** The repo's files (repo-relative), to name a public/ asset. */
+  repoFiles: ReadonlySet<string>;
+}
+
+/** The diff items of one measured page. Pages that did not measure (broken, failed) have none. */
+export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
+  if (result.status !== "ok") return [];
+  const items: DiffItem[] = [];
+  const hints = new Map(hintsOf(result).map((h) => [h.id, h] as const));
+
+  for (const record of result.images ?? []) {
+    if (record.poster === true) continue;
+    const hint = hints.get(record.id);
+    const served = record.perViewport.filter((p) => p.skipped === undefined).map((p) => p.servedBytes);
+    items.push({
+      key: joinKeyOfRecord(record),
+      page: ctx.page,
+      bytesPerView: meanOf(served),
+      saving: record.fix.bytes.saved,
+      file: record.locator.file,
+      line: record.locator.line,
+      assetPath: assetPathOf(record.current.src, result.url, ctx.repoFiles),
+      detail: hint === undefined ? undefined : renderHint(hint, 1),
+    });
+  }
+
+  for (const video of result.videos ?? []) {
+    items.push({
+      key: `video:${video.src}`,
+      page: ctx.page,
+      bytesPerView: video.bytes.perView,
+      saving: videoSavingOf(video).view,
+      file: video.locator.file,
+      line: video.locator.line,
+      assetPath: assetPathOf(video.src, result.url, ctx.repoFiles),
+      detail: videoLines(video, 1),
+    });
+  }
+
+  for (const finding of result.resources ?? []) {
+    items.push({
+      key: `${finding.kind}:${finding.url}${suffixOf(finding.id)}`,
+      page: ctx.page,
+      bytesPerView: finding.bytes,
+      saving: finding.savedBytes,
+      file: finding.locator?.file,
+      line: finding.locator?.line,
+      assetPath: assetPathOf(finding.url, result.url, ctx.repoFiles),
+      detail: [finding.title, ...finding.fix],
+    });
+  }
+  return items;
+}
