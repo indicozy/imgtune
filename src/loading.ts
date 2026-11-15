@@ -124,11 +124,13 @@ function lcpRecordAt(images: ImageRecord[], viewport: string): ImageRecord | und
 }
 
 /**
- * The number of a repeated list's items that are in the first viewport: the records that share the element's component (or
- * its file and line) with this one, counted where one of their rows is an element in the first viewport at this view.
+ * The number of a repeated list's items that are in the first viewport. The element's DOM group (its siblings with the same
+ * parent, tag and class list, see ObservedImage.listGroup) when the page has one; else the records that share the element's
+ * component (or its file and line), counted where one of their rows is an element in the first viewport at this view.
  * Undefined when the list is a single element or the scan does not say where the items are (no domIndex on the rows).
  */
-function firstViewportItemsOf(record: ImageRecord, images: ImageRecord[], views: LoadingView[], viewport: string): number | undefined {
+function firstViewportItemsOf(record: ImageRecord, img: ObservedImage, images: ImageRecord[], views: LoadingView[], viewport: string): number | undefined {
+  if (img.listGroup !== undefined && img.listGroup.items >= 2) return img.listGroup.inFirstViewport;
   const key = listKeyOf(record);
   if (key === undefined) return undefined;
   const members = images.filter((r) => r.kind !== "css-background" && listKeyOf(r) === key);
@@ -184,7 +186,7 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
     const bytes = Math.max(0, ...record.perViewport.filter((p) => viewports.includes(p.viewport)).map((p) => p.servedBytes));
     const locator = { selector: record.locator.selector, ...(record.locator.file !== undefined ? { file: record.locator.file, line: record.locator.line } : {}) };
     if (record.lazy === true) {
-      const items = firstViewportItemsOf(record, input.images, input.views, viewports[0]);
+      const items = firstViewportItemsOf(record, img, input.images, input.views, viewports[0]);
       const list = items === undefined ? "" : items === 1 ? " (for the first item of the list)" : ` (for the first ${items} items of the list)`;
       out.push({
         id: `loading:lcp-lazy:${record.id}`,

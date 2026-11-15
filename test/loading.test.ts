@@ -111,6 +111,21 @@ describe("lcpFindings: the LCP image is lazy", () => {
     const [f] = lcpFindings(input(images, views));
     expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image ProductCard (for the first 2 items of the list)');
   });
+  it("counts the items of a plain HTML list by their DOM group, when the items have no component", () => {
+    // A list of five items with no component or file: the LCP is item 1, and the page's DOM group says three items are in view.
+    const items = [0, 1, 2, 3, 4].map((i) => imageRecord(`li-${i}`, i === 1 ? ["iphone-15"] : [], { lazy: true, domIndex: i }));
+    const images = items.map((r, i) => ({ ...r, perViewport: [row("iphone-15", { lcp: i === 1, domIndex: i })] }));
+    const group = { items: 5, inFirstViewport: 3 };
+    const views = [
+      view("iphone-15", {
+        lcp: { kind: "image", index: 1 },
+        images: [0, 1, 2, 3, 4].map((i) => observed(i, `${page}card-${i}.jpg`, { inFirstViewport: i < 3, listGroup: group })),
+      }),
+    ];
+    const [f] = lcpFindings(input(images, views));
+    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image Hero (for the first 3 items of the list)');
+  });
+
   it("says the first item, not the first 1 items, when one list item is in the first viewport", () => {
     const items = [0, 1, 2, 3].map((i) => imageRecord(`card-${i}`, i === 0 ? ["iphone-15"] : [], { lazy: true, component: "ProductCard", domIndex: i }));
     const images = items.map((r, i) => ({ ...r, perViewport: [row("iphone-15", { lcp: i === 0, domIndex: i })] }));

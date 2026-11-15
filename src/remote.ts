@@ -1187,6 +1187,12 @@ export interface ObservedImage {
   posterOf?: string;
   /** The layout chain of the image at this viewport. */
   layout?: LayoutChainData;
+  /**
+   * The repeated list the image is in: its nearest ancestor-or-self with siblings of the same tag and class list under the same
+   * parent (a plain HTML list's items). `items` is the siblings, `inFirstViewport` how many of them are in the first viewport.
+   * Absent for an image with no such siblings, and in a light read.
+   */
+  listGroup?: { items: number; inFirstViewport: number };
   /** What identifies the element in its source. */
   locator?: ObservedLocator;
   /**
@@ -1489,7 +1495,7 @@ function revealCappedOf(observations: ViewportObservation[]): number {
  * One read of the page as it stands: its images and whether it is a Next.js app. `quick` takes no stability pass (see
  * settledView): every hidden copy it finds is unverified.
  */
-async function readView(page: Page, light = false, withVideos = false, quick = false): Promise<PageView> {
+export async function readView(page: Page, light = false, withVideos = false, quick = false): Promise<PageView> {
   const seen = await page.evaluate(
     async ({ depth, maxOwners, maxBackgrounds, maxValue, light, withVideos, revealCap, revealWait, revealSettle, reveal }) => {
       const num = (value: string): number => {
@@ -1702,9 +1708,36 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
                   : undefined;
         return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img) };
       };
+      // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
+      const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
+      const listGroupOf = (el: Element): { items: number; inFirstViewport: number } | undefined => {
+        let node: Element | null = el;
+        for (let depth = 0; node && depth < 4; depth++) {
+          const parent: Element | null = node.parentElement;
+          if (parent === null) break;
+          const current: Element = node;
+          const cls = current.getAttribute("class") ?? "";
+          const siblings = Array.from(parent.children).filter((c) => c.tagName === current.tagName && (c.getAttribute("class") ?? "") === cls);
+          if (siblings.length >= 2) {
+            let group = listCache.get(current);
+            if (group === undefined) {
+              const inFirstViewport = siblings.filter((s) => {
+                const r = s.getBoundingClientRect();
+                return r.bottom > 0 && r.top < window.innerHeight;
+              }).length;
+              group = { items: siblings.length, inFirstViewport };
+              for (const s of siblings) listCache.set(s, group);
+            }
+            return group;
+          }
+          node = parent;
+        }
+        return undefined;
+      };
       const images = Array.from(document.querySelectorAll("img"), (img, index) => {
         const rect = img.getBoundingClientRect();
         const hidden = light ? undefined : hiddenReasonOf(img, rect);
+        const listGroup = light ? undefined : listGroupOf(img);
         return {
           index,
           currentSrc: img.currentSrc,
@@ -1721,6 +1754,7 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
             ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}) }
             : {}),
           layout: light ? undefined : layoutOf(img),
+          ...(listGroup !== undefined ? { listGroup } : {}),
           locator: {
             testid: img.closest("[data-testid]")?.getAttribute("data-testid") ?? undefined,
             alt: img.getAttribute("alt")?.slice(0, 120) ?? undefined,
