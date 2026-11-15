@@ -253,3 +253,14 @@ describe("one claim per byte: inline blocks, variants of one file, and preloads"
     expect(merged.find((f) => f.id === "loading:preload:script:1")?.savedBytes).toBe(1000);
   });
 });
+
+describe("the unused share is applied to the compressed size", () => {
+  it("sizes a file served uncompressed at its compressed size, so its unused line and the compression line add up to the served bytes", async () => {
+    const text = "function a(){return 1}\n".repeat(400);
+    const coverage: CoverageRead = { js: [{ url: APP, text, functions: [fn(1, 100)] }], css: [] };
+    const served = text.length;
+    const input = await pageJsCssInput(`${SITE}/`, [{ coverage, resources: [{ url: APP, pageUrl: `${SITE}/`, viewport: "d", resourceType: "script", contentType: "text/javascript", bytes: served, transferBytes: served, status: 200, thirdParty: false }] }], noMap, budgeted);
+    const chunk = input!.chunks[0];
+    expect(chunk.transferBytes).toBeLessThan(served / 5);
+  });
+});

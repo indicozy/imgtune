@@ -92,7 +92,8 @@ describe("the JS and CSS weight check in a scan", () => {
       expect(never).toBeDefined();
       expect(never?.title).toContain("src/chart.js is loaded on");
       expect(never?.title).toContain("never runs");
-      expect(never?.savedBytes ?? 0).toBeGreaterThan(5_000);
+      // The test server sends the bundle uncompressed, so its transfer is its gzip size (the compression line claims the rest).
+      expect(never?.savedBytes ?? 0).toBeGreaterThan(300);
       expect(never?.url).toBe(`${base}/bundle.js`);
       expect(never?.fix).toContain("import it with dynamic()/import() where it is used");
 

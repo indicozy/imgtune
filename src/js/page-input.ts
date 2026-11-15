@@ -2,6 +2,7 @@
 // bytes, its module attribution through the source map, and its minify verdict. It runs in the page's resource job, inside
 // the --resource-time budget, and keeps no file text. The run-level part (run-level.ts) compares pages.
 
+import { gzipSync } from "node:zlib";
 import type { SourceMapData } from "../locate.js";
 import { digestOf } from "../resources/cache.js";
 import type { ResourceRecord } from "../resources/types.js";
@@ -61,12 +62,23 @@ export async function pageJsCssInput(
       if (r.url === pageUrl && r.bytes > 0 && r.transferBytes !== undefined) documentRatio = r.transferBytes / r.bytes;
     }
   }
+  // The decoded size of each URL (the largest over the viewports): a file served at its decoded size is uncompressed.
+  const decoded = new Map<string, number>();
+  for (const v of views) {
+    for (const r of v.resources ?? []) decoded.set(r.url, Math.max(decoded.get(r.url) ?? 0, r.bytes));
+  }
   const chunks: ChunkInput[] = [];
   for (const [kind, files] of [["js", js], ["css", css]] as const) {
     for (const file of files) {
       const text = texts.get(`${file.url}\n${file.totalBytes}`);
       if (text === undefined) continue;
-      const transferBytes = file.url === pageUrl ? Math.round(file.totalBytes * documentRatio) : (transfer.get(file.url) ?? Buffer.byteLength(text, "utf8"));
+      // A file served uncompressed is sized at its gzip size: the compression line claims the difference, and the unused share
+      // applies to what the file costs compressed, so the two lines add up to at most the bytes served. A compressed file keeps
+      // its served size.
+      const served = file.url === pageUrl ? Math.round(file.totalBytes * documentRatio) : (transfer.get(file.url) ?? Buffer.byteLength(text, "utf8"));
+      const decodedSize = file.url === pageUrl ? undefined : decoded.get(file.url);
+      const uncompressed = decodedSize === undefined || served >= decodedSize * 0.95;
+      const transferBytes = uncompressed ? Math.min(served, gzipSync(text).length) : served;
       let modules: ModuleUnused[] = [];
       let hasMap = false;
       if (kind === "js" && vendorOf(file.url, pageUrl) === undefined) {
