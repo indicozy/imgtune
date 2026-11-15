@@ -67,11 +67,6 @@ export interface CandidateResult {
   /** The VMAF bar this result was judged against (the requested bar; VMAF is not relativised). */
   vmafBar: number;
   estimate: true;
-  /**
-   * Set when the search ended at its deadline with this as its best passing quality so far: a result of a search cut short,
-   * not of a finished one. Reports label it (estLabel); it is not cached as a finished search.
-   */
-  timeLimited?: true;
   /** Always false: the encodes drop audio, and the audio saving is attributed separately. */
   audio: boolean;
   /**
@@ -1267,11 +1262,10 @@ export async function searchQuality(
     if (isTooLarge(err)) return { ok: false, reason: "too-large" };
     // A broken scorer is reported even when an earlier quality passed: the passes before it were not checked by it.
     if (err instanceof StageError && err.reason === "score-failed") return { ok: false, reason: "score-failed" };
-    // A search the deadline or a timeout cut short is not a result, even when a quality passed before it: only a complete
-    // search yields one, so the partial best is dropped and the caller reports the time limit.
+    // Only a complete search yields a result: a search the deadline or a timeout cut short, or one a plain error stopped, is
+    // reported as its reason, even when a quality passed before it (the partial best is dropped).
     if (isDeadline(err)) return { ok: false, reason: "time-limit" };
     if (err instanceof StageError) return { ok: false, reason: err.reason };
-    if (best) return { ok: true, best, tried: ctx.cache.size };
     return { ok: false, reason: "probe-failed" };
   }
   return best ? { ok: true, best, tried: ctx.cache.size } : { ok: false, reason: "no-passing-quality" };

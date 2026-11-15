@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -261,6 +261,39 @@ describe("searchQuality deadline", () => {
     } finally {
       clock.mockRestore();
     }
+  }, 120_000);
+});
+
+describe("searchQuality generic failure", () => {
+  it("gives probe-failed, never the partial best, when a plain error comes after a quality passed", async () => {
+    const caps = await probeFfmpeg();
+    const probe = (await probeMedia(fixture("clip.mp4"), 10_000))!;
+    const dir = join(scratch, "search-generic-after-pass");
+    const samples = await cutSamples(fixture("clip.mp4"), probe, dir, Date.now() + 120_000);
+    const work = join(dir, "work");
+    // The third evaluation starts after a pass. Its scorer call puts a file where the work folder is, so the next candidate
+    // folder cannot be made: a plain Node error, not a StageError. The search must not keep the quality that already passed.
+    const seen = new Set<string>();
+    let removed = false;
+    const broken: Scorer = (ref, test) => {
+      if (existsSync(work)) for (const name of readdirSync(work)) if (name.startsWith("cand-")) seen.add(name);
+      if (seen.size >= 3 && !removed) {
+        removed = true;
+        rmSync(work, { recursive: true, force: true });
+        writeFileSync(work, "not a folder");
+      }
+      return score(ref, test);
+    };
+    const outcome = await searchQuality(samples, probe, "av1-mp4", 640, {
+      vmafBar: 93,
+      stillBar: 65,
+      deadline: Date.now() + 120_000,
+      caps,
+      score: broken,
+      workDir: work,
+    });
+    expect(removed).toBe(true);
+    expect(outcome).toEqual({ ok: false, reason: "probe-failed" });
   }, 120_000);
 });
 
