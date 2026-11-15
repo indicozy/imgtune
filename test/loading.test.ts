@@ -111,6 +111,18 @@ describe("lcpFindings: the LCP image is lazy", () => {
     const [f] = lcpFindings(input(images, views));
     expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image ProductCard (for the first 2 items of the list)');
   });
+  it("says the first item, not the first 1 items, when one list item is in the first viewport", () => {
+    const items = [0, 1, 2, 3].map((i) => imageRecord(`card-${i}`, i === 0 ? ["iphone-15"] : [], { lazy: true, component: "ProductCard", domIndex: i }));
+    const images = items.map((r, i) => ({ ...r, perViewport: [row("iphone-15", { lcp: i === 0, domIndex: i })] }));
+    const views = [
+      view("iphone-15", {
+        lcp: { kind: "image", index: 0 },
+        images: [0, 1, 2, 3].map((i) => observed(i, `${page}card-${i}.jpg`, { inFirstViewport: i < 1 })),
+      }),
+    ];
+    const [f] = lcpFindings(input(images, views));
+    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image ProductCard (for the first item of the list)');
+  });
 
   it("is not reported as priority too: the lazy finding replaces the priority one", () => {
     const record = imageRecord("hero", ["iphone-15"], { lazy: true, notInHtml: true });

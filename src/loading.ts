@@ -185,7 +185,7 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
     const locator = { selector: record.locator.selector, ...(record.locator.file !== undefined ? { file: record.locator.file, line: record.locator.line } : {}) };
     if (record.lazy === true) {
       const items = firstViewportItemsOf(record, input.images, input.views, viewports[0]);
-      const list = items !== undefined ? ` (for the first ${items} items of the list)` : "";
+      const list = items === undefined ? "" : items === 1 ? " (for the first item of the list)" : ` (for the first ${items} items of the list)`;
       out.push({
         id: `loading:lcp-lazy:${record.id}`,
         kind: "loading",
