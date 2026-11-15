@@ -45,16 +45,26 @@ For each page the index holds three kinds of project file:
 
 ## What each stack gets
 
-| stack | owner files | chunk files | assets | verified |
+The table is what was checked on real dev output: a local dev server of each app, a full `imgtune index` run, ten sampled
+paths checked against the repository, and a `pages` pick for a component the page's source renders. A row says "not verified"
+where that was not done. The counts are per page, from the last run.
+
+| stack (app checked) | owner files | chunk files | assets | verified |
 | --- | --- | --- | --- | --- |
-| Next.js, App and Pages Router, `next dev` | yes: React owners, Server Components included (the owner's server chunk map is read from the dev server) | yes | yes | the fixture app, end to end |
-| Next.js, `next start` (a build with source maps) | no owner source | yes | yes | not yet |
-| React 18 dev build (Vite, CRA) | yes: React's own owner source | yes, from the bundle's source maps | yes | not yet |
-| React 19 dev build | owner stacks, resolved through the source map: only where the map is served next to the file | yes | yes | not yet |
-| Astro, `astro dev` | yes: `data-astro-source-file` on each element | yes | yes | the adapter on static pages with the same attributes; not yet on Astro's own output |
-| Vue, `vite` dev | yes: each component's `__file`, up the parent chain | yes | yes | the adapter on static pages with the same attributes; not yet on Vue's own output |
-| Svelte, `vite` dev | yes: `__svelte_meta.loc.file`, from each element up through its parents | yes | yes | the adapter on static pages with the same attributes; not yet on Svelte's own output |
-| Any other stack | no | only with source maps | yes | import graph and route map only |
+| Next.js, `next dev` (the test fixture; langfuse-docs, Nextra) | yes: React owners, Server Components included, resolved through the dev server's map. langfuse-docs: 48 and 35 | yes: 262 and 245 | yes: 53 and 7 | fixture and langfuse-docs: sample paths valid, footer pick |
+| Next.js, `next start` | no owner source; a build with source maps gives chunk and asset files | yes | yes | not verified |
+| Vite + React, React 19 dev (excalidraw) | no: React 19 dev keeps the owner's name on each fiber, but no stack or source, so no file can be named. The page's modules are the chunk files: 238 and 231 | yes: module URLs and their maps | yes: 1 per page (a font) | sample paths valid, footer pick |
+| Vite + React, React 18 dev | React's own owner source; not verified | yes | yes | not verified |
+| Astro, `astro dev` (astrowind, Astro 7.3.1) | no: this Astro version emits no `data-astro-source-file`. The attribute was not found in its compiler or its dev server output | yes: the component modules: 6 and 5 | no: the images are transformed on the fly, so their bytes match no repository file | sample paths valid, component pick through the chunk files |
+| SvelteKit, `vite dev` (shadcn-svelte) | yes: Svelte's `__svelte_meta`, up through the parents: 76 and 34 | yes: 138 and 157 | none on these pages | sample paths valid, layout footer pick |
+| Vue + Nuxt, `nuxt dev` (nuxt-com) | yes: each component's `__file`, up through the parents: 21 and 15 | yes: 57 and 45 (Nuxt serves its app folder under `/_nuxt/`) | yes: 16 and none | sample paths valid, layout footer pick |
+| Vue + Vite without Nuxt (VitePress, vuetify-docs) | not verified | not verified | not verified | not verified |
+| Other stacks | no | only with source maps | yes | import graph and route map only |
+
+On a Vite-based dev server, a module that has a source map is named by the map's sources, and a module with no map is named by
+its URL when that file exists in the project. So a component the browser loaded is a chunk file even when the framework gives no
+owner source. The index records, per page, which sources it had: a page with no owners and no chunk maps is named in the log
+of a diff run.
 
 A plain preview with no index (a Vercel preview with no source maps, for example) still gets the base comparison, the route map and
 the import graph, and the asset join. Its "touched" findings then come only from changed assets, since there is no `file:line`, and
