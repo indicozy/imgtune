@@ -34,7 +34,7 @@ import { IMGTUNE_VERSION } from "./version.js";
 /** The note printed once when ffmpeg is missing: what installing it adds. */
 export const MEDIA_NOTE = "install ffmpeg for verified video and GIF hints";
 /** Longest a single asset may take, in ms; the phase's own time limit caps it further. */
-const ASSET_CAP_MS = 60_000;
+const ASSET_CAP_MS = 180_000;
 /** Time allowed for the Range probe of a video URL, in ms. */
 const RANGE_TIMEOUT_MS = 15_000;
 /** Time allowed for ffprobe of one file, in ms. */
