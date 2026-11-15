@@ -338,7 +338,7 @@ the image totals). It is absent when the scan ran with `--no-resources`. Each fi
 | field | meaning |
 | --- | --- |
 | `id` | stable across viewports: `compression:<hash>` (a host and content type group) or `favicon:<hash>` (the icon URL) |
-| `kind` | `compression` (text served without `Content-Encoding`) or `favicon` (an icon over its size limit) |
+| `kind` | `compression` (text served without `Content-Encoding`), `favicon` (an icon over its size limit), `font`, `lottie`, `svg`, `model`, `audio`, or `loading` (a page's loading finding, described under Loading findings below) |
 | `url` | the file (for a compression group, its largest member) |
 | `bytes` | bytes per view, as fetched (decoded) |
 | `savedBytes` | bytes per view the fix saves: measured by a brotli-11 encode (compression) or a PNG re-encode at 32 px or 180 px (favicon); `0` when none |
@@ -353,6 +353,23 @@ Two flags on a finding's `details` say where it belongs: `thirdParty: true` (the
 the page; the title starts "third-party (ask the vendor):", and the totals report it apart from first-party savings) and
 `lead: true` (a small saving, under 5 KB, of a kind that is weak for its cost: SVG, Lottie, favicon). Leads and
 informational findings sort after the savings.
+
+## Loading findings (0.4.0)
+
+A loading finding is a `resources` entry with `kind: "loading"`. Its `savedBytes` is the bytes per view the fix avoids, or `0`
+for an LCP-path finding, which is about when the image loads. Its `details` hold:
+
+| field | meaning |
+| --- | --- |
+| `details.check` | `lcp-lazy` (the LCP image has `loading="lazy"`), `lcp-priority` (the LCP has no priority: `details.reason` is `late`, `js-inserted` or `css-background`), `video-preload` (a large or poster-less preload), `unused-preload` (no view uses the file), `media-preload` (used only at other viewports), or `embed-no-embed` |
+| `details.viewports` | the viewports where the finding holds |
+| `details.lcpPath` | `true` when the finding concerns the LCP |
+| `details.preload`, `details.poster` | for `video-preload`: the `preload` kind, and whether the video has a poster |
+| `details.as` | for a preload: `font`, `image`, `script` or `style` |
+| `details.usedAt` | for `media-preload`: the viewports that use the file |
+| `details.vendor` | for `embed-no-embed`: `x`, `instagram`, `tiktok` or `facebook`; the finding is also `thirdParty: true` |
+| `locator` | `selector`, and `file` and `line` when the element resolves |
+
 ## Fonts (0.3.0)
 
 Font findings are the `resources` entries with `kind: "font"` (the same shape as every resource finding: `id`, `url`,

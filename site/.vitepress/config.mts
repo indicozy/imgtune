@@ -63,6 +63,7 @@ export default defineConfig({
             { text: "Lottie animations", link: "/guide/lottie" },
             { text: "3D models", link: "/guide/3d-models" },
             { text: "Audio", link: "/guide/audio" },
+            { text: "Loading", link: "/guide/loading" },
             { text: "Resources", link: "/guide/resources" },
             { text: "Compression", link: "/guide/compression" },
             { text: "Favicons", link: "/guide/favicons" },
