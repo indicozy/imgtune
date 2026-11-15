@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SourceMapData } from "../../src/locate.js";
-import { chunkFilesOf, dependencyNamesOf, ownerFilesOf, projectFileOf, type PageOwnerRead } from "../../src/diff/index-read.js";
+import { chunkFilesOf, dependencyNamesOf, moduleFileOf, ownerFilesOf, projectFileOf, sourceFileOf, type PageOwnerRead } from "../../src/diff/index-read.js";
 import { loadSourceMap } from "../../src/remote.js";
 
 const MAP: SourceMapData = { sources: ["file:///proj/components/Card.tsx"], lines: [] };
@@ -43,7 +43,7 @@ describe("chunkFilesOf and dependencyNamesOf", () => {
       "https://s.test/b.css": { sources: ["webpack://shop/./app/globals.css"], lines: [] },
     };
     const loadMap = async (chunk: string) => maps[chunk];
-    const out = await chunkFilesOf(["https://s.test/a.js", "https://s.test/b.css", "https://s.test/none.js"], loadMap, new Set(["next", "@scope/ui"]));
+    const out = await chunkFilesOf(["https://s.test/a.js", "https://s.test/b.css", "https://s.test/none.js"], loadMap, { dependencies: new Set(["next", "@scope/ui"]) });
     expect(out.mapped).toBe(2);
     expect(out.files.sort()).toEqual(["app/globals.css", "components/Card.tsx"]);
   });
@@ -130,5 +130,79 @@ describe("loadSourceMap", () => {
     const ctx = { pageUrl: "https://shop.test/p", allowPrivate: false, fetcher: fetcher as never, sourceMaps: new Map(), sourceMapCap: 1 };
     await loadSourceMap(ctx, "https://shop.test/a.js");
     expect(await loadSourceMap(ctx, "https://shop.test/b.js")).toBeUndefined();
+  });
+});
+
+describe("dev module URLs (Vite, Astro dev: no source map is served)", () => {
+  const ORIGIN = "http://dev.test";
+
+  it("maps a same-origin module URL to the project file it serves, query and all", () => {
+    expect(moduleFileOf(`${ORIGIN}/src/components/Header.astro?astro&type=script&index=0&lang.ts`, ORIGIN)).toBe("src/components/Header.astro");
+    expect(moduleFileOf(`${ORIGIN}/src/assets/styles/tailwind.css`, ORIGIN)).toBe("src/assets/styles/tailwind.css");
+  });
+
+  it("refuses another origin, a virtual or dependency module, and a file that is not source", () => {
+    expect(moduleFileOf("http://other.test/src/a.tsx", ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/@id/astro/runtime/client.js`, ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/src/a.tsx`, ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/node_modules/react/index.js`, ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/src/logo.png`, ORIGIN)).toBeUndefined();
+  });
+
+  it("maps a /@fs/ module (a file outside the app folder) to its path from the app folder", () => {
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/Button.tsx?t=1`, ORIGIN, "/home/x/repo/app")).toBe("../packages/ui/Button.tsx");
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/node_modules/a.tsx`, ORIGIN, "/home/x/repo/app")).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/Button.tsx`, ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/app/.nuxt/nuxt-fonts-global.css`, ORIGIN, "/home/x/repo/app")).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/_nuxt/@fs/home/x/repo/app/shared/utils/pull.ts`, ORIGIN, "/home/x/repo/app")).toBe("shared/utils/pull.ts");
+  });
+
+  it("a module URL without a map is looked for on disk: a /_nuxt/ path is an app/ file, a generated folder is not a source", () => {
+    const onDisk = new Set(["app/pages/blog/[slug].vue", "app/components/x.vue"]);
+    const exists = (rel: string) => onDisk.has(rel);
+    expect(moduleFileOf(`${ORIGIN}/_nuxt/pages/blog/[slug].vue`, ORIGIN, "/home/x/repo/app", exists)).toBe("app/pages/blog/[slug].vue");
+    expect(moduleFileOf(`${ORIGIN}/_nuxt/plugins/missing.ts`, ORIGIN, "/home/x/repo/app", exists)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/.nuxt/nuxt-fonts-global.css`, ORIGIN, "/home/x/repo/app", () => true)).toBeUndefined();
+  });
+
+  it("resolves a source named relative to its map's URL, the way Vite writes module maps", () => {
+    const map = `${ORIGIN}/@fs/home/x/repo/packages/ui/reactUtils.ts.map`;
+    expect(sourceFileOf("reactUtils.ts", map, "/home/x/repo/app")).toBe("../packages/ui/reactUtils.ts");
+    expect(sourceFileOf("App.tsx", `${ORIGIN}/App.tsx.map`, "/home/x/repo/app")).toBe("App.tsx");
+    expect(sourceFileOf("file:///home/x/repo/app/components/Card.tsx", map, "/home/x/repo/app")).toBe("components/Card.tsx");
+    expect(sourceFileOf("webpack://shop/./components/Hero.tsx", map, "/home/x/repo/app")).toBe("components/Hero.tsx");
+    expect(sourceFileOf("../../node_modules/react/index.js", map, "/home/x/repo/app")).toBeUndefined();
+  });
+
+  it("a module with a map is named by its map's sources, not by its URL (Nuxt serves app/ under /_nuxt/)", async () => {
+    const chunk = `${ORIGIN}/_nuxt/pages/admin/index.vue`;
+    const out = await chunkFilesOf([chunk], async () => ({ sources: ["../../../app/pages/admin/index.vue"], lines: [] }), { origin: ORIGIN, projectDir: "/home/x/repo/app" });
+    expect(out.files).toEqual(["app/pages/admin/index.vue"]);
+  });
+
+  it("chunk files of a map with relative sources are the files those sources name", async () => {
+    const chunk = `${ORIGIN}/@fs/home/x/repo/packages/ui/reactUtils.ts`;
+    const out = await chunkFilesOf([chunk], async () => ({ sources: ["reactUtils.ts"], lines: [] }), { origin: ORIGIN, projectDir: "/home/x/repo/app" });
+    expect(out.mapped).toBe(1);
+    expect(out.files).toEqual(["../packages/ui/reactUtils.ts"]);
+  });
+
+  it("chunk files take the module URLs of a page that has no source map", async () => {
+    const out = await chunkFilesOf([`${ORIGIN}/src/components/Header.astro?astro&type=script&index=0&lang.ts`, `${ORIGIN}/src/assets/styles/tailwind.css`], async () => undefined, {
+      origin: ORIGIN,
+    });
+    expect(out.mapped).toBe(0);
+    expect(out.files.sort()).toEqual(["src/assets/styles/tailwind.css", "src/components/Header.astro"]);
+  });
+
+  it("an owner whose frames are dev module URLs resolves to that module's file", async () => {
+    const read: PageOwnerRead = {
+      owners: [{ name: "Card", frames: [{ url: `${ORIGIN}/src/components/Card.tsx?t=1`, line: 4, col: 2 }] }],
+      files: [],
+      chunks: [],
+      elements: 1,
+    };
+    expect(await ownerFilesOf(read, async () => undefined, "/proj", ORIGIN)).toEqual(["src/components/Card.tsx"]);
+    expect(await ownerFilesOf(read, async () => undefined, "/proj")).toEqual([]);
   });
 });

@@ -51,6 +51,14 @@ describe("buildIndex", () => {
     expect(index.files["web/shop/components/Card.tsx"]).toHaveLength(2);
   });
 
+  it("names a file above the app folder by its repository path, and drops one above the repository", () => {
+    const pages = new Map<string, PageReads>([["https://shop.test/a", { owners: [], chunks: ["../packages/ui/x.tsx", "../../outside.tsx"], digests: [], sources: { owners: false, chunkMaps: true } }]]);
+    const index = buildIndex({ commit: "c1", imgtune: "0.3.0", createdAt: "x", pages, repo: new Map(), appDir: "app" });
+    expect(index.pages["https://shop.test/a"].chunks).toEqual(["packages/ui/x.tsx"]);
+    expect(index.files["packages/ui/x.tsx"]).toEqual(["https://shop.test/a"]);
+    expect(index.files["outside.tsx"]).toBeUndefined();
+  });
+
   it("gives the diff's lookup the file sets it needs", () => {
     const index = buildIndex({ commit: "c1", imgtune: "0.3.0", createdAt: "x", pages: READS, repo: REPO });
     expect([...(filesMapOf(index).get("components/Card.tsx") ?? [])]).toEqual(["https://shop.test/a", "https://shop.test/b"]);

@@ -5,7 +5,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { promisify } from "node:util";
 import { writeFileAtomic } from "../atomic.js";
 import { safeText } from "../text.js";
@@ -71,12 +71,17 @@ export function buildIndex(input: {
     set.add(url);
     files.set(file, set);
   };
-  const inRepo = (file: string): string => (input.appDir ? `${input.appDir}/${file}` : file);
+  // A name climbing above the app folder (a module beside it) is normalised to its repository path; one above the repository is dropped.
+  const inRepo = (file: string): string | undefined => {
+    const joined = posix.normalize(input.appDir ? `${input.appDir}/${file}` : file);
+    return joined === ".." || joined.startsWith("../") || joined.startsWith("/") ? undefined : joined;
+  };
+  const repoNames = (files: string[]): string[] => files.map(inRepo).filter((f): f is string => f !== undefined);
   for (const url of [...input.pages.keys()].sort()) {
     const read = input.pages.get(url) as PageReads;
     const assets = assetsOfDigests(read.digests, input.repo);
-    const owners = read.owners.map(inRepo).sort();
-    const chunks = read.chunks.map(inRepo).sort();
+    const owners = repoNames(read.owners).sort();
+    const chunks = repoNames(read.chunks).sort();
     pages[url] = { owners, chunks, assets, sources: { ...read.sources } };
     for (const file of [...owners, ...chunks, ...assets]) add(file, url);
   }

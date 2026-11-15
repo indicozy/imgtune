@@ -35,6 +35,7 @@ const PAGES: Record<string, string> = {
   "/hidden": `<div style="display:none"><p data-astro-source-file="/proj/src/hidden.astro">hidden</p></div>
     <p data-astro-source-file="/proj/src/shown.astro">shown</p>`,
   "/chunks": `<p>${"x".repeat(10)}</p>${SCRIPT}`,
+  "/modules": `<p>module</p><script type="module" src="/src/components/Header.astro?astro&type=script&index=0&lang.ts"></script>`,
 };
 
 describe("readOwnerFilesInPage (real Chromium, dev metadata on static pages)", () => {
@@ -46,6 +47,7 @@ describe("readOwnerFilesInPage (real Chromium, dev metadata on static pages)", (
     server = createServer((req, res) => {
       const url = (req.url ?? "/").split("?")[0];
       if (url === "/chunks/app.js") return res.writeHead(200, { "content-type": "text/javascript" }).end("window.loaded = 1;");
+      if (url.startsWith("/src/")) return res.writeHead(200, { "content-type": "text/javascript" }).end("export {};");
       if (url === "/site.css") return res.writeHead(200, { "content-type": "text/css" }).end("p { margin: 0 }");
       if (url === "/a.png" || url === "/r.png") return res.writeHead(404).end();
       const body = PAGES[url];
@@ -105,6 +107,11 @@ describe("readOwnerFilesInPage (real Chromium, dev metadata on static pages)", (
   it("lists the scripts and stylesheets the page loaded", async () => {
     const read = await readPage("/chunks");
     expect(read.chunks).toEqual(expect.arrayContaining([`${base}/chunks/app.js`, `${base}/site.css`]));
+  });
+
+  it("lists a dev server's module URL that is not a .js file (its initiator is a script)", async () => {
+    const read = await readPage("/modules");
+    expect(read.chunks).toContain(`${base}/src/components/Header.astro?astro&type=script&index=0&lang.ts`);
   });
 
   it("stops at the element cap", async () => {
