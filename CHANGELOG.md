@@ -31,6 +31,8 @@
 - `scripts/repeat-diff.mjs <runA> <runB> [--json]` compares two scan folders of the same URLs: the wasted total per page (image
   exact + est., video saveable, resources) in each run, the differences, the pages whose image URLs differ (page-variant), and
   the 90th percentile of the difference. It measures how repeatable a scan is.
+- Known limit: the render-blocking CSS check (unused CSS at first paint, with the "inline the critical CSS" hint) is not in 0.4.
+  It needs a first-paint coverage snapshot, which the scan does not take yet.
 
 ### Upgrading from 0.3
 
