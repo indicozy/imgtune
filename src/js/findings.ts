@@ -93,6 +93,11 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string): ResourceF
   };
 }
 
+/** A CSS or minify saving too small to act on: under 1 KB, or under 5% of the file's transfer bytes. Not reported. */
+const TINY_SAVING_BYTES = 1024;
+const TINY_SAVING_SHARE = 0.05;
+const tinySaving = (saved: number, c: ChunkInput): boolean => saved < TINY_SAVING_BYTES || saved < TINY_SAVING_SHARE * c.transferBytes;
+
 /** The minify finding of one file: the estimated saving applied to its transfer bytes. */
 function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare: number, key: string): ResourceFinding {
   const file = fileOf(c.url);
@@ -267,11 +272,16 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
       if (c.totalBytes > 0 && !flagged) {
         const unusedShare = (c.totalBytes - c.usedBytes) / c.totalBytes;
         if (unusedShare >= FILE_UNUSED_MIN) {
-          perPage[i].push(fileFinding(c, unusedShare, key));
+          const file = fileFinding(c, unusedShare, key);
+          // A CSS file's tiny saving is not a finding (see tinySaving); a JS file's line stands as before.
+          if (c.kind !== "css" || !tinySaving(file.savedBytes, c)) perPage[i].push(file);
           claimedShare = unusedShare;
         }
       }
-      if (c.minify !== undefined && claimedShare < 1) perPage[i].push(minifyFinding(c, c.minify, claimedShare, key));
+      if (c.minify !== undefined && claimedShare < 1) {
+        const minify = minifyFinding(c, c.minify, claimedShare, key);
+        if (!tinySaving(minify.savedBytes, c)) perPage[i].push(minify);
+      }
     }
   }
 

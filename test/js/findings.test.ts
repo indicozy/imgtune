@@ -42,11 +42,20 @@ describe("file-level unused share", () => {
   });
 });
 
+describe("tiny CSS savings", () => {
+  it("does not report a CSS file whose saving is under 1 KB, and reports one that clears 1 KB and 5% of the file", async () => {
+    const tiny = chunk({ url: `${SITE}/p.css`, kind: "css", totalBytes: 5, usedBytes: 0, transferBytes: 5 });
+    const big = chunk({ url: `${SITE}/site.css`, kind: "css", totalBytes: 20000, usedBytes: 10000, transferBytes: 9000 });
+    const found = (await findingsOf([page(`${SITE}/`, "home", [tiny, big])])).filter((f) => f.kind === "css");
+    expect(found.map((f) => f.url)).toEqual([`${SITE}/site.css`]);
+  });
+});
+
 describe("finding ids of inline blocks", () => {
   it("gives each inline block of one page its own id, and its title and details come from the same block", async () => {
     // Two inline style blocks share the page's URL: their ids must differ, and each row's title must name its own numbers.
-    const first = chunk({ url: `${SITE}/`, kind: "css", totalBytes: 1000, usedBytes: 200, transferBytes: 800 });
-    const second = chunk({ url: `${SITE}/`, kind: "css", totalBytes: 5000, usedBytes: 0, transferBytes: 4000 });
+    const first = chunk({ url: `${SITE}/`, kind: "css", totalBytes: 10000, usedBytes: 2000, transferBytes: 8000 });
+    const second = chunk({ url: `${SITE}/`, kind: "css", totalBytes: 50000, usedBytes: 0, transferBytes: 40000 });
     const found = (await findingsOf([page(`${SITE}/`, "home", [first, second])])).filter((f) => f.kind === "css");
     expect(found).toHaveLength(2);
     expect(new Set(found.map((f) => f.id)).size).toBe(2);
@@ -153,7 +162,7 @@ describe("duplicates, polyfills, minify and vendors", () => {
   it("reports an unminified file of 5 KB or more with the minify fix and an estimate", async () => {
     const pretty = Array.from({ length: 300 }, (_, i) => `    const value${i} = compute(${i}) + offset; // step ${i}`).join("\n");
     const minify = await minifyVerdict(pretty, "js");
-    const found = (await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, minify, totalBytes: pretty.length, usedBytes: pretty.length, transferBytes: 3000 })])])).find((f) => f.id.includes(":minify:"));
+    const found = (await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, minify, totalBytes: pretty.length, usedBytes: pretty.length, transferBytes: 40000 })])])).find((f) => f.id.includes(":minify:"));
     expect(found?.fix[0]).toBe("enable minification for app.js");
     expect(found?.estimate).toBe(true);
     expect(found?.savedBytes).toBeGreaterThan(0);
@@ -233,10 +242,10 @@ describe("one claim per byte, minify with unused", () => {
     const minify = await minifyVerdict(pretty, "js");
     const file = `${SITE}/app.js`;
     const found = await findingsOf([
-      page(`${SITE}/`, "home", [chunk({ url: file, minify, totalBytes: pretty.length, usedBytes: pretty.length * 0.2, transferBytes: 3000 })]),
+      page(`${SITE}/`, "home", [chunk({ url: file, minify, totalBytes: pretty.length, usedBytes: pretty.length * 0.2, transferBytes: 40000 })]),
     ]);
     const claimed = found.filter((f) => f.url === file).reduce((total, f) => total + f.savedBytes, 0);
-    expect(claimed).toBeLessThanOrEqual(3000);
+    expect(claimed).toBeLessThanOrEqual(40000);
     expect(found.some((f) => f.id.includes(":minify:"))).toBe(true);
   });
 });

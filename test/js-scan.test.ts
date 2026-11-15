@@ -80,7 +80,7 @@ describe("the JS and CSS weight check in a scan", () => {
     await new Promise<void>((resolve) => server?.close(() => resolve()));
   });
 
-  it("does not judge a never-run module on one page, and finds the unminified stylesheet", async () => {
+  it("does not judge a never-run module on one page, and reports no stylesheet saving under 1 KB", async () => {
     const out = await mkdtemp(join(tmpdir(), "imgtune-js-"));
     try {
       const options: ScanOptions = { outDir: out, cwd: out, aggressive: false, quality: false, viewports: [desktop], log: () => undefined };
@@ -95,9 +95,9 @@ describe("the JS and CSS weight check in a scan", () => {
         expect.stringMatching(/^not judged: .+ has 1 scanned page \(needs 2\)$/),
       ]);
 
-      // The stylesheet is unused on the page, so its bytes are claimed by the unused line once; no minify line claims them again.
+      // The stylesheet is small: its unused saving is under 1 KB, so no line reports it (a tiny saving is not a finding).
       const unused = findings.find((f) => f.kind === "css" && f.url === `${base}/site.css` && f.savedBytes > 0);
-      expect(unused).toBeDefined();
+      expect(unused).toBeUndefined();
       const claimed = findings.filter((f) => f.kind === "css" && f.url === `${base}/site.css`).reduce((total, f) => total + f.savedBytes, 0);
       expect(claimed).toBeLessThanOrEqual(unused?.bytes ?? 0);
     } finally {
