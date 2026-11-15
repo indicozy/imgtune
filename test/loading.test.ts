@@ -268,6 +268,13 @@ describe("videoFindings: a video that loads a large file before play", () => {
     expect(f.fix).toEqual(['set preload="none" and give the <video> a poster image (a still frame at its rendered width) components/about.tsx:7']);
   });
 
+  it("labels a replay's video bytes as not measured, instead of claiming the file", () => {
+    const [f] = videoFindings({ ...input([], []), videos: [videoRecord()], replay: true });
+    expect(f.savedBytes).toBe(0);
+    expect(f.bytes).toBe(0);
+    expect(f.title).toContain("not measured on replay");
+  });
+
   it("does not flag a small video that has a poster", () => {
     expect(videoFindings({ ...input([], []), videos: [videoRecord({ poster: "/still.webp", bytes: [300 * 1024, 300 * 1024] })] })).toEqual([]);
   });

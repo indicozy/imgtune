@@ -79,7 +79,7 @@ import {
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
-import { replayHarPath } from "./replay.js";
+import { replayActive, replayHarPath } from "./replay.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
@@ -4004,7 +4004,7 @@ export async function analysePage(
     try {
       loadingFound = withoutDoubleClaims(
         loadingFindingsOf(
-          { pageUrl: ctx.pageUrl, images: [...images, ...backgroundRecords], videos, views: observations.map(loadingViewOf) },
+          { pageUrl: ctx.pageUrl, images: [...images, ...backgroundRecords], videos, views: observations.map(loadingViewOf), replay: replayActive() },
           ctx.deps.embedVendors,
         ),
         found ?? [],
