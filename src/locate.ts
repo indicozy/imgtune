@@ -190,6 +190,23 @@ export function sanitizeText(text: string, limit = 120): string {
  * untrusted (it comes from the scanned site's source map), so the result is only ever a relative path under the project.
  */
 export function projectPath(source: string): string | undefined {
+  return projectPathWith(source, SCRIPT_NAME);
+}
+
+/**
+ * A project path of a chunk's source (the index's chunk files, index-read.ts): the same cleaning as projectPath, with the styles
+ * and the component formats a bundle can carry (CSS, Vue, Svelte, Astro, MDX) allowed as well.
+ */
+export function projectSourcePath(source: string): string | undefined {
+  return projectPathWith(source, CHUNK_SOURCE_NAME);
+}
+
+/** The file names projectPath keeps: scripts and MDX, the names an owner's source has. */
+const SCRIPT_NAME = /\.(?:tsx?|jsx?|mdx?)$/i;
+/** The file names a chunk's sources keep (projectSourcePath): scripts, styles and the component formats. */
+const CHUNK_SOURCE_NAME = /\.(?:[cm]?[jt]sx?|mdx?|css|scss|sass|less|vue|svelte|astro)$/i;
+
+function projectPathWith(source: string, names: RegExp): string | undefined {
   if (source.length > MAX_SOURCE_NAME || CONTROL.test(source)) return undefined;
   if (/node_modules|\[turbopack\]|webpack\/runtime/i.test(source)) return undefined;
   let rest = source;
@@ -203,6 +220,12 @@ export function projectPath(source: string): string | undefined {
     const marker = APP_FOLDER.exec(rest);
     if (!marker) return undefined;
     rest = rest.slice(marker.index + marker[1].length);
+    // A file: URL is percent-encoded (Next's route folders are "[store]" as "%5Bstore%5D"): decoded before the checks below.
+    try {
+      rest = decodeURIComponent(rest);
+    } catch {
+      return undefined;
+    }
   }
   const segments = rest.split("/").filter((s) => s !== "");
   if (segments.some((s) => s === "..")) return undefined;
@@ -210,7 +233,7 @@ export function projectPath(source: string): string | undefined {
   while (segments.length > 0 && (segments[0] === "." || /^[([].*[)\]]$/.test(segments[0]))) segments.shift();
   const path = segments.join("/");
   if (path === "" || path.length > MAX_PATH || path.startsWith("/") || !SAFE_PATH.test(path)) return undefined;
-  if (!/\.(tsx?|jsx?|mdx?)$/i.test(path)) return undefined;
+  if (!names.test(path)) return undefined;
   return path;
 }
 
@@ -289,7 +312,7 @@ export interface OwnerSource {
 }
 
 /** The project source of one owner (its recorded source first, then its first two stack frames through the source map). */
-async function ownerSourceOf(
+export async function ownerSourceOf(
   owner: OwnerTrace,
   loadMap: (chunkUrl: string) => Promise<SourceMapData | undefined>,
 ): Promise<{ file: string; line: number } | undefined> {

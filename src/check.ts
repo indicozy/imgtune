@@ -14,7 +14,9 @@ import { DEFAULT_THIRD_PARTY, parseAllowHosts, thirdPartyFromFlags, type ThirdPa
 import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
 import { checkDiffOptions, DIFF_FLAGS, newDiffOptions, setDiffFlag, type DiffOptions } from "./diff/flags.js";
 import { commentText, diffHintLines, diffJson, diffLines, overAddedLimit, summaryOf, type DiffRun } from "./diff/result.js";
-import { agentUrlsOf, baseUrlsOf, checkBaseSettings, diffRunOf, planDiff, type DiffPlan } from "./diff/run.js";
+import { agentUrlsOf, baseUrlsOf, checkBaseSettings, diffRunOf, planDiff, repoRootOf, type DiffPlan } from "./diff/run.js";
+import { writeIndexOfPages } from "./diff/index-write.js";
+import { headCommitOf } from "./diff/index-file.js";
 import {
   MAX_IDLE_TIMEOUT_MS,
   MAX_PAGE_CONCURRENCY,
@@ -67,6 +69,8 @@ export interface CheckSettings {
   checks?: Set<OptInCheck>;
   ignoreRobots: boolean;
   thirdParty: ThirdPartyPolicy;
+  /** A bare --index on a full run: the deep pages' dev-server index is written to .imgtune/index/<commit>.json (see index-command.ts). */
+  writeIndex?: boolean;
 }
 
 /** The flags of `check` as parsed. The URL source (target or --urls-from) is checked by parseCheckArgs. */
@@ -95,9 +99,20 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
   let blockThirdParty = false;
   let allowHosts: string[] | undefined;
   let diff: DiffOptions | undefined;
+  let indexValue: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--no-cache") args.noCache = true;
+    else if (arg === "--index" || arg.startsWith("--index=")) {
+      // --index <file|auto> reads the index of a diff run; a bare --index writes the index of a full run. The value is taken only
+      // when it is `auto` or a .json file (a URL or a bare flag never is), so a URL that follows a bare --index is still the target.
+      if (arg.startsWith("--index=")) indexValue = arg.slice("--index=".length);
+      else if (argv[i + 1] !== undefined && isIndexValue(argv[i + 1])) {
+        indexValue = argv[i + 1];
+        i++;
+      } else args.writeIndex = true;
+      if (indexValue !== undefined && indexValue.trim() === "") throw new Error("--index needs a file or auto");
+    }
     else if (arg === "--gpu-encode") args.gpuEncode = true;
     else if (arg === "--no-resources") args.noResources = true;
     else if (arg === "--checks") {
@@ -153,9 +168,22 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
     }
   }
   args.thirdParty = thirdPartyFromFlags(blockThirdParty, allowHosts);
+  if (indexValue !== undefined) {
+    diff ??= newDiffOptions();
+    diff.index = indexValue;
+  }
+  if (args.writeIndex && diff !== undefined && (diff.since !== undefined || diff.changedFiles !== undefined)) {
+    throw new Error("a bare --index writes the index of a full run; a diff run reads one: give --index auto or --index <file>");
+  }
   if (diff !== undefined) checkDiffOptions(diff);
   args.diff = diff;
   return args;
+}
+
+/** The value of --index that names an index file (or `auto`): never a URL, never another flag. */
+function isIndexValue(value: string): boolean {
+  if (value.startsWith("--") || /^https?:\/\//i.test(value)) return false;
+  return value === "auto" || /\.json$/i.test(value);
 }
 
 /** The arguments after `check`. Throws with the message the CLI prints. */
@@ -372,6 +400,7 @@ export async function scanCheckPages(input: {
       svgBudget: settings.svgBudget,
       checks: settings.checks,
       expectImages: (url: string) => expected.get(url),
+      index: settings.writeIndex === true,
     };
     const deepStart = performance.now();
     deep = await runScan(deepUrls, deepRun);
@@ -593,6 +622,21 @@ export async function diffResultOf(input: {
   return diffRunOf({ plan, head: scans.deep, baseLabel: "none", headLabel: input.headLabel });
 }
 
+/**
+ * A full run's index (a bare --index): the deep pages' dev-server index, written under cwd at HEAD's commit. Logged, not printed:
+ * the run's report is the output. A run whose pages carry no index says so.
+ */
+export async function writeRunIndex(cwd: string, pages: PageResult[], log: (message: string) => void): Promise<void> {
+  const { root, git } = await repoRootOf(cwd);
+  if (!git) {
+    log("index: not written: the folder is not a git repository (the index is keyed by the commit)");
+    return;
+  }
+  const written = await writeIndexOfPages({ cwd, root, commit: await headCommitOf(root), pages, log });
+  if (written === undefined) log("index: not written: no page carried an index (the deep pages were not scanned with it)");
+  else log(written.summary.trimEnd());
+}
+
 /** `imgtune check`: the arguments after `check`. Writes the run directory and returns the terminal text and the exit code. */
 export async function checkCommand(argv: string[], cwd: string, log: (message: string) => void): Promise<{ output: string; exitCode: number }> {
   const args = parseCheckArgs(argv);
@@ -633,6 +677,7 @@ export async function checkCommand(argv: string[], cwd: string, log: (message: s
   }
 
   const scans = await scanCheckPages({ cwd, log, outRoot, urls: scanUrls, routes, settings: args, storageState, deepAll: diffRunning });
+  if (args.writeIndex === true) await writeRunIndex(cwd, scans.deep, log);
   const extraCommands: RunManifest["commands"] = [];
   const diff =
     plan !== undefined

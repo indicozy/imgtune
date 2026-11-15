@@ -2,6 +2,7 @@
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Page, Response as BrowserResponse } from "playwright";
 import { launchChromium } from "./browser.js";
 import sharp, { type Sharp } from "sharp";
@@ -31,6 +32,7 @@ import { adapterFor, formatAutoOf, originalOf, type QualityParam } from "./loade
 import type { LayoutChainData, LayoutNode } from "./layout.js";
 import type { LocatorKind, LocatorVia, OwnerSource, OwnerTrace, SourceMapData, StackFrame } from "./locate.js";
 import { COMPONENT_NAME, MAX_SOURCE_READ, imageAtLine, parseSourceMap, resolveFunctionLocations, resolveOwnerChain, resolveOwners } from "./locate.js";
+import { INDEX_CAPS, chunkFilesOf, dependencyNamesOf, digestOfBody, isFontResponse, ownerFilesOf, readOwnerFilesInPage, type PageIndex, type PageOwnerRead } from "./diff/index-read.js";
 import { buildImageRecords, hasFix, hiddenTotalsOf, isPlainNoSrcset, rungOfPage, type HiddenPage, type ImageRecord, type ResolvedSource } from "./images.js";
 import { animationOf, type AnimationInfo } from "./animated.js";
 import { fullBytesOf, SCAN_MAX_VIDEO_WIDTHS, videoRecordsOf, withPosterImages, type VideoRecord } from "./video-analysis.js";
@@ -1354,6 +1356,8 @@ export interface ViewportObservation {
   pageContext?: PageContextData;
   /** The JS and CSS coverage of the load group, read after its last viewport (see js/capture.ts). On the last read of the group. */
   coverage?: CoverageRead;
+  /** The dev-server index's read of the view and the body digests the page had loaded by then (indexOn scans only). */
+  index?: { read: PageOwnerRead; digests: string[] };
 }
 
 /**
@@ -2095,6 +2099,11 @@ async function settledView(
   }
 }
 
+/** The dev-server index's owner read of the page as it stands (see diff/index-read.ts): undefined when the page cannot run it. */
+async function readIndexView(page: Page): Promise<PageOwnerRead | undefined> {
+  return page.evaluate(readOwnerFilesInPage, INDEX_CAPS).catch(() => undefined);
+}
+
 /** A debugger session that knows each script's URL by id, with pauses skipped (a page's own `debugger;` must not stop it). */
 async function startDebugger(
   context: BrowserContext,
@@ -2272,12 +2281,15 @@ async function readGroup(
   idleTimeoutMs: number,
   withVideos = false,
   captureResources: ResourceCapture = false,
+  indexOn = false,
 ): Promise<{ outcomes: ViewportOutcome[]; fresh: Viewport[] }> {
   const first = viewports[0];
   const outcomes: ViewportOutcome[] = [];
   let fresh: Viewport[] = [];
   // Every image response of the document, by URL (the latest one for a URL fetched twice).
   const fetched = new Map<string, ResponseRecord>();
+  // The sha256 of each image, font body the index reads (indexOn only), by URL: the join with the repository's files (see diff/asset-join.ts).
+  const digests = new Map<string, string>();
   // Every other response of the page load (not media, not in a light read), by URL: the resource analyzers' records. The
   // records are kept across the viewport steps, since a resized viewport is the same page and its resources stay loaded.
   const others = new Map<string, ResourceRecord>();
@@ -2446,6 +2458,10 @@ async function readGroup(
           others.set(response.url(), record);
           resourceReads.push(readResourceBody(record, response, captureResources).catch(() => {}));
         }
+        // A font's body is read for its digest only (the index's asset join); the resource analyzers read their own copy.
+        if (indexOn && !light && isFontResponse(response.url(), contentType)) {
+          bodyReads.push(response.body().then((body) => void digests.set(response.url(), digestOfBody(body)), () => {}));
+        }
         const isImage = response.request().resourceType() === "image" || (contentType ?? "").toLowerCase().startsWith("image/");
         if (!isImage) return;
         const record: ResponseRecord = { url: response.url(), contentType, bytes: 0 };
@@ -2462,6 +2478,7 @@ async function readGroup(
             (body) => {
               record.bytes = body.length;
               record.buffer = body;
+              if (indexOn) digests.set(response.url(), digestOfBody(body));
             },
             () => {},
           ),
@@ -2580,11 +2597,14 @@ async function readGroup(
             for (const image of seen.images) if (image.hidden !== undefined) image.unstable = "unknown";
             for (const video of seen.videos) if (video.hidden && video.hiddenReason !== undefined) video.unstable = "unknown";
           }
+          // The dev-server index's owner read (see diff/index-read.ts), once per view, after the body reads it depends on.
+          const indexView = indexOn && !light ? await measure("index read", () => readIndexView(page)) : undefined;
           outcomes.push({
             ok: true,
             value: {
               viewport,
               load: step === 0 ? "fresh" : "resized",
+              ...(indexView !== undefined ? { index: { read: indexView, digests: [...digests.values()] } } : {}),
               ...(unresolvedHosts.size > 0 ? { unresolvedHosts: [...unresolvedHosts].slice(0, 20) } : {}),
               status,
               finalUrl: page.url(),
@@ -2645,10 +2665,11 @@ export async function observeLoads(
   idleTimeoutMs = NETWORK_IDLE_TIMEOUT_MS,
   withVideos = false,
   captureResources: ResourceCapture = false,
+  indexOn = false,
 ): Promise<ViewportOutcome[]> {
-  const { outcomes, fresh } = await readGroup(browser, pageUrl, viewports, guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources);
+  const { outcomes, fresh } = await readGroup(browser, pageUrl, viewports, guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources, indexOn);
   for (const viewport of fresh) {
-    const [outcome] = await observeLoads(browser, pageUrl, [viewport], guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources);
+    const [outcome] = await observeLoads(browser, pageUrl, [viewport], guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources, indexOn);
     outcomes.push(outcome);
   }
   return outcomes;
@@ -2748,6 +2769,10 @@ export interface AnalysisContext {
   store: EstimateStore;
   /** Source maps read so far, by chunk URL (the locator reads each chunk's map once). */
   sourceMaps?: Map<string, Promise<SourceMapData | undefined>>;
+  /** The most maps this scan reads (see MAX_MAPS_PER_SCAN; an index run reads more). Undefined: MAX_MAPS_PER_SCAN. */
+  sourceMapCap?: number;
+  /** The run records the dev-server index of each page (see ScanOptions.index). */
+  indexOn?: boolean;
   /** The project the scan runs in: resolved source files are read from here (local pages only). */
   projectDir?: string;
   /** The --root given on the command line (absolute), or undefined: see source-root.ts. */
@@ -2762,28 +2787,64 @@ export interface AnalysisContext {
 export const MAX_MAP_BYTES = 20 * 1024 * 1024;
 /** Most distinct chunk maps read in one scan (all pages together). */
 export const MAX_MAPS_PER_SCAN = 64;
+/** Most distinct chunk maps read in one index run (all its pages together): an index covers many pages, each with its chunks. */
+export const INDEX_MAPS_PER_SCAN = 512;
 
 /**
- * The source map of a bundled chunk (`<chunk>.map`), read once per scan. Only a chunk on the page's own origin is read,
- * and at most MAX_MAPS_PER_SCAN maps are read in all. Undefined when it is refused, absent or unreadable.
+ * The source map of a bundled chunk, read once per scan. A chunk on the page's own origin is read at `<chunk>.map`. A dev
+ * server's server-side chunk is a file: URL (Next.js Server Components name it in their owner frames, see docs/diff-index-probe.md):
+ * on a local target, the Next dev server serves its map at /__nextjs_source-map, for a file inside the project folder only.
+ * The query and hash of a chunk URL are not part of its key. At most `sourceMapCap` maps are read (MAX_MAPS_PER_SCAN by
+ * default). Undefined when it is refused, absent or unreadable.
  */
-export function loadSourceMap(ctx: Pick<AnalysisContext, "sourceMaps" | "fetcher" | "allowPrivate" | "pageUrl">, chunk: string): Promise<SourceMapData | undefined> {
+export function loadSourceMap(
+  ctx: Pick<AnalysisContext, "sourceMaps" | "fetcher" | "allowPrivate" | "pageUrl" | "projectDir" | "projectRoot" | "sourceMapCap">,
+  chunk: string,
+): Promise<SourceMapData | undefined> {
   const cache = (ctx.sourceMaps ??= new Map());
-  let pending = cache.get(chunk);
+  const key = chunkKeyOf(chunk);
+  if (key === undefined) return Promise.resolve(undefined);
+  let pending = cache.get(key);
   if (pending) return pending;
-  let sameOrigin = false;
-  try {
-    sameOrigin = new URL(chunk).origin === new URL(ctx.pageUrl).origin;
-  } catch {
-    sameOrigin = false;
-  }
-  if (!sameOrigin || cache.size >= MAX_MAPS_PER_SCAN) return Promise.resolve(undefined);
+  const mapUrl = mapUrlOf(ctx, key);
+  if (mapUrl === undefined || cache.size >= (ctx.sourceMapCap ?? MAX_MAPS_PER_SCAN)) return Promise.resolve(undefined);
   pending = ctx.fetcher
-    .get(`${chunk}.map`, { allowPrivate: ctx.allowPrivate, maxBytes: MAX_MAP_BYTES })
+    .get(mapUrl, { allowPrivate: ctx.allowPrivate, maxBytes: MAX_MAP_BYTES })
     .then((body) => (body ? parseSourceMap(body.toString("utf8")) : undefined))
     .catch(() => undefined);
-  cache.set(chunk, pending);
+  cache.set(key, pending);
   return pending;
+}
+
+/** A chunk URL without its query and hash (undefined when it does not parse). */
+function chunkKeyOf(chunk: string): string | undefined {
+  try {
+    const url = new URL(chunk);
+    url.search = "";
+    url.hash = "";
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where a chunk's map is read: `<chunk>.map` on the page's origin, the dev endpoint for a project file: chunk, else none. */
+function mapUrlOf(ctx: Pick<AnalysisContext, "allowPrivate" | "pageUrl" | "projectDir" | "projectRoot">, key: string): string | undefined {
+  const url = new URL(key);
+  const pageOrigin = new URL(ctx.pageUrl).origin;
+  if (url.origin === pageOrigin) return `${key}.map`;
+  if (url.protocol !== "file:" || !ctx.allowPrivate) return undefined;
+  const root = ctx.projectRoot ?? ctx.projectDir;
+  if (root === undefined) return undefined;
+  let path: string;
+  try {
+    path = fileURLToPath(url);
+  } catch {
+    return undefined;
+  }
+  const dir = resolve(root);
+  if (!path.startsWith(`${dir}/`)) return undefined;
+  return `${pageOrigin}/__nextjs_source-map?filename=${encodeURIComponent(path)}`;
 }
 
 /** Each observed image's source (through its React owner trace) and component names. */
@@ -3402,6 +3463,8 @@ export type { HiddenPage } from "./images.js";
 export interface PageResult {
   url: string;
   host: string;
+  /** The dev-server index of the page (diff/index-read.ts): its owner files, chunk files and body digests. Index runs only. */
+  indexed?: PageIndex;
   /** The page's `<video>` elements with a file source, one record each (absent when the page has none). See video-analysis.ts. */
   videos?: VideoRecord[];
   /** The media phase's note for the run (the missing-ffmpeg note), on a page that has media (see media-phase.ts). */
@@ -3756,6 +3819,7 @@ export async function analysePage(
     inst.group = groupKey(inst.img.sizes, inst.img.classes, refWidth.get(inst.element));
   }
   const sources = await resolveSources(ctx, observations);
+  const indexed = ctx.indexOn === true ? await measure("index", () => indexedOf(ctx, observations)) : undefined;
   if (ctx.quality) await estimateQualities(ctx, instances, refName);
   for (const inst of instances) applyQuality(inst);
   applyCdnPolicies(instances, observations.length);
@@ -3888,6 +3952,7 @@ export async function analysePage(
   return {
     ...base,
     nextjs: observations.some((o) => o.nextjs),
+    ...(indexed !== undefined ? { indexed } : {}),
     ...(videos.length > 0 ? { videos } : {}),
     ...(resources !== undefined ? { resources } : {}),
     perViewport,
@@ -3944,6 +4009,11 @@ export function surveyLabelOf(results: PageResult[]): string | undefined {
 }
 
 export interface ScanOptions {
+  /**
+   * Record the dev-server index of each page (see diff/index-read.ts): the owner files, the chunk files and the body digests.
+   * Set by `imgtune index` and by a full check or audit with --index. A run that sets it reads more source maps (see sourceMapCap).
+   */
+  index?: boolean;
   /** audit and check: the never-runs findings get their import file:line when the run has a project root (js/locate-imports.ts). */
   locateImports?: boolean;
   /** The route type of a page URL, for the JS and CSS "never runs" rule (every page of a route type). Undefined: groupRoutes over the run's URLs. */
@@ -4076,6 +4146,10 @@ async function scanPage(
     harness: boolean;
     /** Source maps read in this scan, shared by its pages (see MAX_MAPS_PER_SCAN). */
     sourceMaps: Map<string, Promise<SourceMapData | undefined>>;
+    /** The most maps this scan reads (see AnalysisContext.sourceMapCap). */
+    sourceMapCap: number;
+    /** Record the dev-server index of each page (see ScanOptions.index). */
+    indexOn: boolean;
     /** The browser's bytes of the flat images, for the vector check (see FlatBuffers). */
     flatBuffers: FlatBuffers;
     /** The run's stage (see stage.ts and runScan): the measured pages are written here before their analysis. */
@@ -4166,7 +4240,7 @@ async function scanPage(
   const groupOutcomes = await settleLimit(groups, run.viewportConcurrency, (group) => {
     count("page loads");
     count("viewport loads", group.length);
-    return observeLoads(browser, pageUrl, group, guard, run.loadCapMs, run.storageState, false, undefined, run.idleTimeoutMs, false, run.resources);
+    return observeLoads(browser, pageUrl, group, guard, run.loadCapMs, run.storageState, false, undefined, run.idleTimeoutMs, false, run.resources, run.indexOn);
   });
   const outcomes = run.viewports.map((viewport) => {
     const index = groups.findIndex((group) => group.includes(viewport));
@@ -4252,6 +4326,40 @@ async function resourcesOf(ctx: Omit<AnalysisContext, "store">, observations: Vi
 }
 
 /**
+ * The dev-server index of a page (see diff/index-read.ts): the project files that render its elements (the owners of every
+ * view, merged so each is resolved once), the project files of its loaded chunks, and the body digests of its images and fonts.
+ * Never throws: a failed read gives an empty entry, with the sources flags false.
+ */
+async function indexedOf(ctx: AnalysisContext, observations: ViewportObservation[]): Promise<PageIndex> {
+  const loadMap = (chunk: string) => loadSourceMap(ctx, chunk);
+  const root = ctx.projectRoot ?? ctx.projectDir;
+  const owners = new Map<string, OwnerTrace>();
+  const files = new Set<string>();
+  const chunkUrls = new Set<string>();
+  const digests = new Set<string>();
+  for (const obs of observations) {
+    const index = obs.index;
+    if (index === undefined) continue;
+    for (const owner of index.read.owners) owners.set(JSON.stringify([owner.name ?? null, owner.source ?? null, owner.frames]), owner);
+    for (const file of index.read.files) files.add(file);
+    for (const chunk of index.read.chunks) chunkUrls.add(chunk);
+    for (const digest of index.digests) digests.add(digest);
+  }
+  try {
+    const ownerFiles = await ownerFilesOf({ owners: [...owners.values()], files: [...files], chunks: [], elements: 0 }, loadMap, root);
+    const chunks = await chunkFilesOf([...chunkUrls], loadMap, root === undefined ? new Set() : await dependencyNamesOf(root));
+    return {
+      owners: ownerFiles,
+      chunks: chunks.files,
+      digests: [...digests],
+      sources: { owners: ownerFiles.length > 0, chunkMaps: chunks.mapped > 0 },
+    };
+  } catch {
+    return { owners: [], chunks: [], digests: [...digests], sources: { owners: false, chunkMaps: false } };
+  }
+}
+
+/**
  * The page's JS and CSS input for the run-level pass (see js/page-input.ts): its coverage, transfer bytes, module attribution
  * and minify verdicts, inside the --resource-time budget. Stored on the run's deps; never throws.
  */
@@ -4291,6 +4399,8 @@ type PageRun = Parameters<typeof scanPage>[1];
 function analysisContextOf(run: PageRun, pageUrl: string): Omit<AnalysisContext, "store"> {
   return {
     pageUrl,
+    sourceMapCap: run.sourceMapCap,
+    indexOn: run.indexOn,
     maxVideoWidths: run.maxVideoWidths,
     fetcher: run.fetcher,
     allowPrivate: isLocalTarget(pageUrl),
@@ -4500,6 +4610,8 @@ async function withBrowser<T>(
       ignoreRobots: opts.ignoreRobots === true,
       harness: opts.harness === true,
       sourceMaps: new Map(),
+      sourceMapCap: opts.index === true ? INDEX_MAPS_PER_SCAN : MAX_MAPS_PER_SCAN,
+      indexOn: opts.index === true,
       // The browser's own bytes of the flat images the vector check may trace (see FlatBuffers); none without the check.
       flatBuffers: new FlatBuffers(opts.quality && opts.survey !== true && opts.checks?.has("vector") === true ? (opts.svgBudget ?? DEFAULT_SVG_BUDGET) : 0),
       storageState: opts.storageState,

@@ -1,0 +1,78 @@
+# How the diff check finds pages
+
+`check` and `audit` take a change (`--since <ref>` or `--changed-files`) and scan only the pages it can affect. This page says
+how a changed file becomes pages, and what each framework gets, so you know what to expect before you rely on it.
+
+## Three sources of pages
+
+1. **The route map.** A changed route file (`app/…/page.tsx`, `pages/…`) maps to its own URL. A layout or a `template`, `loading`,
+   `error` or `not-found` file covers every route below its folder. A dynamic route takes its URLs from the URL list, or from its
+   seed values.
+2. **The import graph.** A changed file that renders nothing itself (a utility, a data loader, a CSS module) is walked up its
+   importers to the route files that reach it. The static scan reads `import`, `export … from`, `import()`, `require()`, CSS
+   `@import`, `tsconfig` paths and static asset imports. The reason on each page says so: `imports <file> (on page)`.
+3. **The dev-server index.** A file the index records for a page (`imgtune index`, see below) maps to that page, with the reason
+   `indexed file <path>`. The index is what makes a component reachable on any framework, and what the import graph cannot see:
+   a Server Component, a page built from a CMS, a shared chunk.
+
+A `public/` asset maps through the base scan (the pages that loaded that URL), or, without a base, through the text files that
+name its path. A file in at least 90% of the indexed pages (and at least ten indexed pages) is treated as site-wide: a shared
+layout or a global style. A site-wide change falls back to the sampled check of the whole list.
+
+Every changed file is accounted for. A file that reaches no page is listed as unmapped, with the reason: `no page`, `not a page
+file` (a server-only file), `dynamic route, no known URL`, or `unresolved import`.
+
+## The dev-server index
+
+The index is built on a dev server, because production builds strip the owner data that names a component's file.
+
+```sh
+npx next dev &                                 # or astro dev, vite, and so on
+npx imgtune index http://localhost:3000/ --max-pages 50
+```
+
+It writes `.imgtune/index/<commit>.json`, keyed by the repository's HEAD commit. A pull request's check reads the index of its base
+commit, or of the nearest ancestor that has one (up to 50 commits back), with `--index auto`, the default of a `--since` run. The
+files changed since that ancestor are added to the change. A check that scans a full run with `--index` writes the same index from
+its deep pages.
+
+For each page the index holds three kinds of project file:
+
+- **owners**: the files of the components that render the page's elements (every element with a box, up to 5000 per view);
+- **chunks**: the project sources of the scripts and styles the page loaded, through their source maps;
+- **assets**: the repository files whose bytes the page loaded (images and fonts, matched by sha256, so hashed build output maps
+  with no bundler manifest).
+
+## What each stack gets
+
+| stack | owner files | chunk files | assets | verified |
+| --- | --- | --- | --- | --- |
+| Next.js, App and Pages Router, `next dev` | yes: React owners, Server Components included (the owner's server chunk map is read from the dev server) | yes | yes | the fixture app, end to end |
+| Next.js, `next start` (a build with source maps) | no owner source | yes | yes | not yet |
+| React 18 dev build (Vite, CRA) | yes: React's own owner source | yes, from the bundle's source maps | yes | not yet |
+| React 19 dev build | owner stacks, resolved through the source map: only where the map is served next to the file | yes | yes | not yet |
+| Astro, `astro dev` | yes: `data-astro-source-file` on each element | yes | yes | the adapter on static pages with the same attributes; not yet on Astro's own output |
+| Vue, `vite` dev | yes: each component's `__file`, up the parent chain | yes | yes | the adapter on static pages with the same attributes; not yet on Vue's own output |
+| Svelte, `vite` dev | yes: `__svelte_meta.loc.file`, from each element up through its parents | yes | yes | the adapter on static pages with the same attributes; not yet on Svelte's own output |
+| Any other stack | no | only with source maps | yes | import graph and route map only |
+
+A plain preview with no index (a Vercel preview with no source maps, for example) still gets the base comparison, the route map and
+the import graph, and the asset join. Its "touched" findings then come only from changed assets, since there is no `file:line`, and
+the report says so in one line.
+
+## Limits
+
+- The index is over-inclusive on purpose: a shared chunk or layout puts a page under many files. The cap and the route-type order
+  keep the scan bounded; a missed page is worse than an extra one.
+- A barrel file (an `index.ts` that re-exports) counts as changed as a whole.
+- A route that only a logged-in view renders, or a modal, is not reached by any of the sources above. Name its URL with
+  `--urls-from`.
+- Owner files are project paths. When the app is not the repository root, the index keys them by their repository path, so a
+  diff's changed files match.
+
+## Commands
+
+- `imgtune pages --since <ref>` prints the pick (the pages with their reasons, the site-wide files, the unmapped files and the
+  capped pages) without scanning.
+- `imgtune check --since <ref> --index auto` scans the pick, with the base's index.
+- `imgtune index <origin>` writes the index, on a dev server.

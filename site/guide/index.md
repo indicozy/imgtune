@@ -27,6 +27,7 @@ loop, scanning many pages, repo images, CI, how the numbers are made, and each t
 - [Scanning any site](/guide/scanning-any-site): sitemaps, sampling, logged-in pages, resuming a long run, and the limits.
 - [Repo images and file mode](/guide/repo-images): measure image files in your repository, with `imgtune image`.
 - [CI action](/guide/ci-action): scan the pages of each pull request, and comment the page weight and the fix hints on it.
+- [How the diff check finds pages](/guide/pr-diff): which pages a change can affect, the dev-server index, and what each framework gets.
 - [How it measures](/guide/how-it-measures): resolution, quality and format per view and viewport, and what the estimated saving and sharpness mean.
 - [Limitations and FAQ](/guide/limitations-and-faq): what imgtune does not measure, and common questions.
 - [Compared with other tools](/guide/compared-with-other-tools): how it differs from compressors, image CDNs, `next/image` and Lighthouse.

@@ -25,6 +25,7 @@ number the site reports. [How it measures](/guide/how-it-measures) explains how 
 | `image` | measure image files or URLs without a page: the bytes, the lowest quality per format, and the bytes at a width |
 | `compare` | the per-image before and after of two scans of one page: saved and added-for-sharpness bytes, paired by URL pattern and alt |
 | `report` | a Markdown run report from the agent's ledger, with the compare JSON for the bytes |
+| `index` | the dev-server index of a site: each page's owner files, chunk files and assets, written to `.imgtune/index/<commit>.json` for the diff check. Run it against a dev server |
 
 ## check
 
@@ -71,12 +72,31 @@ to read" list built from the run.
 - `--fail-on-added <KB>`: exit 3 when the added and grew bytes per view, summed over the pages, are over this value.
 - `--diff-ignore <glob,...>`: more paths to ignore, on top of the defaults (tests, stories, docs outside routes, `.github/`,
   `*.d.ts`, nested lockfiles).
+- `--index <file|auto>`: the dev-server index the pick reads (default `auto`). `auto` takes the index of the base commit (the
+  merge-base of the ref and HEAD), or of its nearest ancestor that has one, at most 50 commits back, and adds the files changed
+  between that ancestor and the base to the change. A file names one index. `--changed-files` has no base commit, so `auto` logs
+  "no index" there: pass `--index <file>`. The log says which index was used, and it names each page with no owners and no
+  chunk maps, once.
+- A bare `--index` on a full run (no `--since` or `--changed-files`) writes `.imgtune/index/<commit>.json` from the deep pages.
+  Its value is taken only when it is `auto` or a `.json` file, so a URL after a bare `--index` is still the target.
 
 Without a base, the report has the touched and untouched findings only. A site-wide change (the root lockfile, `package.json`,
 a framework config, a root layout, middleware, global CSS, or a file in 90% of the indexed pages) runs the sampled check over
 the whole list instead.
 
 The file list is `git ls-files` of the repo; the diff check needs a git repository.
+
+## index
+
+`imgtune index <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> [--out-index <file>] [--max-pages N] [--out dir] [--route-map file] [--storage-state file] [--ignore-robots] [--no-cache]`
+
+Scans the pages on a dev server with all six viewports, no quality search and no encodes, and writes the index of the
+repository at its HEAD commit: `.imgtune/index/<commit>.json` (or `--out-index`). Each page has its owner files (the project
+files of the components that render its elements), its chunk files (the project sources of the scripts and styles it loaded),
+and its asset files (the repository files whose bytes it loaded, by sha256). The file also has `files`, the inverted map of a
+file to the pages that load it. The repository must be a git repository. `--max-pages` (default 50) spreads the pages over the
+route types, one per type first. Run it against `next dev`, `astro dev`, `vite` and the like: a production build has no owner
+source, so its index has the chunk and asset files only. The index is read by `check --since … --index auto` and `audit`.
 
 ## pages
 
