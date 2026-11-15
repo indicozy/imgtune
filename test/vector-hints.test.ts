@@ -64,6 +64,16 @@ describe("vector hints", () => {
     expect(hintsOf(pageOf([small]))).toHaveLength(0);
   });
 
+  it("says on the record that a trace hit the time limit, and counts it in the summary", () => {
+    const timedOut = image("t", 9216, { flatness: flat, notChecked: "time limit" });
+    expect(vectorHinted(timedOut)).toBe(true);
+    const [hint] = hintsOf(pageOf([timedOut]));
+    expect(renderHint(hint, 1).join("\n")).toContain("not traced: time limit");
+    expect(hint.bytes.saved).toBe(0);
+    const pages = [pageOf([timedOut, image("u", 9216, { flatness: flat, notChecked: "trace failed" })])];
+    expect(vectorLine(pages)).toBe("vector art: 2 image(s) look like vector art, 0 traced to a smaller SVG, 0.0 KB/view; 1 not traced: time limit");
+  });
+
   it("counts the flat images and the traced ones in the summary line", () => {
     const pages = [
       pageOf([

@@ -334,7 +334,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
 export function vectorHinted(record: ImageRecord): boolean {
   const vector = record.fix.vector;
   if (vector === undefined) return false;
-  if (vector.passed === true) return true;
+  if (vector.passed === true || vector.notChecked === "time limit") return true;
   return perViewBytesOf(record) >= VECTOR_LOOKS_MIN_BYTES;
 }
 
@@ -346,8 +346,10 @@ export function vectorLines(vector: VectorHint): string[] {
       `   vector art: serve SVG, ~${kb1(vector.svgBytes)} (br) vs ${kb1(vector.servedPerView)} now, sharp at every DPR; fidelity ${Math.round(vector.score)} at half size (bar ${VECTOR_BAR}); prefer your source SVG${traced}`,
     ];
   }
-  if (vector.servedPerView >= VECTOR_LOOKS_MIN_BYTES) return ["   looks like vector art (flat colors); if a source SVG exists, serve it"];
-  return [];
+  // A trace that hit the time limit is said on the record, whatever the size (see vectorHinted).
+  const timedOut = vector.notChecked === "time limit" ? ["   not traced: time limit"] : [];
+  if (vector.servedPerView >= VECTOR_LOOKS_MIN_BYTES) return ["   looks like vector art (flat colors); if a source SVG exists, serve it", ...timedOut];
+  return timedOut;
 }
 
 /**

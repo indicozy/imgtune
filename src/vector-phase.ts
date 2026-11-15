@@ -177,7 +177,7 @@ async function traceOne(url: string, id: string, opts: VectorPhaseOptions, deps:
       VECTOR_CAP_MS,
       controller,
     );
-    if (traced === TIMED_OUT) return { notChecked: "timeout" };
+    if (traced === TIMED_OUT) return { notChecked: "time limit" };
     if (traced === undefined) return { notChecked: "trace failed" };
     numbers = traced.numbers;
     svg = traced.svg;
@@ -186,7 +186,7 @@ async function traceOne(url: string, id: string, opts: VectorPhaseOptions, deps:
     // The numbers say it passes, but its file is written from a trace: a trace is cheap, the score is not repeated.
     const controller = new AbortController();
     const traced = await within(traceSvg(buffer, controller.signal), VECTOR_CAP_MS, controller);
-    if (traced === TIMED_OUT) return { notChecked: "timeout" };
+    if (traced === TIMED_OUT) return { notChecked: "time limit" };
     if (traced === undefined) return { notChecked: "trace failed" };
     svg = traced;
   }

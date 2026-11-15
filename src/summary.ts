@@ -180,10 +180,12 @@ export function vectorLine(pages: PageResult[]): string | undefined {
   let flat = 0;
   let passed = 0;
   let savedPerView = 0;
+  let timedOut = 0;
   for (const page of pages) {
     for (const image of page.images ?? []) {
       if (image.fix.vector === undefined) continue;
       flat++;
+      if (image.fix.vector.notChecked === "time limit") timedOut++;
       if (image.fix.vector.passed === true) {
         passed++;
         savedPerView += image.fix.vector.savedPerView ?? 0;
@@ -191,7 +193,8 @@ export function vectorLine(pages: PageResult[]): string | undefined {
     }
   }
   if (flat === 0) return undefined;
-  return `vector art: ${flat} image(s) look like vector art, ${passed} traced to a smaller SVG, ${kbText(savedPerView / 1024)} KB/view`;
+  const notTraced = timedOut > 0 ? `; ${timedOut} not traced: time limit` : "";
+  return `vector art: ${flat} image(s) look like vector art, ${passed} traced to a smaller SVG, ${kbText(savedPerView / 1024)} KB/view${notTraced}`;
 }
 
 const exactOf = (page: PageResult): number => {

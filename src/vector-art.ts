@@ -69,7 +69,7 @@ export type VectorNotChecked =
   | "svg-budget 0"
   | "over --svg-budget"
   | "vectorizer not installed"
-  | "timeout"
+  | "time limit"
   | "trace failed";
 
 /**
