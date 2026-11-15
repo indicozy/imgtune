@@ -37,7 +37,12 @@ export function withoutLoadingClaims(existing: ResourceFinding[], added: Resourc
  * JavaScript or CSS line never claims the bytes of an embed-no-embed finding (see withoutEmbedClaims).
  */
 export function mergeResources(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
-  const merged = capClaimsPerFile([...existing, ...withoutLoadingClaims(existing, added)]);
+  // A script that ran (its coverage shows used bytes) is not an unused preload of that file.
+  const ran = new Set(added.filter((f) => isJsCss(f) && (f.details?.usedBytes as number | undefined ?? 0) > 0).map((f) => f.url));
+  const kept = existing.map((f) =>
+    f.kind === "loading" && f.details?.check === "unused-preload" && f.savedBytes > 0 && ran.has(f.url) ? { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "executed" } } : f,
+  );
+  const merged = capClaimsPerFile([...kept, ...withoutLoadingClaims(kept, added)]);
   return merged.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
 }
 
@@ -56,7 +61,9 @@ export function capClaimsPerFile(findings: ResourceFinding[]): ResourceFinding[]
   }
   const capped = new Map<ResourceFinding, number>();
   for (const claims of byUrl.values()) {
-    if (claims.length < 2) continue;
+    // Two claims of one kind on one URL are one file's own lines (the inline blocks of a page share its URL, and each
+    // block is already sized to its share), so the cap is across kinds only.
+    if (claims.length < 2 || new Set(claims.map((f) => f.kind)).size < 2) continue;
     const size = Math.max(...claims.map((f) => f.bytes));
     let left = size;
     for (const f of [...claims].sort((a, b) => claimRank(a) - claimRank(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id))) {

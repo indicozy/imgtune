@@ -277,3 +277,20 @@ describe("a file's claims across kinds never exceed its bytes", () => {
     expect(merged.find((f) => f.id === "svg:1")?.savedBytes).toBe(0);
   });
 });
+
+describe("an executed script is not an unused preload, and claims stay within a file", () => {
+  it("zeroes the unused-preload claim on a script whose coverage shows it ran", () => {
+    const preload: ResourceFinding = { id: "loading:preload:script:2", kind: "loading", url: `${SITE}/ui.js`, bytes: 1000, savedBytes: 1000, estimate: false, title: "unused preload ui.js", fix: ["move"], details: { check: "unused-preload", as: "script" } };
+    const js: ResourceFinding = { id: "js:2", kind: "js", url: `${SITE}/ui.js`, bytes: 1000, savedBytes: 780, estimate: true, title: "ui.js", fix: ["split"], details: { unusedShare: 0.78, totalBytes: 9000, usedBytes: 1000 } };
+    const merged = mergeResources([preload], [js]);
+    expect(merged.find((f) => f.id === "loading:preload:script:2")?.savedBytes).toBe(0);
+    expect(merged.find((f) => f.id === "js:2")?.savedBytes).toBe(780);
+  });
+
+  it("does not cap two claims of one kind on the same URL (inline blocks of the page share its URL)", () => {
+    const a: ResourceFinding = { id: "js:a", kind: "js", url: `${SITE}/`, bytes: 1000, savedBytes: 900, estimate: true, title: "a", fix: ["x"] };
+    const b: ResourceFinding = { id: "js:b", kind: "js", url: `${SITE}/`, bytes: 250, savedBytes: 200, estimate: true, title: "b", fix: ["x"] };
+    const merged = mergeResources([], [a, b]);
+    expect(merged.find((f) => f.id === "js:b")?.savedBytes).toBe(200);
+  });
+});
