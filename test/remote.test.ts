@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -28,6 +29,7 @@ import {
   ipv6Bytes,
   isBlockedAddress,
   duplicatesOf,
+  imageUrlSetHashOf,
   groupReports,
   renderScan,
   makeFetcher,
@@ -1876,5 +1878,26 @@ describe("groupReports for plain images with no srcset", () => {
     const members = [plainMember(phone("iphone-15"), 264, 1000)];
     const [report] = groupReports(members, 1, true);
     expect(report.srcset).toBeUndefined();
+  });
+});
+
+describe("imageUrlSetHashOf", () => {
+  const img = (currentSrc: string) => ({ currentSrc });
+  it("is the sha256 of the sorted unique image URLs, query included", () => {
+    const hash = imageUrlSetHashOf([{ images: [img("https://s.example/b.jpg?w=1"), img("https://s.example/a.jpg")] }, { images: [img("https://s.example/a.jpg"), img("")] }]);
+    expect(hash).toBe(createHash("sha256").update(["https://s.example/a.jpg", "https://s.example/b.jpg?w=1"].join("\n")).digest("hex"));
+  });
+
+  it("does not depend on the order of the images or the viewports", () => {
+    const one = imageUrlSetHashOf([{ images: [img("https://s.example/a.jpg"), img("https://s.example/b.jpg")] }]);
+    const other = imageUrlSetHashOf([{ images: [img("https://s.example/b.jpg")] }, { images: [img("https://s.example/a.jpg")] }]);
+    expect(other).toBe(one);
+  });
+
+  it("changes when a query string differs, and when an image of another viewport is not in the set", () => {
+    const base = imageUrlSetHashOf([{ images: [img("https://s.example/a.jpg?w=640")] }]);
+    expect(imageUrlSetHashOf([{ images: [img("https://s.example/a.jpg?w=320")] }])).not.toBe(base);
+    const both = imageUrlSetHashOf([{ images: [img("https://s.example/a.jpg?w=640")] }, { images: [img("https://s.example/c.jpg")] }]);
+    expect(both).not.toBe(base);
   });
 });

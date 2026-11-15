@@ -63,3 +63,41 @@ describe("compareRuns over two fixture folders", () => {
     expect(report.summary.p90RelativeDiff).toBeCloseTo(18, 6);
   });
 });
+
+describe("page-variant from the image URL set hash", () => {
+  /** A page summary with no parts: only the URL set and its hash matter here. */
+  const summary = (url: string, imageUrls: string[], imageUrlSetHash?: string): PageSummary => ({
+    url,
+    total: 0,
+    image: 0,
+    video: 0,
+    resources: 0,
+    imageUrls,
+    ...(imageUrlSetHash !== undefined ? { imageUrlSetHash } : {}),
+  });
+
+  it("uses the hashes when both pages have one: different hashes is a variant, equal hashes is not", () => {
+    const report = compareRuns(
+      [summary("http://h/x/", ["/a.jpg"], "h1"), summary("http://h/y/", ["/a.jpg"], "h2")],
+      [summary("http://h/x/", ["/b.jpg"], "h9"), summary("http://h/y/", ["/a.jpg", "/z.jpg"], "h2")],
+    );
+    expect(report.pages.find((p) => p.url === "http://h/x/")!.variant).toBe(true);
+    expect(report.pages.find((p) => p.url === "http://h/y/")!.variant).toBe(false);
+    expect(report.summary.variants).toBe(1);
+  });
+
+  it("falls back to comparing the URL sets when either page has no hash", () => {
+    const report = compareRuns(
+      [summary("http://h/x/", ["/a.jpg"], "h1"), summary("http://h/y/", ["/a.jpg"])],
+      [summary("http://h/x/", ["/a.jpg"]), summary("http://h/y/", ["/b.jpg"])],
+    );
+    // x: one side has no hash, so the URL sets decide (equal, not a variant); y: the URL sets differ.
+    expect(report.pages.find((p) => p.url === "http://h/x/")!.variant).toBe(false);
+    expect(report.pages.find((p) => p.url === "http://h/y/")!.variant).toBe(true);
+  });
+
+  it("carries the hash from the page JSON into the summary", () => {
+    const page = { url: "http://h/x/", status: "ok", images: [], videos: [], resources: [], imageUrlSetHash: "abc" } as unknown as PageResult;
+    expect(summarizePage(page).imageUrlSetHash).toBe("abc");
+  });
+});

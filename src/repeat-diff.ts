@@ -12,6 +12,8 @@ export interface PageSummary {
   video: number;
   resources: number;
   imageUrls: string[];
+  /** The page's image URL set hash (see imageUrlSetHashOf), when the page JSON has one. */
+  imageUrlSetHash?: string;
 }
 
 /** Bytes per view of one part, in run A, run B and their absolute difference. */
@@ -62,7 +64,15 @@ export function summarizePage(page: PageResult): PageSummary {
   const video = sum(onePerFile(page.videos ?? []).map((v) => videoSavingOf(v).view));
   const resources = sum((page.resources ?? []).map((r) => r.savedBytes));
   const imageUrls = [...new Set((page.images ?? []).map((img) => img.current.src).filter((src): src is string => typeof src === "string"))].sort();
-  return { url: page.url, total: image + video + resources, image, video, resources, imageUrls };
+  return {
+    url: page.url,
+    total: image + video + resources,
+    image,
+    video,
+    resources,
+    imageUrls,
+    ...(page.imageUrlSetHash !== undefined ? { imageUrlSetHash: page.imageUrlSetHash } : {}),
+  };
 }
 
 /** The 90th percentile, linearly interpolated between the two values around its rank (as check-report does). */
@@ -87,7 +97,11 @@ export function compareRuns(a: PageSummary[], b: PageSummary[]): RepeatReport {
     if (pb === undefined) continue;
     const total = partOf(pa.total, pb.total);
     const larger = Math.max(pa.total, pb.total);
-    const variant = pa.imageUrls.join("\n") !== pb.imageUrls.join("\n");
+    // The hashes decide when both pages have one; otherwise the two sorted URL lists are compared.
+    const variant =
+      pa.imageUrlSetHash !== undefined && pb.imageUrlSetHash !== undefined
+        ? pa.imageUrlSetHash !== pb.imageUrlSetHash
+        : pa.imageUrls.join("\n") !== pb.imageUrls.join("\n");
     pages.push({
       url: pa.url,
       total,
