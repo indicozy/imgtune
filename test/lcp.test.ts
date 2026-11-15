@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lcpImagesOf, lcpLinesOf, lcpViewportsOf } from "../src/lcp.js";
+import { lcpImagesOf, lcpLinesOf, lcpNameOf, lcpViewportsOf, shortSelectorOf } from "../src/lcp.js";
 import type { ImageRecord, ImagePerViewport } from "../src/images.js";
 import type { PageResult, ViewportReport } from "../src/remote.js";
 
@@ -48,7 +48,7 @@ describe("lcpLinesOf", () => {
   it("names the LCP image, the viewports it is at, its served bytes and what a fix saves", () => {
     const result = page([record("hero", ["iphone-15"], { file: "components/hero.tsx", line: 42 })], { "iphone-15": "image", desktop: "image" });
     expect(lcpLinesOf(result)).toEqual([
-      "LCP image (iphone-15): components/hero.tsx:42, 400 KB served, 288 KB fixable (exact 120 KB, est. 168 KB)",
+      "LCP image (iphone-15): body > img at components/hero.tsx:42, 400 KB served, 288 KB fixable (exact 120 KB, est. 168 KB)",
     ]);
   });
 
@@ -56,7 +56,7 @@ describe("lcpLinesOf", () => {
     const vector = record("logo", ["iphone-15"], { file: "components/Logo.tsx", line: 3 });
     vector.perViewport[0] = { ...vector.perViewport[0], skipped: "vector", servedBytes: 0 };
     expect(lcpLinesOf(page([vector], { "iphone-15": "image", desktop: "image" }))).toEqual([
-      "LCP image (iphone-15): components/Logo.tsx:3, not measured (vector)",
+      "LCP image (iphone-15): body > img at components/Logo.tsx:3, not measured (vector)",
     ]);
   });
 
@@ -72,7 +72,7 @@ describe("lcpLinesOf", () => {
 
   it("quotes the page's own names through the given function", () => {
     const result = page([record("hero", ["desktop"])], { desktop: "image" });
-    expect(lcpLinesOf(result, (text) => `<${text}>`)[0]).toMatch(/^LCP image \(<desktop>\): <Hero>, /);
+    expect(lcpLinesOf(result, (text) => `<${text}>`)[0]).toMatch(/^LCP image \(<desktop>\): <body > img>, /);
   });
 
   it("leaves a CSS background out of the LCP images", () => {
@@ -82,5 +82,26 @@ describe("lcpLinesOf", () => {
 
   it("reads the viewports of a record from its per-viewport flags", () => {
     expect(lcpViewportsOf(record("x", ["desktop"]))).toEqual(["desktop"]);
+  });
+});
+
+describe("lcpNameOf", () => {
+  it("names an LCP element by its short selector, alt text, file name and file:line", () => {
+    const name = lcpNameOf(
+      { selector: "main > ul:nth-of-type(1) > li:nth-of-type(2) > img", classes: "photo wide", alt: "Store front", file: "components/Hero.tsx", line: 42 },
+      "https://cdn.example/media/hero-3f9a.jpg?w=640",
+    );
+    expect(name).toBe('img.photo (alt "Store front", hero-3f9a.jpg) at components/Hero.tsx:42');
+  });
+
+  it("uses the id when the element has one, and the parent segment when it has neither id nor class", () => {
+    expect(shortSelectorOf("main > img#cover", "x")).toBe("img#cover");
+    expect(shortSelectorOf("main > ul:nth-of-type(1) > li:nth-of-type(2) > img", "")).toBe("li:nth-of-type(2) > img");
+  });
+
+  it("strips quotes and control characters from the alt text, and cuts it to 60 characters", () => {
+    const name = lcpNameOf({ selector: "img", classes: "", alt: `say "hi"\n${"x".repeat(80)}` }, "data:image/png;base64,AAAA");
+    expect(name).toMatch(/^img \(alt "say hi x{40,}", data URI\)$/);
+    expect(name.length).toBeLessThan(90);
   });
 });

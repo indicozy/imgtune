@@ -20,7 +20,7 @@ export { mdCode, mdText, safeText };
 export { MAX_INPUT_PIXELS, openImage };
 import { isLocalTarget, systemResolver, type Resolver } from "./address.js";
 import { loadVectorizer, stillFlatness, type Flatness } from "./vector-art.js";
-import { applyVector, FlatBuffers, runVectorPhase } from "./vector-phase.js";
+import { applyVector, FlatBuffers, runVectorPhase, vectorLine } from "./vector-phase.js";
 import { startEgressProxy, type EgressPolicy, type EgressProxy } from "./egress-proxy.js";
 import { makeFetcher, MAX_IMAGE_BYTES, type Fetcher, type FetchOptions } from "./fetch.js";
 import { sameSite } from "./site.js";
@@ -79,7 +79,7 @@ import {
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
-import { replayHarPath } from "./replay.js";
+import { replayActive, replayHarPath } from "./replay.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
@@ -1187,6 +1187,12 @@ export interface ObservedImage {
   posterOf?: string;
   /** The layout chain of the image at this viewport. */
   layout?: LayoutChainData;
+  /**
+   * The repeated list the image is in: its nearest ancestor-or-self with siblings of the same tag and class list under the same
+   * parent (a plain HTML list's items). `items` is the siblings, `inFirstViewport` how many of them are in the first viewport.
+   * Absent for an image with no such siblings, and in a light read.
+   */
+  listGroup?: { items: number; inFirstViewport: number };
   /** What identifies the element in its source. */
   locator?: ObservedLocator;
   /**
@@ -1291,7 +1297,11 @@ export interface MediaRecord {
  * The page's largest contentful paint, as the page stood before its first scroll: an image (its index among the page's
  * <img> elements, the same index as ObservedImage.index), another element, or none (no LCP entry).
  */
-export type LcpObservation = { kind: "image"; index: number } | { kind: "other"; url?: string } | { kind: "none" };
+export type LcpObservation =
+  | { kind: "image"; index: number }
+  /** `inHtml`: the URL is named in the served HTML (an inline style, an <img>, a preload), so it is found early. */
+  | { kind: "other"; url?: string; inHtml?: true }
+  | { kind: "none" };
 
 /** The most owner components whose function location is read per image (nearest first). */
 export const MAX_FUNCTION_LOCATIONS = 8;
@@ -1431,6 +1441,18 @@ export function contentRangeOf(headers: Record<string, string>): { start?: numbe
   return { start: Number(range[1]), ...(total !== undefined ? { total } : {}) };
 }
 
+/**
+ * The bytes a media response delivered. The browser's own count of its body when it has one (`sizes`, for a response that
+ * finished or was cut short and reports it). Else the bytes that arrived (`received`), capped at the response's span: a range
+ * response the browser stopped reading early has a span (the whole remaining file) far above what arrived, so the span is
+ * never the figure on its own. Undefined span: the received bytes alone.
+ */
+export function mediaReceivedBytes(input: { sizes?: number; received: number; span: number }): number {
+  if (input.sizes !== undefined && input.sizes > 0) return input.sizes;
+  if (input.received <= 0) return 0;
+  return input.span > 0 ? Math.min(input.received, input.span) : input.received;
+}
+
 /** Merges [start, end) ranges into the ascending, disjoint list that covers the same bytes. */
 export function mergeRanges(ranges: [number, number][]): [number, number][] {
   const sorted = ranges.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
@@ -1489,7 +1511,7 @@ function revealCappedOf(observations: ViewportObservation[]): number {
  * One read of the page as it stands: its images and whether it is a Next.js app. `quick` takes no stability pass (see
  * settledView): every hidden copy it finds is unverified.
  */
-async function readView(page: Page, light = false, withVideos = false, quick = false): Promise<PageView> {
+export async function readView(page: Page, light = false, withVideos = false, quick = false): Promise<PageView> {
   const seen = await page.evaluate(
     async ({ depth, maxOwners, maxBackgrounds, maxValue, light, withVideos, revealCap, revealWait, revealSettle, reveal }) => {
       const num = (value: string): number => {
@@ -1702,9 +1724,36 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
                   : undefined;
         return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img) };
       };
+      // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
+      const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
+      const listGroupOf = (el: Element): { items: number; inFirstViewport: number } | undefined => {
+        let node: Element | null = el;
+        for (let depth = 0; node && depth < 4; depth++) {
+          const parent: Element | null = node.parentElement;
+          if (parent === null) break;
+          const current: Element = node;
+          const cls = current.getAttribute("class") ?? "";
+          const siblings = Array.from(parent.children).filter((c) => c.tagName === current.tagName && (c.getAttribute("class") ?? "") === cls);
+          if (siblings.length >= 2) {
+            let group = listCache.get(current);
+            if (group === undefined) {
+              const inFirstViewport = siblings.filter((s) => {
+                const r = s.getBoundingClientRect();
+                return r.bottom > 0 && r.top < window.innerHeight;
+              }).length;
+              group = { items: siblings.length, inFirstViewport };
+              for (const s of siblings) listCache.set(s, group);
+            }
+            return group;
+          }
+          node = parent;
+        }
+        return undefined;
+      };
       const images = Array.from(document.querySelectorAll("img"), (img, index) => {
         const rect = img.getBoundingClientRect();
         const hidden = light ? undefined : hiddenReasonOf(img, rect);
+        const listGroup = light ? undefined : listGroupOf(img);
         return {
           index,
           currentSrc: img.currentSrc,
@@ -1721,6 +1770,7 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
             ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}) }
             : {}),
           layout: light ? undefined : layoutOf(img),
+          ...(listGroup !== undefined ? { listGroup } : {}),
           locator: {
             testid: img.closest("[data-testid]")?.getAttribute("data-testid") ?? undefined,
             alt: img.getAttribute("alt")?.slice(0, 120) ?? undefined,
@@ -2307,8 +2357,10 @@ async function readGroup(
   const mediaFallbacks: (() => void)[] = [];
   // The media requests in flight, by request id: the bytes received so far (CDP dataReceived), for the fallback above.
   const inFlightMedia = new Map<string, { url: string; bytes: number }>();
+  // The bytes of the media requests that ended (finished or failed), by URL: a cut-short request is gone from inFlightMedia.
+  const endedMediaBytes = new Map<string, number>();
   const streamedBytesOf = (url: string): number => {
-    let bytes = 0;
+    let bytes = endedMediaBytes.get(url) ?? 0;
     for (const entry of inFlightMedia.values()) if (entry.url === url) bytes += entry.bytes;
     return bytes;
   };
@@ -2438,20 +2490,23 @@ async function readGroup(
             addMediaResponse(media, { url, status, contentType, bytes, start, total });
             if (resourceRecord !== undefined) resourceRecord.bytes = bytes;
           };
+          // The bytes received are the browser's body count when it has one, else the data events (see mediaReceivedBytes).
+          // A range the browser cut short is never counted at its header span.
           mediaReads.push(
             (async () => {
+              let sizes: number | undefined;
+              // An aborted range request also finishes (with an error): its sizes still count what was received.
+              await response.finished().catch(() => undefined);
               try {
-                // An aborted range request also finishes (with an error): its sizes still count what was received.
-                await response.finished();
-                const { responseBodySize } = await response.request().sizes();
-                count(responseBodySize > 0 ? responseBodySize : headerBytes);
+                sizes = (await response.request().sizes()).responseBodySize;
               } catch {
-                count(headerBytes);
+                sizes = undefined;
               }
+              count(mediaReceivedBytes({ sizes, received: streamedBytesOf(url), span: headerBytes }));
             })(),
           );
-          // Still streaming at the settle: the bytes that have arrived so far (or the header bytes, when those are more).
-          mediaFallbacks.push(() => count(Math.max(headerBytes, streamedBytesOf(url))));
+          // Still streaming at the settle: the bytes that have arrived so far.
+          mediaFallbacks.push(() => count(mediaReceivedBytes({ received: streamedBytesOf(url), span: headerBytes })));
           return;
         }
         // Every other response is a resource record (see resources/): its body is read only when an analyzer wants it.
@@ -2519,6 +2574,8 @@ async function readGroup(
       });
       const done = (event: { requestId: string }): void => {
         busy.delete(event.requestId);
+        const entry = inFlightMedia.get(event.requestId);
+        if (entry !== undefined) endedMediaBytes.set(entry.url, (endedMediaBytes.get(entry.url) ?? 0) + entry.bytes);
         inFlightMedia.delete(event.requestId);
       };
       cdp.on("Network.loadingFinished", done);
@@ -2571,6 +2628,13 @@ async function readGroup(
           }
           const lcpImage = lcp?.kind === "image" ? seen.images.find((img) => img.index === lcp.index) : undefined;
           if (documentHtml !== undefined && lcpImage !== undefined && notInDocument(lcpImage.currentSrc, documentHtml)) lcpImage.notInHtml = true;
+          // A preload the served HTML and its Link header do not name was inserted by script: marked runtime (not judged, loading.ts).
+          if (documentHtml !== undefined && pageContext?.preloads !== undefined) {
+            const served = `${documentHtml}\n${loaded?.response?.headers()["link"] ?? ""}`;
+            for (const link of pageContext.preloads) if (notInDocument(link.href, served)) link.runtime = true;
+          }
+          // A background LCP whose URL the served HTML names (an inline style) is discovered with the document, not late.
+          if (documentHtml !== undefined && lcp?.kind === "other" && lcp.url !== undefined && !notInDocument(lcp.url, documentHtml)) lcp.inHtml = true;
           const status = loaded?.response?.status();
           if (debug !== undefined && functionsWanted !== undefined) {
             for (const img of seen.images) {
@@ -3940,7 +4004,7 @@ export async function analysePage(
     try {
       loadingFound = withoutDoubleClaims(
         loadingFindingsOf(
-          { pageUrl: ctx.pageUrl, images: [...images, ...backgroundRecords], videos, views: observations.map(loadingViewOf) },
+          { pageUrl: ctx.pageUrl, images: [...images, ...backgroundRecords], videos, views: observations.map(loadingViewOf), replay: replayActive() },
           ctx.deps.embedVendors,
         ),
         found ?? [],
@@ -4030,6 +4094,8 @@ export interface ScanOptions {
   viewportConcurrency?: number;
   /** Read and write the result cache under the scan's folder (default true; --no-cache turns it off). */
   cache?: boolean;
+  /** The result cache's folder (default <cwd>/.imgtune/cache). `imgtune index` puts it under its index folder. */
+  cacheDir?: string;
   aggressive: boolean;
   quality: boolean;
   viewports: Viewport[];
@@ -4593,7 +4659,7 @@ async function withBrowser<T>(
     const resolver = opts.resolver ?? systemResolver;
     const fetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
     // The result cache (see result-cache.ts): under the scan's folder, bounded, and off with --no-cache.
-    const cache = opts.cache === false ? undefined : new ResultCache(join(opts.cwd, CACHE_DIR));
+    const cache = opts.cache === false ? undefined : new ResultCache(opts.cacheDir ?? join(opts.cwd, CACHE_DIR));
     await cache?.trim();
     const deps: QualityDeps = {
       score: makeScorer("ssimulacra2", { projectDir: opts.cwd, gpu }),
@@ -5136,6 +5202,9 @@ export function renderScan(results: PageResult[], aggressive: boolean, hintsFile
   if (media !== undefined) lines.push(safeText(media), "");
   const vectorNote = results.find((r) => r.vectorNote !== undefined)?.vectorNote;
   if (vectorNote !== undefined) lines.push(safeText(vectorNote), "");
+  // The vector-art count (the same line as the summary's), so the lead is in the scan text and not only in the hints.
+  const vector = vectorLine(results);
+  if (vector !== undefined) lines.push(vector, "");
   for (const result of results) lines.push(...renderPage(result, aggressive, hintsFile?.(result)), "");
   const byHost = new Map<string, PageNumbers[]>();
   for (const result of results) {

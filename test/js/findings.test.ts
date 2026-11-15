@@ -24,7 +24,8 @@ const mod = (module: string, totalBytes: number, unusedBytes: number, over: Part
 
 /** The findings of one page of a run, by their id prefix (the kind of check). */
 async function findingsOf(pages: PageJsCss[], index = 0): Promise<ResourceFinding[]> {
-  return (await jsCssFindings(pages))[index].findings;
+  // The not-judged line (one per route type with a single page) is tested on its own; the rest of the tests skip it.
+  return (await jsCssFindings(pages))[index].findings.filter((f) => !f.id.startsWith("js:not-judged:"));
 }
 
 describe("file-level unused share", () => {
@@ -41,6 +42,67 @@ describe("file-level unused share", () => {
   });
 });
 
+describe("vendor bytes reconcile with the script responses", () => {
+  it("sums the wire bytes of every script response of the vendor, once per URL, including one with no captured text", async () => {
+    const vendorA = "https://cdn.vendor.test/a.js";
+    const vendorB = "https://cdn.vendor.test/b.js";
+    // A is loaded twice on the page (the same URL): counted once. B has no captured coverage: counted as used, so no claim.
+    const scripts = [
+      { url: vendorA, transferBytes: 6000 },
+      { url: vendorA, transferBytes: 6000 },
+      { url: vendorB, transferBytes: 14000 },
+    ];
+    const found = await findingsOf([{ ...page(`${SITE}/`, "home", [chunk({ url: vendorA, kind: "js", totalBytes: 1000, usedBytes: 1000, transferBytes: 6000 })]), scripts }]);
+    const row = found.find((f) => f.id.includes(":vendor:"));
+    expect(row?.bytes).toBe(20000);
+    expect(row?.savedBytes).toBe(0);
+  });
+});
+
+describe("on-every-page wording needs two pages", () => {
+  it("writes no 'loaded on all N pages' title on a single page, for a first-party file or a vendor", async () => {
+    const vendor = chunk({ url: "https://static.hotjar.com/c/hotjar.js", transferBytes: 9000, usedBytes: 0, totalBytes: 1000 });
+    const first = chunk({ url: `${SITE}/app.js`, usedBytes: 10, totalBytes: 1000, transferBytes: 800 });
+    const found = await findingsOf([page(`${SITE}/`, "home", [first, vendor])]);
+    expect(found.filter((f) => f.title.includes("loaded on all"))).toEqual([]);
+    expect(found.filter((f) => f.title.includes(" all "))).toEqual([]);
+  });
+});
+
+describe("the basis of a file's bytes", () => {
+  it("labels a file's size in the details as decoded (the captured text), and its saving as transfer", async () => {
+    const css = chunk({ url: `${SITE}/site.css`, kind: "css", totalBytes: 20000, usedBytes: 10000, transferBytes: 9000 });
+    const [f] = (await findingsOf([page(`${SITE}/`, "home", [css])])).filter((x) => x.kind === "css");
+    expect(f.details).toMatchObject({ unusedShare: 0.5, decodedBytes: 20000 });
+    expect(f.details).not.toHaveProperty("totalBytes");
+    expect(f.savedBytes).toBeCloseTo(4500, 6);
+    expect(f.title).toContain("50% unused");
+  });
+});
+
+describe("tiny CSS savings", () => {
+  it("does not report a CSS file whose saving is under 1 KB, and reports one that clears 1 KB and 5% of the file", async () => {
+    const tiny = chunk({ url: `${SITE}/p.css`, kind: "css", totalBytes: 5, usedBytes: 0, transferBytes: 5 });
+    const big = chunk({ url: `${SITE}/site.css`, kind: "css", totalBytes: 20000, usedBytes: 10000, transferBytes: 9000 });
+    const found = (await findingsOf([page(`${SITE}/`, "home", [tiny, big])])).filter((f) => f.kind === "css");
+    expect(found.map((f) => f.url)).toEqual([`${SITE}/site.css`]);
+  });
+});
+
+describe("finding ids of inline blocks", () => {
+  it("gives each inline block of one page its own id, and its title and details come from the same block", async () => {
+    // Two inline style blocks share the page's URL: their ids must differ, and each row's title must name its own numbers.
+    const first = chunk({ url: `${SITE}/`, kind: "css", totalBytes: 10000, usedBytes: 2000, transferBytes: 8000 });
+    const second = chunk({ url: `${SITE}/`, kind: "css", totalBytes: 50000, usedBytes: 0, transferBytes: 40000 });
+    const found = (await findingsOf([page(`${SITE}/`, "home", [first, second])])).filter((f) => f.kind === "css");
+    expect(found).toHaveLength(2);
+    expect(new Set(found.map((f) => f.id)).size).toBe(2);
+    for (const f of found) {
+      expect(f.title).toContain(`${Math.round((f.details?.unusedShare as number) * 100)}% unused`);
+    }
+  });
+});
+
 describe("never runs", () => {
   const heavy = mod("pkg:chart.js", 500, 500, { package: "chart.js", version: "4.4.0" });
   const used = mod("pkg:chart.js", 500, 0, { package: "chart.js", version: "4.4.0" });
@@ -50,21 +112,33 @@ describe("never runs", () => {
     const pages = [
       page(`${SITE}/p/1`, "product", [withChart(heavy)]),
       page(`${SITE}/p/2`, "product", [withChart(heavy)]),
-      page(`${SITE}/`, "home", [withChart(used)]),
+      page(`${SITE}/`, "home", [chunk({ modules: [mod("pkg:other", 500, 0, { package: "other", version: "1.0.0" })], hasMap: true })]),
     ];
     const result = await jsCssFindings(pages);
     const onProduct = result[0].findings.filter((f) => f.id.includes(":never:"));
     expect(onProduct).toHaveLength(1);
     expect(result[1].findings.filter((f) => f.id.includes(":never:"))).toHaveLength(1);
     expect(result[2].findings.filter((f) => f.id.includes(":never:"))).toEqual([]);
-    expect(onProduct[0].title).toBe("chart.js@4.4.0 is loaded on product and never runs");
+    expect(onProduct[0].title).toBe("chart.js@4.4.0 is loaded on product and did not run during load");
+    // The line is a lead: out of the headline totals, as the other leads are.
+    expect(onProduct[0].details).toMatchObject({ lead: true });
+  });
+
+  it("does not claim a module that another route type's page runs", async () => {
+    const pages = [
+      page(`${SITE}/p/1`, "product", [withChart(heavy)]),
+      page(`${SITE}/p/2`, "product", [withChart(heavy)]),
+      page(`${SITE}/`, "home", [withChart(used)]),
+    ];
+    const result = await jsCssFindings(pages);
+    expect(result.flatMap((r) => r.findings).filter((f) => f.id.includes(":never:"))).toEqual([]);
   });
 
   it("counts a module as never running when at most 1% of its bytes ran, and not above that", async () => {
     const boundary = mod("pkg:chart.js", 1000, 999, { package: "chart.js", version: "4.4.0" });
     const ran = mod("pkg:chart.js", 1000, 980, { package: "chart.js", version: "4.4.0" });
-    const atBoundary = await jsCssFindings([page(`${SITE}/p/1`, "product", [withChart(boundary)])]);
-    const aboveBoundary = await jsCssFindings([page(`${SITE}/p/1`, "product", [withChart(ran)])]);
+    const atBoundary = await jsCssFindings([page(`${SITE}/p/1`, "product", [withChart(boundary)]), page(`${SITE}/p/2`, "product", [withChart(boundary)])]);
+    const aboveBoundary = await jsCssFindings([page(`${SITE}/p/1`, "product", [withChart(ran)]), page(`${SITE}/p/2`, "product", [withChart(ran)])]);
     expect(atBoundary[0].findings.some((f) => f.id.includes(":never:"))).toBe(true);
     expect(aboveBoundary[0].findings.some((f) => f.id.includes(":never:"))).toBe(false);
   });
@@ -87,8 +161,29 @@ describe("never runs", () => {
     expect(result[0].findings.filter((f) => f.id.includes(":never:"))).toEqual([]);
   });
 
+  it("does not judge a route type with one scanned page: no finding, one not-judged line for the route", async () => {
+    const pages = [page(`${SITE}/p/1`, "product", [withChart(heavy)])];
+    const found = (await jsCssFindings(pages))[0].findings;
+    expect(found.filter((f) => f.id.includes(":never:"))).toEqual([]);
+    const notJudged = found.filter((f) => f.id.startsWith("js:not-judged:"));
+    expect(notJudged.map((f) => f.title)).toEqual(["not judged: product has 1 scanned page (needs 2)"]);
+    expect(notJudged[0].savedBytes).toBe(0);
+  });
+
+  it("writes the not-judged line once per route type, not once per file", async () => {
+    const pages = [page(`${SITE}/p/1`, "product", [withChart(heavy), chunk({ url: `${SITE}/other.js` }), chunk({ url: `${SITE}/third.js` })])];
+    const found = (await jsCssFindings(pages))[0].findings;
+    expect(found.filter((f) => f.id.startsWith("js:not-judged:"))).toHaveLength(1);
+  });
+
+  it("does not judge a module loaded on all pages of a route type with one scanned page", async () => {
+    const pages = [page(`${SITE}/`, "home", [chunk({ url: `${SITE}/shared.js`, modules: [heavy], hasMap: true, usedBytes: 0 })])];
+    const found = await findingsOf(pages);
+    expect(found.filter((f) => f.title.includes("is loaded on all"))).toEqual([]);
+  });
+
   it("gives the fixed never-runs hint, with the import step and the interaction caveat", async () => {
-    const [finding] = (await findingsOf([page(`${SITE}/p/1`, "product", [withChart(heavy)])])).filter((f) => f.id.includes(":never:"));
+    const [finding] = (await findingsOf([page(`${SITE}/p/1`, "product", [withChart(heavy)]), page(`${SITE}/p/2`, "product", [withChart(heavy)])])).filter((f) => f.id.includes(":never:"));
     expect(finding.fix).toEqual([
       "import it with dynamic()/import() where it is used",
       "loaded on page load and not run during the scan; check whether it is needed before interaction",
@@ -117,7 +212,7 @@ describe("duplicates, polyfills, minify and vendors", () => {
   it("reports an unminified file of 5 KB or more with the minify fix and an estimate", async () => {
     const pretty = Array.from({ length: 300 }, (_, i) => `    const value${i} = compute(${i}) + offset; // step ${i}`).join("\n");
     const minify = await minifyVerdict(pretty, "js");
-    const found = (await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, minify, totalBytes: pretty.length, usedBytes: pretty.length, transferBytes: 3000 })])])).find((f) => f.id.includes(":minify:"));
+    const found = (await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, minify, totalBytes: pretty.length, usedBytes: pretty.length, transferBytes: 40000 })])])).find((f) => f.id.includes(":minify:"));
     expect(found?.fix[0]).toBe("enable minification for app.js");
     expect(found?.estimate).toBe(true);
     expect(found?.savedBytes).toBeGreaterThan(0);
@@ -140,7 +235,7 @@ describe("duplicates, polyfills, minify and vendors", () => {
 
   it("flags a file almost unused on every page, with the remove-or-lazy-load wording", async () => {
     const shared = chunk({ url: `${SITE}/app.js`, usedBytes: 10, totalBytes: 1000, transferBytes: 800 });
-    const result = await jsCssFindings([page(`${SITE}/`, "home", [shared]), page(`${SITE}/shop`, "shop", [shared])]);
+    const result = await jsCssFindings([page(`${SITE}/`, "home", [shared]), page(`${SITE}/shop`, "home", [shared])]);
     for (const { findings } of result) {
       const found = findings.find((f) => f.id.includes(":unused:"));
       expect(found?.fix).toEqual(["remove it, or load it only where it is used"]);
@@ -175,7 +270,7 @@ describe("output", () => {
 describe("one claim per byte", () => {
   it("claims a first-party file's bytes once when it is flagged unused on every page", async () => {
     const shared = chunk({ url: `${SITE}/app.js`, usedBytes: 10, totalBytes: 1000, transferBytes: 800 });
-    const [home] = await jsCssFindings([page(`${SITE}/`, "home", [shared]), page(`${SITE}/shop`, "shop", [shared])]);
+    const [home] = await jsCssFindings([page(`${SITE}/`, "home", [shared]), page(`${SITE}/shop`, "home", [shared])]);
     const claims = home.findings.filter((f) => f.url === `${SITE}/app.js` && f.savedBytes > 0);
     expect(claims).toHaveLength(1);
     expect(claims[0].id).toContain(":unused:");
@@ -197,10 +292,10 @@ describe("one claim per byte, minify with unused", () => {
     const minify = await minifyVerdict(pretty, "js");
     const file = `${SITE}/app.js`;
     const found = await findingsOf([
-      page(`${SITE}/`, "home", [chunk({ url: file, minify, totalBytes: pretty.length, usedBytes: pretty.length * 0.2, transferBytes: 3000 })]),
+      page(`${SITE}/`, "home", [chunk({ url: file, minify, totalBytes: pretty.length, usedBytes: pretty.length * 0.2, transferBytes: 40000 })]),
     ]);
     const claimed = found.filter((f) => f.url === file).reduce((total, f) => total + f.savedBytes, 0);
-    expect(claimed).toBeLessThanOrEqual(3000);
+    expect(claimed).toBeLessThanOrEqual(40000);
     expect(found.some((f) => f.id.includes(":minify:"))).toBe(true);
   });
 });
@@ -221,7 +316,7 @@ describe("a module under a partly unused file claims nothing more than its file 
   it("keeps a module's named finding, with no saving of its own, when the file line claims the unused share", async () => {
     const heavy = mod("pkg:chart.js", 500, 500, { package: "chart.js", version: "4.4.0" });
     const partly = chunk({ url: `${SITE}/vendor-app.js`, modules: [heavy], hasMap: true, usedBytes: 500, totalBytes: 1000, transferBytes: 800 });
-    const [home] = await jsCssFindings([page(`${SITE}/`, "home", [partly])]);
+    const [home] = await jsCssFindings([page(`${SITE}/`, "home", [partly]), page(`${SITE}/about`, "home", [partly])]);
     const claimed = home.findings.filter((f) => f.url === `${SITE}/vendor-app.js`).reduce((total, f) => total + f.savedBytes, 0);
     expect(claimed).toBeLessThanOrEqual(800);
     expect(home.findings.some((f) => f.id.includes(":never:"))).toBe(true);

@@ -32,8 +32,7 @@ export function assetFilesOf(files: readonly string[]): string[] {
  * The sha256 of each asset file of the repository, by path. A file whose stat (mtime and size) matches the cache is not read
  * again. Files over MAX_ASSET_BYTES, unreadable files and files that vanished are left out.
  */
-export async function repoDigestsOf(root: string, files: readonly string[]): Promise<Map<string, AssetDigest>> {
-  const cacheFile = join(root, ASSET_CACHE_FILE);
+export async function repoDigestsOf(root: string, files: readonly string[], cacheFile: string = join(root, ASSET_CACHE_FILE)): Promise<Map<string, AssetDigest>> {
   const cache = await readCache(cacheFile);
   const out = new Map<string, AssetDigest>();
   let changed = false;

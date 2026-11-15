@@ -11,6 +11,11 @@ export function harKey(url: string): string {
 }
 
 /** The HAR file of a page at a viewport, or undefined when replay is off. Throws when replay is on and the HAR is missing. */
+/** Whether a replay is set (IMGTUNE_REPLAY_HAR): the page's bytes are then the recorded bodies, not the live ones. */
+export function replayActive(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env.IMGTUNE_REPLAY_HAR ?? "") !== "";
+}
+
 export function replayHarPath(pageUrl: string, viewport: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
   const dir = env.IMGTUNE_REPLAY_HAR;
   if (dir === undefined || dir === "") return undefined;

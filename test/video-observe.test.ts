@@ -12,6 +12,7 @@ import { launchChromium } from "../src/browser.js";
 import { systemResolver } from "../src/address.js";
 import {
   addMediaResponse,
+  mediaReceivedBytes,
   contentRangeOf,
   isOutOfScopeVideo,
   mediaBytesOf,
@@ -64,6 +65,13 @@ const EMPTY_POSTER_PAGE = `<!doctype html><html><head><meta charset="utf-8"><tit
 const SRC_WINS_PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <video id="both" autoplay muted width="320" height="180" src="/missing.webm"><source src="/clip.webm" type="video/webm"><source src="/clip.mp4" type="video/mp4"></video>
 </body></html>`;
+
+/** A range the browser reads only part of: 1 MB of a 40 MB span, then the connection is dropped (a metadata preload stops early). */
+function cutShort(res: ServerResponse, body: Buffer): void {
+  res.writeHead(206, { "content-type": "video/mp4", "accept-ranges": "bytes", "content-range": `bytes 0-${body.length - 1}/${body.length}`, "content-length": body.length });
+  res.write(body.subarray(0, 1024 * 1024));
+  setTimeout(() => res.socket?.destroy(), 300);
+}
 
 /** Serves a file with Range support, as Chromium requests video: 206 with Content-Range for a range request. */
 function serveRanged(req: IncomingMessage, res: ServerResponse, body: Buffer, type: string): void {
@@ -131,6 +139,27 @@ describe("mediaBytesOf", () => {
   it("is undefined when neither header gives a length", () => {
     expect(mediaBytesOf({})).toBeUndefined();
     expect(mediaBytesOf({ "content-range": "garbage" })).toBeUndefined();
+  });
+});
+
+describe("mediaReceivedBytes", () => {
+  it("takes the browser's body count of a finished response", () => {
+    expect(mediaReceivedBytes({ sizes: 2_400_000, received: 9, span: 71_000_000 })).toBe(2_400_000);
+  });
+
+  it("takes the bytes received of a cut-short range response, never its whole span", () => {
+    // A 206 for 0-71 MB that the browser read 2.4 MB of before it stopped: the span is not what arrived.
+    expect(mediaReceivedBytes({ received: 2_400_000, span: 71_000_000 })).toBe(2_400_000);
+    expect(mediaReceivedBytes({ sizes: 0, received: 2_400_000, span: 71_000_000 })).toBe(2_400_000);
+  });
+
+  it("caps the received bytes at the response's span, and counts them alone when the span is unknown", () => {
+    expect(mediaReceivedBytes({ received: 500, span: 300 })).toBe(300);
+    expect(mediaReceivedBytes({ received: 500, span: 0 })).toBe(500);
+  });
+
+  it("is 0 when nothing was received, whatever the span", () => {
+    expect(mediaReceivedBytes({ received: 0, span: 71_000_000 })).toBe(0);
   });
 });
 
@@ -208,6 +237,7 @@ describe("videos and media responses of a page", () => {
     const webm = readFileSync(join(FIXTURES, "clip.webm"));
     const mp4 = readFileSync(join(FIXTURES, "clip.mp4"));
     const still = readFileSync(join(FIXTURES, "still.png"));
+    const cutBody = Buffer.alloc(40 * 1024 * 1024, 7);
     server = createServer((req, res) => {
       const path = new URL(req.url ?? "/", "http://fixture.invalid").pathname;
       if (path === "/page.html") {
@@ -239,6 +269,11 @@ describe("videos and media responses of a page", () => {
         serveRanged(req, res, mp4, "video/mp4");
       } else if (path === "/broken.webm") {
         serveRanged(req, res, Buffer.from("this is not a media file, so the browser cannot decode it"), "video/webm");
+      } else if (path === "/cut.html") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><video id="cut" preload="metadata" src="/cut.mp4" width="320" height="180"></video>`);
+      } else if (path === "/cut.mp4") {
+        cutShort(res, cutBody);
       } else if (path === "/still.png") {
         res.writeHead(200, { "content-type": "image/png", "content-length": still.length });
         res.end(still);
@@ -354,6 +389,15 @@ describe("videos and media responses of a page", () => {
     expect(record?.bytes).toBeGreaterThan(0);
     // The browser's count is the encoded body: the chunk framing (size lines and CRLFs) adds a few dozen bytes to the file.
     expect(Math.abs((record?.bytes ?? 0) - fileBytes)).toBeLessThan(fileBytes * 0.01);
+  }, 90_000);
+
+  it("counts the bytes a cut-short range actually received, not the 40 MB span it was answered with", async () => {
+    const [outcome] = await observeLoads(browser as Browser, `${base}/cut.html`, [desktop], guard);
+    if (!outcome.ok) throw outcome.error;
+    const media = outcome.value.media?.get(`${base}/cut.mp4`);
+    expect(media).toBeDefined();
+    expect(media?.bytes ?? 0).toBeGreaterThan(0);
+    expect(media?.bytes ?? 0).toBeLessThan(8 * 1024 * 1024);
   }, 90_000);
 
   it("records the media responses by URL, with the bytes the browser counted for each", async () => {

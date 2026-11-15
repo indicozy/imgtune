@@ -26,6 +26,8 @@ const nextTexts: Record<string, string> = {
   "components/a.tsx": 'import { b } from "./b";\nexport const a = b;',
   "components/b.tsx": 'import { a } from "./a";\nexport const b = a;',
   "components/orphan.tsx": "export default () => null;",
+  // An alias import nothing reaches: unmapped, and its unresolved import is the one reason it is listed for.
+  "components/stray.tsx": 'import { x } from "@/nowhere";\nexport default () => null;',
   "lib/format.ts": 'import { money } from "./money";\nexport const format = () => money;',
   "lib/money.ts": "export const money = 1;",
   "lib/orphan.ts": "export const x = 1;",
@@ -84,7 +86,14 @@ describe("pickPages on a Next-style app", () => {
       { url: `${ORIGIN}/blog/a`, reasons: ["imports components/card.tsx via app/blog/[slug]/page.tsx"] },
       { url: `${ORIGIN}/blog/b`, reasons: ["imports components/card.tsx via app/blog/[slug]/page.tsx"] },
     ]);
-    expect(r.unmapped).toEqual([{ file: "components/card.tsx", why: "unresolved import" }]);
+    // Mapped by the picker to three pages: an alias import it could not resolve does not make it unmapped.
+    expect(r.unmapped).toEqual([]);
+  });
+
+  it("lists an unmapped file with an unresolved import once, with that reason", async () => {
+    const r = await runNext(["components/stray.tsx"]);
+    expect(r.pages).toEqual([]);
+    expect(r.unmapped).toEqual([{ file: "components/stray.tsx", why: "unresolved import" }]);
   });
 
   it("walks a util through two hops to the pages that reach it", async () => {

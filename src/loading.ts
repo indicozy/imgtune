@@ -5,7 +5,7 @@
 import { sha1 } from "./atomic.js";
 import type { PageContextData } from "./resources/capture.js";
 import type { ImageRecord } from "./images.js";
-import { whereOf, whereOfLocator } from "./lcp.js";
+import { lcpNameOf, whereOfLocator } from "./lcp.js";
 import type { LcpObservation, ObservedImage, ViewportObservation } from "./remote.js";
 import type { ObservedBackground } from "./backgrounds.js";
 import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
@@ -28,6 +28,8 @@ export interface LoadingView {
 }
 
 export interface LoadingInput {
+  /** A replay (IMGTUNE_REPLAY_HAR): a range read there returns the recorded whole body, so no preload byte is claimed (see videoFindings). */
+  replay?: boolean;
   pageUrl: string;
   /** The page's image records: the <img> elements and the CSS background layers. */
   images: ImageRecord[];
@@ -124,11 +126,13 @@ function lcpRecordAt(images: ImageRecord[], viewport: string): ImageRecord | und
 }
 
 /**
- * The number of a repeated list's items that are in the first viewport: the records that share the element's component (or
- * its file and line) with this one, counted where one of their rows is an element in the first viewport at this view.
+ * The number of a repeated list's items that are in the first viewport. The element's DOM group (its siblings with the same
+ * parent, tag and class list, see ObservedImage.listGroup) when the page has one; else the records that share the element's
+ * component (or its file and line), counted where one of their rows is an element in the first viewport at this view.
  * Undefined when the list is a single element or the scan does not say where the items are (no domIndex on the rows).
  */
-function firstViewportItemsOf(record: ImageRecord, images: ImageRecord[], views: LoadingView[], viewport: string): number | undefined {
+function firstViewportItemsOf(record: ImageRecord, img: ObservedImage, images: ImageRecord[], views: LoadingView[], viewport: string): number | undefined {
+  if (img.listGroup !== undefined && img.listGroup.items >= 2) return img.listGroup.inFirstViewport;
   const key = listKeyOf(record);
   if (key === undefined) return undefined;
   const members = images.filter((r) => r.kind !== "css-background" && listKeyOf(r) === key);
@@ -172,7 +176,7 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
       const entry = imageLcp.get(record) ?? { viewports: [], view, img };
       entry.viewports.push(view.viewport);
       imageLcp.set(record, entry);
-    } else if (lcp.kind === "other" && lcp.url !== undefined) {
+    } else if (lcp.kind === "other" && lcp.url !== undefined && lcp.inHtml !== true) {
       const entry = backgroundLcp.get(lcp.url) ?? { viewports: [], view };
       entry.viewports.push(view.viewport);
       backgroundLcp.set(lcp.url, entry);
@@ -180,11 +184,11 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
   }
 
   for (const [record, { viewports, view, img }] of imageLcp) {
-    const where = whereOf(record);
+    const where = lcpNameOf(record.locator, img.currentSrc);
     const bytes = Math.max(0, ...record.perViewport.filter((p) => viewports.includes(p.viewport)).map((p) => p.servedBytes));
     const locator = { selector: record.locator.selector, ...(record.locator.file !== undefined ? { file: record.locator.file, line: record.locator.line } : {}) };
     if (record.lazy === true) {
-      const items = firstViewportItemsOf(record, input.images, input.views, viewports[0]);
+      const items = firstViewportItemsOf(record, img, input.images, input.views, viewports[0]);
       const list = items === undefined ? "" : items === 1 ? " (for the first item of the list)" : ` (for the first ${items} items of the list)`;
       out.push({
         id: `loading:lcp-lazy:${record.id}`,
@@ -227,7 +231,7 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
     const background = input.images.find((r) => r.kind === "css-background" && (r.current.src === url || r.current.srcsetCandidates.some((c) => c.url === url)));
     // Only a URL some CSS background names is a background LCP: any other URL-bearing entry (a <video poster>) is not.
     if (background === undefined || preloaded.has(url)) continue;
-    const where = whereOf(background);
+    const where = lcpNameOf(background.locator, url);
     const bytes = Math.max(0, ...input.views.filter((v) => viewports.includes(v.viewport)).map((v) => v.responses?.get(url)?.bytes ?? 0));
     out.push({
       id: `loading:lcp-priority:${sha1(url).slice(0, 12)}`,
@@ -279,17 +283,18 @@ const kbOf = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
  * file's bytes count once (the browser fetches a file once per viewport).
  */
 export function videoFindings(input: LoadingInput): ResourceFinding[] {
-  const files = new Map<string, { first: VideoRecord; kind: string; noPoster: boolean; loaded: Map<string, number>; unmeasured: Set<string>; elements: number }>();
+  const files = new Map<string, { first: VideoRecord; kind: string; noPoster: boolean; loaded: Map<string, number>; unmeasured: Set<string>; elements: number; seen: Set<string> }>();
   for (const video of input.videos) {
     const kind = preloadKindOf(video.attributes);
     if (kind === "autoplay" || kind === "none") continue;
-    const entry = files.get(video.src) ?? { first: video, kind, noPoster: false, loaded: new Map<string, number>(), unmeasured: new Set<string>(), elements: 0 };
+    const entry = files.get(video.src) ?? { first: video, kind, noPoster: false, loaded: new Map<string, number>(), unmeasured: new Set<string>(), elements: 0, seen: new Set<string>() };
     entry.elements += 1;
     entry.noPoster = entry.noPoster || !video.attributes.poster;
     // A metadata or default preload reads a header range. A read that spans the whole file is an open-ended range the browser
     // may have cut short: the bytes it took are not known, so they are not claimed (auto is browser-dependent and labelled so).
     const whole = kind !== "auto" && video.bytes.perPlay > 0 ? video.bytes.perPlay * 0.9 : Number.POSITIVE_INFINITY;
     for (const row of video.perViewport) {
+      entry.seen.add(row.viewport);
       const bytes = row.loadBytes ?? row.bytes;
       if (bytes >= whole) entry.unmeasured.add(row.viewport);
       else if (bytes > 0) entry.loaded.set(row.viewport, Math.max(entry.loaded.get(row.viewport) ?? 0, bytes));
@@ -297,7 +302,26 @@ export function videoFindings(input: LoadingInput): ResourceFinding[] {
     files.set(video.src, entry);
   }
   const out: ResourceFinding[] = [];
-  for (const [src, { first, kind, noPoster, loaded, unmeasured, elements }] of files) {
+  for (const [src, { first, kind, noPoster, loaded, unmeasured, elements, seen }] of files) {
+    if (input.replay === true) {
+      // A replay records no live bytes for a preload: the finding stands on the markup (no poster) or on a recorded body that is large.
+      if (!noPoster && ![...loaded.values()].some((bytes) => bytes >= LARGE_PRELOAD_BYTES)) continue;
+      const viewports = [...seen];
+      const where = whereOfLocator(first.locator);
+      out.push({
+        id: `loading:video-preload:${first.id}`,
+        kind: "loading",
+        url: src,
+        bytes: 0,
+        savedBytes: 0,
+        estimate: true,
+        title: `video ${where}: preload=${kind}, bytes on load not measured on replay (${names(viewports)})`,
+        fix: [`set preload="none" and give the <video> a poster image (a still frame at its rendered width) ${where}`],
+        details: { check: "video-preload", viewports, preload: kind, poster: !noPoster, elements, measured: false, replay: true },
+        locator: { selector: first.locator.selector, ...(first.locator.file !== undefined ? { file: first.locator.file, line: first.locator.line } : {}) },
+      });
+      continue;
+    }
     if (loaded.size === 0 && noPoster && unmeasured.size > 0) {
       // No poster and a read that spans the file: the video is a preload to fix, but its bytes are not measured.
       const viewports = [...unmeasured];
@@ -427,11 +451,17 @@ function fetchedBytesOf(view: LoadingView, href: string): number | undefined {
  */
 export function preloadFindings(input: LoadingInput): ResourceFinding[] {
   const groups = new Map<string, { as: string; href: string; views: { view: LoadingView; media: string | undefined }[] }>();
+  // A preload the served HTML and its Link header do not name was inserted at runtime (see readView): not judged, and counted.
+  const runtime = new Set<string>();
   for (const view of input.views) {
     // A modulepreload (its `as` is empty) is not judged: the browser does not say which module graph ran.
     for (const link of view.pageContext?.preloads ?? []) {
       const href = absoluteOf(link.href, input.pageUrl);
       if (href === undefined || !["font", "image", "script", "style"].includes(link.as)) continue;
+      if (link.runtime === true) {
+        runtime.add(href);
+        continue;
+      }
       const key = `${link.as}|${href}`;
       const group = groups.get(key) ?? { as: link.as, href, views: [] };
       group.views.push({ view, media: link.media });
@@ -439,6 +469,19 @@ export function preloadFindings(input: LoadingInput): ResourceFinding[] {
     }
   }
   const out: ResourceFinding[] = [];
+  if (runtime.size > 0) {
+    out.push({
+      id: "loading:runtime-preloads",
+      kind: "loading",
+      url: input.pageUrl,
+      bytes: 0,
+      savedBytes: 0,
+      estimate: false,
+      title: `${runtime.size} runtime preload${runtime.size === 1 ? "" : "s"} not judged`,
+      fix: [],
+      details: { check: "runtime-preloads", count: runtime.size },
+    });
+  }
   for (const { as, href, views } of groups.values()) {
     const used: LoadingView[] = [];
     const unused: LoadingView[] = [];
@@ -490,11 +533,13 @@ export function embedFindings(input: LoadingInput, vendors: readonly EmbedVendor
       const embed = view.pageContext?.embeds?.find((e) => e.vendor === vendor.vendor);
       if (embed === undefined || embed.markup > 0 || embed.iframes > 0) continue;
       const frames = resources.filter((r) => r.resourceType === "document" && hostOfVendor(r.url, vendor));
-      const frameBytes = frames.reduce((sum, r) => sum + r.bytes, 0);
+      // The bytes on the wire (transferBytes), as the vendor lines count them; a record without them uses its body length.
+      const wireOf = (r: { bytes: number; transferBytes?: number }): number => r.transferBytes ?? r.bytes;
+      const frameBytes = frames.reduce((sum, r) => sum + wireOf(r), 0);
       for (const loader of resources.filter((r) => r.resourceType === "script" && embedVendorOf(r.url, [vendor]) !== undefined)) {
         const entry = loaders.get(loader.url) ?? { viewports: [], bytes: 0 };
         entry.viewports.push(view.viewport);
-        entry.bytes = Math.max(entry.bytes, loader.bytes + frameBytes);
+        entry.bytes = Math.max(entry.bytes, wireOf(loader) + frameBytes);
         loaders.set(loader.url, entry);
       }
     }

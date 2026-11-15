@@ -41,6 +41,9 @@ export interface ChunkInput {
   hasMap: boolean;
 }
 
+/** The fewest scanned pages of a route type that judge "never runs" and "loaded on all N pages" (fewer: not judged). */
+export const MIN_JUDGED_PAGES = 2;
+
 /** One scanned page: its route type (pages of one type are compared for "never runs"), its chunks, and whether its coverage
  * includes the scroll pass (a module is called "never runs" only when it does). */
 export interface PageJsCss {
@@ -48,6 +51,8 @@ export interface PageJsCss {
   routeType: string;
   afterScroll: boolean;
   chunks: ChunkInput[];
+  /** Every script response of the page: its URL and its wire bytes (the largest over the viewports). The vendor lines sum these. */
+  scripts?: { url: string; transferBytes: number }[];
 }
 
 export interface PageJsCssFindings {
@@ -74,11 +79,11 @@ function fileOf(url: string): string {
 const ratioOf = (c: ChunkInput): number => (c.totalBytes > 0 ? c.transferBytes / c.totalBytes : 0);
 
 /** The file-level finding: the share of the file unused on the page, applied to its transfer bytes. */
-function fileFinding(c: ChunkInput, unusedShare: number): ResourceFinding {
+function fileFinding(c: ChunkInput, unusedShare: number, key: string): ResourceFinding {
   const file = fileOf(c.url);
   const saved = unusedShare * c.transferBytes;
   return {
-    id: `${c.kind}:${hash(c.url)}`,
+    id: `${c.kind}:${hash(key)}`,
     kind: c.kind,
     url: c.url,
     bytes: c.transferBytes,
@@ -86,17 +91,23 @@ function fileFinding(c: ChunkInput, unusedShare: number): ResourceFinding {
     estimate: true,
     title: `${file}: ${pct(unusedShare)} unused on this page (${kib(saved)} of transfer)`,
     fix: [`split or lazy-load: ${file} uses ${pct(1 - unusedShare)} on this page`],
-    details: { unusedShare, totalBytes: c.totalBytes, usedBytes: c.usedBytes },
+    // The sizes are of the captured text (decoded); the saving is the unused share of the transfer bytes.
+    details: { unusedShare, decodedBytes: c.totalBytes, usedBytes: c.usedBytes },
   };
 }
 
+/** A CSS or minify saving too small to act on: under 1 KB, or under 5% of the file's transfer bytes. Not reported. */
+const TINY_SAVING_BYTES = 1024;
+const TINY_SAVING_SHARE = 0.05;
+const tinySaving = (saved: number, c: ChunkInput): boolean => saved < TINY_SAVING_BYTES || saved < TINY_SAVING_SHARE * c.transferBytes;
+
 /** The minify finding of one file: the estimated saving applied to its transfer bytes. */
-function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare = 0): ResourceFinding {
+function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare: number, key: string): ResourceFinding {
   const file = fileOf(c.url);
   // The minify saving is of the bytes the unused line does not claim, so a file's two lines add up to at most its bytes.
   const saved = verdict.savedShare * c.transferBytes * (1 - claimedShare);
   return {
-    id: `${c.kind}:minify:${hash(c.url)}`,
+    id: `${c.kind}:minify:${hash(key)}`,
     kind: c.kind,
     url: c.url,
     bytes: c.transferBytes,
@@ -154,11 +165,23 @@ function modulesOf(page: PageJsCss): Map<string, ModuleEntry> {
 function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): void {
   const routes = new Map<string, number[]>();
   pages.forEach((page, i) => routes.set(page.routeType, [...(routes.get(page.routeType) ?? []), i]));
+  // A module that any page ran is not "did not run": its code is in use somewhere on the site, whatever its route type.
+  const ranSomewhere = new Set<string>();
+  for (const page of pages) {
+    for (const [key, entry] of modulesOf(page)) if (entry.total > 0 && entry.unused < entry.total * (1 - NEVER_RUNS_MAX_USED)) ranSomewhere.add(key);
+  }
   for (const [routeType, indexes] of routes) {
+    if (indexes.length < MIN_JUDGED_PAGES) {
+      // One page is no basis for "never runs": one informational line for the route type, when it has JS to judge.
+      const first = indexes[0];
+      if (pages[first].chunks.length > 0) perPage[first].push(notJudgedFinding(routeType, indexes.length, pages[first].pageUrl));
+      continue;
+    }
     if (indexes.some((i) => !pages[i].afterScroll)) continue;
     const maps = indexes.map((i) => modulesOf(pages[i]));
     for (const key of maps[0].keys()) {
       const entries = maps.map((map) => map.get(key));
+      if (ranSomewhere.has(key)) continue;
       if (!entries.every((e) => e !== undefined && e.total > 0 && e.unused >= e.total * (1 - NEVER_RUNS_MAX_USED))) continue;
       indexes.forEach((pageIndex, j) => {
         const e = entries[j]!;
@@ -171,16 +194,34 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
           bytes: e.transfer,
           savedBytes: e.transfer,
           estimate: true,
-          title: `${shown(e.label)} is loaded on ${shown(routeType, 60)} and never runs`,
+          // Load-time coverage cannot see code that runs on an interaction, so this is a lead (not a headline saving), and it
+          // names what the load did not run, not that the code is dead.
+          title: `${shown(e.label)} is loaded on ${shown(routeType, 60)} and did not run during load`,
           fix: [
             "import it with dynamic()/import() where it is used",
             "loaded on page load and not run during the scan; check whether it is needed before interaction",
           ],
-          details: { module: e.module, package: e.package, version: e.version, routeType, routePages: indexes.length },
+          details: { module: e.module, package: e.package, version: e.version, routeType, routePages: indexes.length, lead: true },
         });
       });
     }
   }
+}
+
+/** The line for a route type that has too few scanned pages to judge "never runs" or "loaded on all N pages". */
+function notJudgedFinding(routeType: string, pagesScanned: number, pageUrl: string): ResourceFinding {
+  return {
+    id: `js:not-judged:${hash(routeType)}`,
+    kind: "js",
+    // The page's own URL: a finding with no URL reads as third-party (see labelFinding).
+    url: pageUrl,
+    bytes: 0,
+    savedBytes: 0,
+    estimate: false,
+    title: `not judged: ${shown(routeType, 60)} has ${pagesScanned} scanned page${pagesScanned === 1 ? "" : "s"} (needs ${MIN_JUDGED_PAGES})`,
+    fix: [],
+    details: { check: "not-judged", routeType, routePages: pagesScanned },
+  };
 }
 
 /** The duplicate finding for a page: the saving is the transfer bytes of every copy but the largest. */
@@ -216,31 +257,60 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
   // Site-wide: the items of every page, and the ones flagged unused on every page. A flagged item claims all of its bytes
   // once (the everywhere line below), so its per-file line and its minify line claim nothing more.
   const itemsPerPage = pages.map((page) => itemsOf(page));
-  const everywhere = unusedEverywhere(pages.map((page, i) => ({ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) })));
+  // "Loaded on all N pages" counts the pages of the route types with MIN_JUDGED_PAGES or more; a route type with fewer is not judged.
+  const routePageCount = new Map<string, number>();
+  for (const page of pages) routePageCount.set(page.routeType, (routePageCount.get(page.routeType) ?? 0) + 1);
+  const judged = pages.map((page) => (routePageCount.get(page.routeType) ?? 0) >= MIN_JUDGED_PAGES);
+  const everywhere = unusedEverywhere(
+    pages.flatMap((page, i) => (judged[i] ? [{ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) }] : [])),
+  );
   const flaggedKeys = new Set(everywhere.map((f) => f.key));
   for (let i = 0; i < pages.length; i++) {
     const keyOf = new Map(itemsPerPage[i].map((item) => [item.url, item.key]));
+    // The id key of each chunk: its URL, and for an inline block (several blocks share the page's URL) the block's index.
+    const seen = new Map<string, number>();
+    const idKeyOf = new Map<ChunkInput, string>();
     for (const c of pages[i].chunks) {
-      const flagged = flaggedKeys.has(keyOf.get(c.url) ?? c.url);
+      const n = seen.get(c.url) ?? 0;
+      seen.set(c.url, n + 1);
+      idKeyOf.set(c, n === 0 ? c.url : `${c.url}#${n}`);
+    }
+    for (const c of pages[i].chunks) {
+      const key = idKeyOf.get(c) ?? c.url;
+      const flagged = judged[i] && flaggedKeys.has(keyOf.get(c.url) ?? c.url);
       // The share of the file's bytes already claimed by its file line (the minify line claims the rest).
       let claimedShare = flagged ? 1 : 0;
       if (c.totalBytes > 0 && !flagged) {
         const unusedShare = (c.totalBytes - c.usedBytes) / c.totalBytes;
         if (unusedShare >= FILE_UNUSED_MIN) {
-          perPage[i].push(fileFinding(c, unusedShare));
+          const file = fileFinding(c, unusedShare, key);
+          // A CSS file's tiny saving is not a finding (see tinySaving); a JS file's line stands as before.
+          if (c.kind !== "css" || !tinySaving(file.savedBytes, c)) perPage[i].push(file);
           claimedShare = unusedShare;
         }
       }
-      if (c.minify !== undefined && claimedShare < 1) perPage[i].push(minifyFinding(c, c.minify, claimedShare));
+      if (c.minify !== undefined && claimedShare < 1) {
+        const minify = minifyFinding(c, c.minify, claimedShare, key);
+        if (!tinySaving(minify.savedBytes, c)) perPage[i].push(minify);
+      }
     }
   }
 
   neverRunFindings(pages, perPage);
 
   // Site-wide: the vendor table over every page, for the pages count of each vendor.
-  const scripts = pages.flatMap((page) =>
-    page.chunks.filter((c) => c.kind === "js").map((c) => ({ url: c.url, bytes: c.transferBytes, usedBytes: usedOf(c), pageUrl: page.pageUrl })),
-  );
+  // A vendor's bytes are the wire bytes of its script responses, once per URL (see vendorTable). A response with no captured
+  // coverage counts as used, so it adds no unused claim.
+  const scripts = pages.flatMap((page) => {
+    const covered = new Map(page.chunks.filter((c) => c.kind === "js").map((c) => [c.url, c]));
+    const responses = page.scripts ?? [...covered.values()].map((c) => ({ url: c.url, transferBytes: c.transferBytes }));
+    // Once per URL: a script loaded twice on the page is one response's bytes.
+    const once = [...new Map(responses.map((s) => [s.url, s])).values()];
+    return once.map((s) => {
+      const chunk = covered.get(s.url);
+      return { url: s.url, bytes: s.transferBytes, usedBytes: chunk !== undefined ? Math.min(usedOf(chunk), s.transferBytes) : s.transferBytes, pageUrl: page.pageUrl };
+    });
+  });
   const sitePages = new Set(pages.map((p) => p.pageUrl)).size;
   const vendorPages = new Map(vendorTable(scripts).map((row) => [row.vendor, row.pages]));
 
@@ -266,7 +336,7 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
       });
     }
 
-    for (const flagged of everywhere) {
+    for (const flagged of judged[i] ? everywhere : []) {
       const item = itemsPerPage[i].find((x) => x.key === flagged.key);
       if (item === undefined) continue;
       out.push({

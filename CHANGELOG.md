@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `imgtune index` writes nothing into the scanned app's `.imgtune/cache`. Its result cache, its asset digests and its per-page scan output go under the index folder: the folder of `--out-index`, else `.imgtune/index/` in the working directory (`cache/` and `scan/<timestamp>/`). `check` and `audit` keep their cache in `.imgtune/cache`.
 - Dev-server index (`imgtune index`). Run it against a dev server (`next dev`, `astro dev`, `vite`) on the repository, and it
   writes `.imgtune/index/<commit>.json`: for each page, the project files that render its elements (React and Next.js owners,
   Server Components included; Astro, Vue and Svelte dev attributes), the project files of the chunks it loaded (their source
@@ -33,13 +34,32 @@
   `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
 - Asset references: a public/ file a page loads is traced to the pages that load it, through the base scan or, without a base,
   through every text file that names its path (binary files are not read).
+- "Loaded on all N pages" (first-party files and vendors) is judged only on a run with two pages of the route type, as "never runs" is. A single-page run never says "all 1 pages".
+- JS "never runs" is now "did not run during load", a lead (out of the headline totals). A module any page ran (at more than 1%) is not claimed, whatever its route type. Load-time coverage cannot see code that runs on an interaction, so the hint says to check first that nothing needs it before interaction.
+- JS "never runs" and "loaded on all N pages" are judged only when the route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding. A page of a route type with one page is left out of "loaded on all N pages".
+- An unused preload is judged only when the served HTML or its `Link:` header names it. A preload that a script inserted at runtime is not judged, and the page gets one line, `N runtime preloads not judged`.
+- An LCP CSS background whose URL the served HTML names (an inline style, an <img>, or a preload) is found with the document, so it gets no "has no priority" finding from its request timing.
+- On a replay (`IMGTUNE_REPLAY_HAR`), a video preload finding says "bytes on load not measured on replay" and claims no bytes: a replayed range returns the whole recorded body.
+- A vendor row sums the wire bytes of every script response of the vendor on each page, once per URL. Before, it summed only the scripts with captured coverage, so a vendor with a script that had no captured text was under-counted.
+- An embed loader's finding claims the transfer bytes (what crosses the wire) of the loader and its frames, not their decoded sizes. The X loader row claimed 411 KB for 131 KB on the wire.
+- A file's finding details label its size as `decodedBytes` (the captured text, decoded); the saving is its unused share of the transfer bytes. The key was `totalBytes`.
+- A CSS or minify finding that saves under 1 KB, or under 5% of the file's transfer bytes, is no longer reported (it was a 5-byte stylesheet "0.0 KB" or a 0-byte saving).
+- Inline blocks of one page (several `<style>` or `<script>` blocks share the page's URL) get their own finding ids (the URL and the block index). Before, their ids collided, so a row could show one block's title with another block's numbers.
+- The diff pick lists a changed file as "unresolved import" only when no picker mapped it, once. A file the index or the import graph maps is no longer listed for an alias import it could not resolve.
 - Opt-in checks. `--checks <list>` turns on the checks that are off by default: `audio`, `vector`, or `all` (a comma list,
   case-insensitive). It is accepted by `scan`, `check`, `audit` and `run`, and the composite action takes it as the input
   `checks`. An unknown or empty name is an error that lists the valid names; the scan never runs with fewer checks than asked.
 - Audio is opt-in. Without `--checks audio`, each audio file a page loads gets one informational line with its size, and
   no re-encode or lazy-load claim. With the check, the measured analysis runs as before.
+- With `--checks audio`, a probed file with no saving gets one informational line, `audio <file>: <KB>, no saving (<reason>)`, instead of nothing.
 - Vector trace is opt-in. Without `--checks vector`, a flat image keeps its "looks like vector art" line, with no trace, no
   byte claim and no vectorizer note. `--svg-budget` without `--checks vector` prints a one-line note that it has no effect.
+- Video bytes on load are the bytes the browser received. A range response the browser cut short (a metadata preload stops early) was counted at its whole Content-Range span (the garryslist about-page video showed 69 MB). It is now the browser's body count, else the bytes the data events showed, capped at the span.
+- LCP names. Each LCP finding and LCP line names the element: a short CSS selector (tag with its id or class), its alt text, the image file name, and file:line when located, e.g. `img.photo (alt "Store front", hero-3f9a.jpg) at components/Hero.tsx:42`. Before, it named the React component, which could be a minified name (`Jfe`).
+- The lazy-LCP "for the first N items of the list" count groups a plain HTML list: the LCP image's nearest ancestor (up to four levels) with siblings of the same tag and class list under one parent. N is how many of those siblings are in the first viewport. Before, only a React component or a file line grouped items, so a plain list got no count.
+- The scan text prints the vector-art count line ("vector art: N image(s) look like vector art ...") under the scan, as the summary does. Before, the lead was in `imgtune hints` only.
+- A vector trace that hits its time limit is reported as "not traced: time limit" on the image, and the summary line counts it (N not traced: time limit). Before, it was silent.
+- `--checks vector` with `--no-quality` prints one note, once per command: "--checks vector needs quality scoring; drop --no-quality to trace flat images".
 - Third-party compression is one finding per vendor. The uncompressed files of one vendor (its registrable domain, all its
   subdomains) on a page are one line, `third-party (ask the vendor): <vendor> serves <n> uncompressed file(s), <KB>, brotli
   would save ~<KB>`, with the file count in `details.files` and the URLs in `details.urls`. They stay out of the first-party totals, as before.
