@@ -162,8 +162,10 @@ export function moduleFileOf(url: string, origin: string, projectDir?: string, e
   } catch {
     return undefined;
   }
-  // A file outside the app folder is served at /@fs/<absolute path>: its path from the app folder (it may climb to the repository).
-  if (path.startsWith("/@fs/")) return projectDir === undefined ? undefined : fromAbsolute(path.slice("/@fs".length), projectDir);
+  // A file outside the app folder is served at /@fs/<absolute path> (Nuxt under its /_nuxt/ prefix): its path from the app folder
+  // (it may climb to the repository).
+  const fsPath = path.replace(/^\/_nuxt(?=\/@fs\/)/, "");
+  if (fsPath.startsWith("/@fs/")) return projectDir === undefined ? undefined : fromAbsolute(fsPath.slice("/@fs".length), projectDir);
   if (!path.startsWith("/") || /^\/(?:@|__|node_modules\/|_next\/|_astro\/)/.test(path)) return undefined;
   if (exists === undefined) return projectSourcePath(path.slice(1));
   // With the disk to check: the URL's path, or Nuxt's /_nuxt/ path under app/ (or src/), that is a file of the project. A folder

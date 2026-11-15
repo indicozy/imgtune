@@ -154,6 +154,7 @@ describe("dev module URLs (Vite, Astro dev: no source map is served)", () => {
     expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/node_modules/a.tsx`, ORIGIN, "/home/x/repo/app")).toBeUndefined();
     expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/Button.tsx`, ORIGIN)).toBeUndefined();
     expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/app/.nuxt/nuxt-fonts-global.css`, ORIGIN, "/home/x/repo/app")).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/_nuxt/@fs/home/x/repo/app/shared/utils/pull.ts`, ORIGIN, "/home/x/repo/app")).toBe("shared/utils/pull.ts");
   });
 
   it("a module URL without a map is looked for on disk: a /_nuxt/ path is an app/ file, a generated folder is not a source", () => {
