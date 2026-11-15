@@ -7,6 +7,7 @@
 // est., video saveable, resources) of each run, the parts and their differences, the relative difference, and page-variant
 // when the set of image URLs differs. The summary counts the pages, the exact repeats (equal totals), the variants, and the
 // 90th percentile of the relative difference over the pages that are not variants. Needs a build first: `npm run build`.
+// Variants: by imageUrlSetHash when both pages have it; else by the <img> src of page.images, which is the reference viewport's only.
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 

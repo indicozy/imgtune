@@ -101,3 +101,17 @@ describe("page-variant from the image URL set hash", () => {
     expect(summarizePage(page).imageUrlSetHash).toBe("abc");
   });
 });
+
+describe("the fallback URL set has the hash's scope", () => {
+  it("keeps the hidden <img> records and leaves out the CSS background layers", () => {
+    const rec = (src: string, kind?: "css-background") => ({ ...(kind ? { kind } : {}), current: { src, srcsetCandidates: [] } });
+    const page = {
+      url: "http://h/x/",
+      status: "ok",
+      images: [rec("/shown.jpg"), rec("/hidden.jpg"), rec("/bg.png", "css-background")],
+      videos: [],
+      resources: [],
+    } as unknown as PageResult;
+    expect(summarizePage(page).imageUrls).toEqual(["/hidden.jpg", "/shown.jpg"]);
+  });
+});

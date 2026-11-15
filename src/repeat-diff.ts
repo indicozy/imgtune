@@ -63,7 +63,10 @@ export function summarizePage(page: PageResult): PageSummary {
   const image = measured === undefined ? 0 : (measured.meanImageBytes * measured.exactEstPct) / 100;
   const video = sum(onePerFile(page.videos ?? []).map((v) => videoSavingOf(v).view));
   const resources = sum((page.resources ?? []).map((r) => r.savedBytes));
-  const imageUrls = [...new Set((page.images ?? []).map((img) => img.current.src).filter((src): src is string => typeof src === "string"))].sort();
+  // The <img> URLs only: the hash (imageUrlSetHashOf) leaves out CSS background layers, so the fallback does too.
+  const imageUrls = [
+    ...new Set((page.images ?? []).filter((img) => img.kind !== "css-background").map((img) => img.current.src).filter((src): src is string => typeof src === "string")),
+  ].sort();
   return {
     url: page.url,
     total: image + video + resources,

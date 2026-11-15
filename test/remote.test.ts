@@ -1266,7 +1266,7 @@ describe("applyQuality", () => {
 });
 
 describe("duplicatesOf", () => {
-  it("maps each repeat of a URL to the first element of the document that shows it", () => {
+  it("maps each element of a URL to the one with the largest rendered width, ties to the first", () => {
     const map = duplicatesOf([
       { index: 0, currentSrc: "https://shop.example/a.jpg", renderedWidth: 120 },
       { index: 1, currentSrc: "https://shop.example/a.jpg", renderedWidth: 300 },
@@ -1274,32 +1274,33 @@ describe("duplicatesOf", () => {
       { index: 3, currentSrc: "https://shop.example/b.jpg", renderedWidth: 50 },
     ]);
     expect([...map.entries()]).toEqual([
-      [1, 0],
-      [2, 0],
+      [0, 1],
+      [2, 1],
     ]);
   });
 
-  it("does not read the rendered width or the srcset: the first in document order is the representative", () => {
+  it("on a tie in width, measures the element that has a srcset, since only it has a right candidate", () => {
     const map = duplicatesOf([
-      { index: 0, currentSrc: "https://shop.example/big.jpg", renderedWidth: 80, srcset: "" },
+      { index: 0, currentSrc: "https://shop.example/big.jpg", renderedWidth: 200, srcset: "" },
       { index: 1, currentSrc: "https://shop.example/big.jpg", renderedWidth: 200, srcset: "/small.jpg 400w, /big.jpg 1200w" },
     ]);
-    expect([...map.entries()]).toEqual([[1, 0]]);
+    expect([...map.entries()]).toEqual([[0, 1]]);
   });
 
-  it("gives the same representative whatever order the elements were read in (load order is not document order)", () => {
-    // The same page read twice: the browser listed the clones in a different order, and at other widths.
+  it("gives the same representative whatever order the same elements were read in (load order is not document order)", () => {
+    // The same page read twice: the browser listed the clones in another order. The elements and their widths are the same.
     const inDocumentOrder = [
       { index: 0, currentSrc: "https://shop.example/a.jpg", renderedWidth: 120 },
       { index: 1, currentSrc: "https://shop.example/a.jpg", renderedWidth: 300 },
-      { index: 2, currentSrc: "https://shop.example/a.jpg", renderedWidth: 0 },
+      { index: 2, currentSrc: "https://shop.example/a.jpg", renderedWidth: 300 },
     ];
-    const inLoadOrder = [inDocumentOrder[2], inDocumentOrder[0], inDocumentOrder[1]].map((img) => ({ ...img, renderedWidth: img.renderedWidth + 7 }));
-    expect([...duplicatesOf(inLoadOrder).entries()].sort()).toEqual([...duplicatesOf(inDocumentOrder).entries()].sort());
-    expect([...duplicatesOf(inLoadOrder).entries()].sort()).toEqual([
-      [1, 0],
-      [2, 0],
-    ]);
+    const inLoadOrder = [inDocumentOrder[2], inDocumentOrder[0], inDocumentOrder[1]];
+    const expected = [
+      [0, 1],
+      [2, 1],
+    ];
+    expect([...duplicatesOf(inDocumentOrder).entries()]).toEqual(expected);
+    expect([...duplicatesOf(inLoadOrder).entries()].sort()).toEqual(expected.sort());
   });
 
   it("leaves elements with no URL alone", () => {
