@@ -102,14 +102,26 @@ describe("never runs", () => {
     const pages = [
       page(`${SITE}/p/1`, "product", [withChart(heavy)]),
       page(`${SITE}/p/2`, "product", [withChart(heavy)]),
-      page(`${SITE}/`, "home", [withChart(used)]),
+      page(`${SITE}/`, "home", [chunk({ modules: [mod("pkg:other", 500, 0, { package: "other", version: "1.0.0" })], hasMap: true })]),
     ];
     const result = await jsCssFindings(pages);
     const onProduct = result[0].findings.filter((f) => f.id.includes(":never:"));
     expect(onProduct).toHaveLength(1);
     expect(result[1].findings.filter((f) => f.id.includes(":never:"))).toHaveLength(1);
     expect(result[2].findings.filter((f) => f.id.includes(":never:"))).toEqual([]);
-    expect(onProduct[0].title).toBe("chart.js@4.4.0 is loaded on product and never runs");
+    expect(onProduct[0].title).toBe("chart.js@4.4.0 is loaded on product and did not run during load");
+    // The line is a lead: out of the headline totals, as the other leads are.
+    expect(onProduct[0].details).toMatchObject({ lead: true });
+  });
+
+  it("does not claim a module that another route type's page runs", async () => {
+    const pages = [
+      page(`${SITE}/p/1`, "product", [withChart(heavy)]),
+      page(`${SITE}/p/2`, "product", [withChart(heavy)]),
+      page(`${SITE}/`, "home", [withChart(used)]),
+    ];
+    const result = await jsCssFindings(pages);
+    expect(result.flatMap((r) => r.findings).filter((f) => f.id.includes(":never:"))).toEqual([]);
   });
 
   it("counts a module as never running when at most 1% of its bytes ran, and not above that", async () => {

@@ -165,6 +165,11 @@ function modulesOf(page: PageJsCss): Map<string, ModuleEntry> {
 function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): void {
   const routes = new Map<string, number[]>();
   pages.forEach((page, i) => routes.set(page.routeType, [...(routes.get(page.routeType) ?? []), i]));
+  // A module that any page ran is not "did not run": its code is in use somewhere on the site, whatever its route type.
+  const ranSomewhere = new Set<string>();
+  for (const page of pages) {
+    for (const [key, entry] of modulesOf(page)) if (entry.total > 0 && entry.unused < entry.total * (1 - NEVER_RUNS_MAX_USED)) ranSomewhere.add(key);
+  }
   for (const [routeType, indexes] of routes) {
     if (indexes.length < MIN_JUDGED_PAGES) {
       // One page is no basis for "never runs": one informational line for the route type, when it has JS to judge.
@@ -176,6 +181,7 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
     const maps = indexes.map((i) => modulesOf(pages[i]));
     for (const key of maps[0].keys()) {
       const entries = maps.map((map) => map.get(key));
+      if (ranSomewhere.has(key)) continue;
       if (!entries.every((e) => e !== undefined && e.total > 0 && e.unused >= e.total * (1 - NEVER_RUNS_MAX_USED))) continue;
       indexes.forEach((pageIndex, j) => {
         const e = entries[j]!;
@@ -188,12 +194,14 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
           bytes: e.transfer,
           savedBytes: e.transfer,
           estimate: true,
-          title: `${shown(e.label)} is loaded on ${shown(routeType, 60)} and never runs`,
+          // Load-time coverage cannot see code that runs on an interaction, so this is a lead (not a headline saving), and it
+          // names what the load did not run, not that the code is dead.
+          title: `${shown(e.label)} is loaded on ${shown(routeType, 60)} and did not run during load`,
           fix: [
             "import it with dynamic()/import() where it is used",
             "loaded on page load and not run during the scan; check whether it is needed before interaction",
           ],
-          details: { module: e.module, package: e.package, version: e.version, routeType, routePages: indexes.length },
+          details: { module: e.module, package: e.package, version: e.version, routeType, routePages: indexes.length, lead: true },
         });
       });
     }

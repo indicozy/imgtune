@@ -115,7 +115,7 @@ describe("runJsCssFindings", () => {
 
   it("reports a module that every page of its route type never runs, keyed by page URL", async () => {
     const result = await runJsCssFindings(
-      [input(`${SITE}/p/1`, 500), input(`${SITE}/p/2`, 500), input(`${SITE}/`, 0)],
+      [input(`${SITE}/p/1`, 500), input(`${SITE}/p/2`, 500), { ...input(`${SITE}/`, 0), chunks: [{ ...input(`${SITE}/`, 0).chunks[0], modules: [{ ...module(500, 0), module: "pkg:other", package: "other" }] }] }],
       (url) => (url.includes("/p/") ? "product" : "home"),
     );
     expect([...result.keys()].sort()).toEqual([`${SITE}/`, `${SITE}/p/1`, `${SITE}/p/2`].sort());
