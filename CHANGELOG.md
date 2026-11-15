@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Dev-server index (`imgtune index`). Run it against a dev server (`next dev`, `astro dev`, `vite`) on the repository, and it
+  writes `.imgtune/index/<commit>.json`: for each page, the project files that render its elements (React and Next.js owners,
+  Server Components included; Astro, Vue and Svelte dev attributes), the project files of the chunks it loaded (their source
+  maps), and its assets (matched to repository files by sha256). The scan uses all six viewports and skips the quality search
+  and the encodes. A production build has no owner source, so its index holds the chunk and asset files only.
+- `check --index` and `audit --index` (a bare flag on a full run) write the same index from their deep pages.
+- The diff check reads the index: `--index auto` (the default of a `--since` run) takes the base commit's index, or its nearest
+  ancestor's (at most 50 commits back), and adds the files changed since that ancestor to the change. `--index <file>` names one.
+  Without an index the report says "no index". A changed file a page loads through the index is picked with the reason
+  "indexed file <path>".
+- Next.js Server Components resolve to project files in `next dev`: their owner frames name the server chunk, and its map comes
+  from the dev server's `/__nextjs_source-map` endpoint (a local target, files inside the project only). The `locate` path
+  gets this too. Before, a Server Component printed its name and no file.
+- `projectPath` decodes the percent-encoded names of `file:` sources (a Next route folder such as `[store]` was dropped).
+- Source maps are keyed without the query and hash of a chunk URL (`app.js?v=2` read `app.js?v=2.map`, now `app.js.map`).
+
 - Diff checks: `check` and `audit` take `--since <ref>` or `--changed-files <file|->` and scan only the pages the change can
   affect. The pages come from the import graph (a changed component reaches the routes that render it), the route files and
   their layouts, the public/ assets they load, and a URL list. A global stylesheet under a root layout, or a file in 90% of the
