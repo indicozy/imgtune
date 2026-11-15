@@ -42,6 +42,20 @@ describe("file-level unused share", () => {
   });
 });
 
+describe("finding ids of inline blocks", () => {
+  it("gives each inline block of one page its own id, and its title and details come from the same block", async () => {
+    // Two inline style blocks share the page's URL: their ids must differ, and each row's title must name its own numbers.
+    const first = chunk({ url: `${SITE}/`, kind: "css", totalBytes: 1000, usedBytes: 200, transferBytes: 800 });
+    const second = chunk({ url: `${SITE}/`, kind: "css", totalBytes: 5000, usedBytes: 0, transferBytes: 4000 });
+    const found = (await findingsOf([page(`${SITE}/`, "home", [first, second])])).filter((f) => f.kind === "css");
+    expect(found).toHaveLength(2);
+    expect(new Set(found.map((f) => f.id)).size).toBe(2);
+    for (const f of found) {
+      expect(f.title).toContain(`${Math.round((f.details?.unusedShare as number) * 100)}% unused`);
+    }
+  });
+});
+
 describe("never runs", () => {
   const heavy = mod("pkg:chart.js", 500, 500, { package: "chart.js", version: "4.4.0" });
   const used = mod("pkg:chart.js", 500, 0, { package: "chart.js", version: "4.4.0" });

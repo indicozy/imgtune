@@ -77,11 +77,11 @@ function fileOf(url: string): string {
 const ratioOf = (c: ChunkInput): number => (c.totalBytes > 0 ? c.transferBytes / c.totalBytes : 0);
 
 /** The file-level finding: the share of the file unused on the page, applied to its transfer bytes. */
-function fileFinding(c: ChunkInput, unusedShare: number): ResourceFinding {
+function fileFinding(c: ChunkInput, unusedShare: number, key: string): ResourceFinding {
   const file = fileOf(c.url);
   const saved = unusedShare * c.transferBytes;
   return {
-    id: `${c.kind}:${hash(c.url)}`,
+    id: `${c.kind}:${hash(key)}`,
     kind: c.kind,
     url: c.url,
     bytes: c.transferBytes,
@@ -94,12 +94,12 @@ function fileFinding(c: ChunkInput, unusedShare: number): ResourceFinding {
 }
 
 /** The minify finding of one file: the estimated saving applied to its transfer bytes. */
-function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare = 0): ResourceFinding {
+function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare: number, key: string): ResourceFinding {
   const file = fileOf(c.url);
   // The minify saving is of the bytes the unused line does not claim, so a file's two lines add up to at most its bytes.
   const saved = verdict.savedShare * c.transferBytes * (1 - claimedShare);
   return {
-    id: `${c.kind}:minify:${hash(c.url)}`,
+    id: `${c.kind}:minify:${hash(key)}`,
     kind: c.kind,
     url: c.url,
     bytes: c.transferBytes,
@@ -251,18 +251,27 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
   const flaggedKeys = new Set(everywhere.map((f) => f.key));
   for (let i = 0; i < pages.length; i++) {
     const keyOf = new Map(itemsPerPage[i].map((item) => [item.url, item.key]));
+    // The id key of each chunk: its URL, and for an inline block (several blocks share the page's URL) the block's index.
+    const seen = new Map<string, number>();
+    const idKeyOf = new Map<ChunkInput, string>();
     for (const c of pages[i].chunks) {
+      const n = seen.get(c.url) ?? 0;
+      seen.set(c.url, n + 1);
+      idKeyOf.set(c, n === 0 ? c.url : `${c.url}#${n}`);
+    }
+    for (const c of pages[i].chunks) {
+      const key = idKeyOf.get(c) ?? c.url;
       const flagged = judged[i] && flaggedKeys.has(keyOf.get(c.url) ?? c.url);
       // The share of the file's bytes already claimed by its file line (the minify line claims the rest).
       let claimedShare = flagged ? 1 : 0;
       if (c.totalBytes > 0 && !flagged) {
         const unusedShare = (c.totalBytes - c.usedBytes) / c.totalBytes;
         if (unusedShare >= FILE_UNUSED_MIN) {
-          perPage[i].push(fileFinding(c, unusedShare));
+          perPage[i].push(fileFinding(c, unusedShare, key));
           claimedShare = unusedShare;
         }
       }
-      if (c.minify !== undefined && claimedShare < 1) perPage[i].push(minifyFinding(c, c.minify, claimedShare));
+      if (c.minify !== undefined && claimedShare < 1) perPage[i].push(minifyFinding(c, c.minify, claimedShare, key));
     }
   }
 

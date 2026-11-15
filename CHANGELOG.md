@@ -35,6 +35,7 @@
 - Asset references: a public/ file a page loads is traced to the pages that load it, through the base scan or, without a base,
   through every text file that names its path (binary files are not read).
 - JS "never runs" and "loaded on all N pages" are judged only when the route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding. A page of a route type with one page is left out of "loaded on all N pages".
+- Inline blocks of one page (several `<style>` or `<script>` blocks share the page's URL) get their own finding ids (the URL and the block index). Before, their ids collided, so a row could show one block's title with another block's numbers.
 - The diff pick lists a changed file as "unresolved import" only when no picker mapped it, once. A file the index or the import graph maps is no longer listed for an alias import it could not resolve.
 - Opt-in checks. `--checks <list>` turns on the checks that are off by default: `audio`, `vector`, or `all` (a comma list,
   case-insensitive). It is accepted by `scan`, `check`, `audit` and `run`, and the composite action takes it as the input
