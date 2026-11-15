@@ -1,0 +1,128 @@
+// The diff check's classes for one scan's findings (classify.ts). Each head finding is paired with the finding of the same
+// page and key in the base scan, then put in one class: added (new in the head), grew (more bytes or a larger saving past the
+// noise floor), fixed (gone, or smaller past the floor, and reported so a good change gets credit), touched (not grown, and
+// its file:line sits in a changed line range, or its asset file changed) or untouched (everything else). A finding that a
+// failed page would have fixed is "failed" instead: a page that fails in the head has no reliable head findings. Without a
+// base only touched and untouched apply. The noise floor is the larger of 2 KB and 1% of the base value. Pure functions.
+import type { ChangedFile } from "./git-diff.js";
+
+/** The class of one finding in the diff. */
+export type DiffClass = "added" | "grew" | "fixed" | "touched" | "untouched" | "failed";
+
+/** A finding reduced to what the diff needs. Mappers from images, videos and resources fill it in. */
+export interface DiffItem {
+  key: string;
+  page: string;
+  bytesPerView: number;
+  saving: number;
+  /** The source file of the finding, repo-relative, when it resolves. */
+  file?: string;
+  /** The line of the finding in `file`. A finding with a file and no line is never touched by its file. */
+  line?: number;
+  /** The asset file the finding is about (an image or media path), repo-relative. */
+  assetPath?: string;
+  /** True when the page varies between runs; the report labels its added and grew items. Passed through unchanged here. */
+  variant?: boolean;
+}
+
+export interface ClassifyOptions {
+  /** The noise floor in bytes. Default 2048. */
+  floorBytes?: number;
+  /** The noise floor as a share of the base value. Default 0.01. */
+  floorShare?: number;
+  /** Pages that fail in the head scan. A base finding on one of them that would be fixed is "failed" instead. */
+  failedPages?: Set<string>;
+}
+
+export interface Classified {
+  item: DiffItem;
+  class: DiffClass;
+  /** The change in bytes (or saving, whichever changed more in size): head minus base, negative when fixed. 0 without a base. */
+  delta: number;
+}
+
+const DEFAULT_FLOOR_BYTES = 2048;
+const DEFAULT_FLOOR_SHARE = 0.01;
+const NOTHING: DiffItem = { key: "", page: "", bytesPerView: 0, saving: 0 };
+
+/** The pairing key of a finding: the same key on another page is another finding. */
+function pairKey(item: DiffItem): string {
+  return `${item.page}\u0000${item.key}`;
+}
+
+/** The larger of the two changes (bytes per view, saving), by size; the sign is kept. */
+function change(head: DiffItem, base: DiffItem): number {
+  const dBytes = head.bytesPerView - base.bytesPerView;
+  const dSaving = head.saving - base.saving;
+  return Math.abs(dBytes) >= Math.abs(dSaving) ? dBytes : dSaving;
+}
+
+/**
+ * Whether one metric moved past the noise floor in one direction (sign 1 for growth, -1 for a shrink). The floor is the larger
+ * of the byte floor and the share of the base value, and a difference exactly at it counts.
+ */
+function past(head: number, base: number, sign: 1 | -1, floorBytes: number, floorShare: number): boolean {
+  const moved = sign * (head - base);
+  return moved > 0 && moved >= Math.max(floorBytes, floorShare * base);
+}
+
+/** Whether a head finding grew past the floor on either metric. */
+function grew(head: DiffItem, base: DiffItem, floorBytes: number, floorShare: number): boolean {
+  return past(head.bytesPerView, base.bytesPerView, 1, floorBytes, floorShare) || past(head.saving, base.saving, 1, floorBytes, floorShare);
+}
+
+/** Whether a head finding shrank past the floor on either metric. */
+function shrank(head: DiffItem, base: DiffItem, floorBytes: number, floorShare: number): boolean {
+  return past(head.bytesPerView, base.bytesPerView, -1, floorBytes, floorShare) || past(head.saving, base.saving, -1, floorBytes, floorShare);
+}
+
+/**
+ * Whether a finding is touched by the change: its asset file changed, or its file:line is in a changed line range of that file.
+ * A path list gives whole-file ranges, so every line of a listed file counts.
+ */
+function touchedBy(item: DiffItem, changed: ChangedFile[]): boolean {
+  if (item.assetPath !== undefined && changed.some((c) => c.path === item.assetPath)) return true;
+  if (item.file === undefined || item.line === undefined) return false;
+  const line = item.line;
+  return changed.some((c) => c.path === item.file && c.ranges.some((r) => line >= r.start && line <= r.end));
+}
+
+/**
+ * Classifies the findings of the head scan against the base scan, and the base findings the head no longer has. Head findings
+ * come first, in head order; the gone base findings follow, in base order. A duplicate base key keeps its first occurrence.
+ */
+export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[], changed: ChangedFile[], opts: ClassifyOptions = {}): Classified[] {
+  const floorBytes = opts.floorBytes ?? DEFAULT_FLOOR_BYTES;
+  const floorShare = opts.floorShare ?? DEFAULT_FLOOR_SHARE;
+  const failed = opts.failedPages ?? new Set<string>();
+  const out: Classified[] = [];
+
+  if (base === undefined) {
+    for (const h of head) out.push({ item: h, class: touchedBy(h, changed) ? "touched" : "untouched", delta: 0 });
+    return out;
+  }
+
+  const baseByKey = new Map<string, DiffItem>();
+  for (const b of base) if (!baseByKey.has(pairKey(b))) baseByKey.set(pairKey(b), b);
+
+  const paired = new Set<string>();
+  for (const h of head) {
+    const key = pairKey(h);
+    const b = baseByKey.get(key);
+    if (b === undefined) {
+      out.push({ item: h, class: "added", delta: change(h, NOTHING) });
+      continue;
+    }
+    paired.add(key);
+    const delta = change(h, b);
+    if (grew(h, b, floorBytes, floorShare)) out.push({ item: h, class: "grew", delta });
+    else if (shrank(h, b, floorBytes, floorShare)) out.push({ item: h, class: failed.has(h.page) ? "failed" : "fixed", delta });
+    else out.push({ item: h, class: touchedBy(h, changed) ? "touched" : "untouched", delta });
+  }
+
+  for (const [key, b] of baseByKey) {
+    if (paired.has(key)) continue;
+    out.push({ item: b, class: failed.has(b.page) ? "failed" : "fixed", delta: change(NOTHING, b) });
+  }
+  return out;
+}

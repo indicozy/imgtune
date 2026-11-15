@@ -1,0 +1,173 @@
+// The diff classes of findings (classify.ts): added, grew, fixed, touched, untouched and failed, with the noise floor, the
+// page-failure rule and the no-base case.
+import { describe, expect, it } from "vitest";
+import type { ChangedFile } from "../../src/diff/git-diff.js";
+import { classifyFindings, type DiffItem } from "../../src/diff/classify.js";
+
+const item = (page: string, key: string, bytesPerView: number, saving = 0, extra: Partial<DiffItem> = {}): DiffItem => ({
+  key,
+  page,
+  bytesPerView,
+  saving,
+  ...extra,
+});
+const changedFile = (path: string, ranges: { start: number; end: number }[] = [], binary = false): ChangedFile => ({
+  path,
+  status: "modified",
+  binary,
+  ranges,
+});
+const summary = (rows: ReturnType<typeof classifyFindings>) => rows.map((r) => [r.item.key, r.class]);
+
+describe("classifyFindings with a base", () => {
+  it("puts a finding that is only in the head in added, with its size as the delta", () => {
+    const rows = classifyFindings([], [item("/", "hero", 5000)], []);
+    expect(rows).toEqual([{ item: item("/", "hero", 5000), class: "added", delta: 5000 }]);
+  });
+
+  it("puts a finding that grew in bytes in grew, with the growth as the delta", () => {
+    const rows = classifyFindings([item("/", "hero", 10000)], [item("/", "hero", 14000)], []);
+    expect(rows[0]).toMatchObject({ class: "grew", delta: 4000 });
+  });
+
+  it("puts a finding whose saving grew in grew, when the saving is the larger change", () => {
+    const rows = classifyFindings([item("/", "hero", 10000, 1000)], [item("/", "hero", 10000, 9000)], []);
+    expect(rows[0]).toMatchObject({ class: "grew", delta: 8000 });
+  });
+
+  it("counts a difference exactly at the 2 KB floor as grew, and one byte less as not grew", () => {
+    const at = classifyFindings([item("/", "a", 100000)], [item("/", "a", 102048)], []);
+    expect(at[0].class).toBe("grew");
+    const below = classifyFindings([item("/", "a", 100000)], [item("/", "a", 102047)], []);
+    expect(below[0].class).toBe("untouched");
+  });
+
+  it("uses 1% of the base bytes when that is above the 2 KB floor", () => {
+    const at = classifyFindings([item("/", "a", 500000)], [item("/", "a", 505000)], []);
+    expect(at[0].class).toBe("grew");
+    const below = classifyFindings([item("/", "a", 500000)], [item("/", "a", 504999)], []);
+    expect(below[0].class).toBe("untouched");
+  });
+
+  it("puts a finding that is gone from the head in fixed, with a negative delta", () => {
+    const rows = classifyFindings([item("/", "old", 10000)], [], []);
+    expect(rows).toEqual([{ item: item("/", "old", 10000), class: "fixed", delta: -10000 }]);
+  });
+
+  it("puts a finding that shrank past the floor in fixed, and one that shrank less in untouched", () => {
+    expect(classifyFindings([item("/", "a", 10000)], [item("/", "a", 5000)], [])[0]).toMatchObject({ class: "fixed", delta: -5000 });
+    expect(classifyFindings([item("/", "a", 10000)], [item("/", "a", 9000)], [])[0].class).toBe("untouched");
+    expect(classifyFindings([item("/", "a", 100000)], [item("/", "a", 97952)], [])[0].class).toBe("fixed");
+  });
+
+  it("pairs by page and key: the same key on another page is a different finding", () => {
+    const rows = classifyFindings([item("/a", "k", 1000)], [item("/b", "k", 9000)], []);
+    expect(rows.map((r) => [r.item.page, r.class])).toEqual([
+      ["/b", "added"],
+      ["/a", "fixed"],
+    ]);
+  });
+
+  it("lists the head findings in head order, then the base findings that are gone, in base order", () => {
+    const rows = classifyFindings(
+      [item("/", "gone1", 4000), item("/", "kept", 1000), item("/", "gone2", 8000)],
+      [item("/", "new", 3000), item("/", "kept", 1000)],
+      [],
+    );
+    expect(summary(rows)).toEqual([
+      ["new", "added"],
+      ["kept", "untouched"],
+      ["gone1", "fixed"],
+      ["gone2", "fixed"],
+    ]);
+  });
+
+  it("puts a finding that did not grow or shrink, inside a changed line range of its file, in touched", () => {
+    const base = [item("/", "img", 5000, 0, { file: "src/hero.tsx", line: 12 })];
+    const head = [item("/", "img", 5000, 0, { file: "src/hero.tsx", line: 12 })];
+    expect(classifyFindings(base, head, [changedFile("src/hero.tsx", [{ start: 10, end: 15 }])])[0].class).toBe("touched");
+    expect(classifyFindings(base, head, [changedFile("src/hero.tsx", [{ start: 16, end: 20 }])])[0].class).toBe("untouched");
+  });
+
+  it("puts a finding whose asset file changed in touched, even for a binary file with no ranges", () => {
+    const base = [item("/", "hero", 5000, 0, { assetPath: "public/hero.jpg" })];
+    const head = [item("/", "hero", 5000, 0, { assetPath: "public/hero.jpg" })];
+    expect(classifyFindings(base, head, [changedFile("public/hero.jpg", [], true)])[0].class).toBe("touched");
+  });
+
+  it("gives grew before touched, and fixed before touched", () => {
+    const changed = [changedFile("src/hero.tsx", [{ start: 1, end: 100 }])];
+    const grewRow = classifyFindings([item("/", "a", 5000, 0, { file: "src/hero.tsx", line: 12 })], [item("/", "a", 9000, 0, { file: "src/hero.tsx", line: 12 })], changed);
+    expect(grewRow[0].class).toBe("grew");
+    const fixedRow = classifyFindings([item("/", "a", 10000, 0, { file: "src/hero.tsx", line: 12 })], [item("/", "a", 5000, 0, { file: "src/hero.tsx", line: 12 })], changed);
+    expect(fixedRow[0].class).toBe("fixed");
+  });
+
+  it("does not put a finding with no line in touched on its file alone, and treats a path-list range as the whole file", () => {
+    const noLine = classifyFindings([item("/", "a", 5000, 0, { file: "src/x.tsx" })], [item("/", "a", 5000, 0, { file: "src/x.tsx" })], [changedFile("src/x.tsx", [{ start: 1, end: Infinity }])]);
+    expect(noLine[0].class).toBe("untouched");
+    const pathList = classifyFindings([item("/", "a", 5000, 0, { file: "src/x.tsx", line: 500 })], [item("/", "a", 5000, 0, { file: "src/x.tsx", line: 500 })], [
+      changedFile("src/x.tsx", [{ start: 1, end: Infinity }]),
+    ]);
+    expect(pathList[0].class).toBe("touched");
+  });
+
+  it("uses the floor options when they are given", () => {
+    const base = [item("/", "a", 10000)];
+    const head = [item("/", "a", 10200)];
+    expect(classifyFindings(base, head, [])[0].class).toBe("untouched");
+    expect(classifyFindings(base, head, [], { floorBytes: 100 })[0].class).toBe("grew");
+    expect(classifyFindings(base, [item("/", "a", 14000)], [], { floorShare: 0.5 })[0].class).toBe("untouched");
+  });
+});
+
+describe("page failure", () => {
+  it("marks a finding gone from a page that failed in the head as failed, never fixed", () => {
+    const rows = classifyFindings([item("/blog", "a", 10000), item("/", "b", 10000)], [], [], { failedPages: new Set(["/blog"]) });
+    expect(rows.map((r) => [r.item.page, r.class])).toEqual([
+      ["/blog", "failed"],
+      ["/", "fixed"],
+    ]);
+  });
+
+  it("marks a finding that shrank past the floor on a failed page as failed", () => {
+    const rows = classifyFindings([item("/blog", "a", 10000)], [item("/blog", "a", 5000)], [], { failedPages: new Set(["/blog"]) });
+    expect(rows[0].class).toBe("failed");
+  });
+
+  it("leaves added and grew findings on a failed page as they are", () => {
+    const rows = classifyFindings([item("/blog", "a", 10000)], [item("/blog", "a", 14000), item("/blog", "n", 3000)], [], { failedPages: new Set(["/blog"]) });
+    expect(summary(rows)).toEqual([
+      ["a", "grew"],
+      ["n", "added"],
+    ]);
+  });
+});
+
+describe("classifyFindings without a base", () => {
+  it("gives only touched and untouched, with delta 0, and never added or fixed", () => {
+    const head = [
+      item("/", "in-range", 5000, 0, { file: "src/hero.tsx", line: 12 }),
+      item("/", "elsewhere", 5000, 0, { file: "src/hero.tsx", line: 90 }),
+      item("/", "new", 9000),
+    ];
+    const rows = classifyFindings(undefined, head, [changedFile("src/hero.tsx", [{ start: 10, end: 15 }])]);
+    expect(rows).toEqual([
+      { item: head[0], class: "touched", delta: 0 },
+      { item: head[1], class: "untouched", delta: 0 },
+      { item: head[2], class: "untouched", delta: 0 },
+    ]);
+  });
+});
+
+describe("classifyFindings options and shape", () => {
+  it("passes the variant flag through on the item", () => {
+    const rows = classifyFindings([], [item("/", "a", 5000, 0, { variant: true })], []);
+    expect(rows[0].item.variant).toBe(true);
+  });
+
+  it("returns nothing for empty inputs", () => {
+    expect(classifyFindings([], [], [])).toEqual([]);
+    expect(classifyFindings(undefined, [], [])).toEqual([]);
+  });
+});
