@@ -237,6 +237,35 @@ describe("videoFindings: a video that loads a large file before play", () => {
   });
 });
 
+describe("videoFindings: bytes loaded on page load, one claim per file", () => {
+  /** A record whose claim is 0 (preload metadata claims no bytes) and whose loaded bytes are the scan's. */
+  function metadataVideo(loaded: number[], over: Partial<VideoRecord> = {}): VideoRecord {
+    const v = videoRecord({ preload: "metadata", poster: "/still.webp" });
+    return {
+      ...v,
+      ...over,
+      perViewport: [
+        { viewport: "mobile", boxWidth: 390, dpr: 2, inFirstViewport: false, bytes: 0, loadBytes: loaded[0] },
+        { viewport: "desktop", boxWidth: 1280, dpr: 1, inFirstViewport: false, bytes: 0, loadBytes: loaded[1] },
+      ],
+    };
+  }
+
+  it("judges a metadata video by the bytes it loads on page load, not by its per-view claim", () => {
+    const [f] = videoFindings({ ...input([], []), videos: [metadataVideo([2_400 * 1024, 2_400 * 1024])] });
+    expect(f?.savedBytes).toBe(2_400 * 1024);
+    expect(f?.details?.viewports).toEqual(["mobile", "desktop"]);
+  });
+
+  it("counts a file once when two elements play it, and once for a mobile and desktop twin pair", () => {
+    const first = metadataVideo([2_400 * 1024, 2_400 * 1024]);
+    const second = { ...metadataVideo([2_400 * 1024, 2_400 * 1024]), id: "video:def456", locator: { ...first.locator, selector: "aside > video" } };
+    const found = videoFindings({ ...input([], []), videos: [first, second] });
+    expect(found).toHaveLength(1);
+    expect(found[0]?.savedBytes).toBe(2_400 * 1024);
+  });
+});
+
 // ---- the unused preload check (loading.ts preloadFindings) ----
 
 import { preloadFindings, mediaMatchesWidth } from "../src/loading.js";
