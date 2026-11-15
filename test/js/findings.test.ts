@@ -60,6 +60,15 @@ describe("never runs", () => {
     expect(onProduct[0].title).toBe("chart.js@4.4.0 is loaded on product and never runs");
   });
 
+  it("counts a module as never running when at most 1% of its bytes ran, and not above that", async () => {
+    const boundary = mod("pkg:chart.js", 1000, 999, { package: "chart.js", version: "4.4.0" });
+    const ran = mod("pkg:chart.js", 1000, 980, { package: "chart.js", version: "4.4.0" });
+    const atBoundary = await jsCssFindings([page(`${SITE}/p/1`, "product", [withChart(boundary)])]);
+    const aboveBoundary = await jsCssFindings([page(`${SITE}/p/1`, "product", [withChart(ran)])]);
+    expect(atBoundary[0].findings.some((f) => f.id.includes(":never:"))).toBe(true);
+    expect(aboveBoundary[0].findings.some((f) => f.id.includes(":never:"))).toBe(false);
+  });
+
   it("does not report a module that one page of the route type runs", async () => {
     const pages = [page(`${SITE}/p/1`, "product", [withChart(heavy)]), page(`${SITE}/p/2`, "product", [withChart(used)])];
     const result = await jsCssFindings(pages);

@@ -17,6 +17,11 @@ import { unusedEverywhere, vendorName, vendorOf, vendorTable } from "./vendors.j
 
 /** A file is reported when at least this share of its bytes is unused on the page (inclusive). */
 export const FILE_UNUSED_MIN = 0.3;
+/**
+ * The share of a module's bytes that may run and still count as never running: a boundary byte of a neighbouring line (a newline
+ * or a semicolon the coverage attributes to the module) is not code the module runs.
+ */
+export const NEVER_RUNS_MAX_USED = 0.01;
 /** Rows of the text output per page, heaviest first. The JSON keeps every finding (see jsCssTextRows). */
 export const JS_TEXT_ROWS = 10;
 
@@ -153,7 +158,7 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
     const maps = indexes.map((i) => modulesOf(pages[i]));
     for (const key of maps[0].keys()) {
       const entries = maps.map((map) => map.get(key));
-      if (!entries.every((e) => e !== undefined && e.total > 0 && e.unused === e.total)) continue;
+      if (!entries.every((e) => e !== undefined && e.total > 0 && e.unused >= e.total * (1 - NEVER_RUNS_MAX_USED))) continue;
       indexes.forEach((pageIndex, j) => {
         const e = entries[j]!;
         // TODO(wiring): the file:line of the import comes from importersOf (src/diff/imports.ts) once the scan has the import
