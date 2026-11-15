@@ -451,6 +451,23 @@ function fetchedBytesOf(view: LoadingView, href: string): number | undefined {
  */
 export function preloadFindings(input: LoadingInput): ResourceFinding[] {
   const groups = new Map<string, { as: string; href: string; views: { view: LoadingView; media: string | undefined }[] }>();
+  // A preload whose response is 4xx or 5xx is a dead link to remove: its own finding, never an unused preload with a saving.
+  const preloadHrefs = new Set<string>();
+  for (const view of input.views) {
+    for (const link of view.pageContext?.preloads ?? []) {
+      const href = absoluteOf(link.href, input.pageUrl);
+      if (href !== undefined) preloadHrefs.add(href);
+    }
+  }
+  const failed = new Map<string, { status: number; bytes: number }>();
+  for (const view of input.views) {
+    for (const r of view.resources ?? []) {
+      if (r.status < 400 || !preloadHrefs.has(r.url)) continue;
+      const bytes = r.transferBytes ?? r.bytes;
+      const prev = failed.get(r.url);
+      failed.set(r.url, { status: r.status, bytes: Math.max(prev?.bytes ?? 0, bytes) });
+    }
+  }
   // A preload the served HTML and its Link header do not name was inserted at runtime (see readView): not judged, and counted.
   const runtime = new Set<string>();
   for (const view of input.views) {
@@ -458,6 +475,7 @@ export function preloadFindings(input: LoadingInput): ResourceFinding[] {
     for (const link of view.pageContext?.preloads ?? []) {
       const href = absoluteOf(link.href, input.pageUrl);
       if (href === undefined || !["font", "image", "script", "style"].includes(link.as)) continue;
+      if (failed.has(href)) continue;
       if (link.runtime === true) {
         runtime.add(href);
         continue;
@@ -469,6 +487,19 @@ export function preloadFindings(input: LoadingInput): ResourceFinding[] {
     }
   }
   const out: ResourceFinding[] = [];
+  for (const [href, { status, bytes }] of failed) {
+    out.push({
+      id: `loading:preload-failed:${sha1(href).slice(0, 12)}`,
+      kind: "loading",
+      url: href,
+      bytes,
+      savedBytes: 0,
+      estimate: false,
+      title: `preload of ${fileOf(href)} fails (${status}): remove it`,
+      fix: [`remove the preload of ${fileOf(href)}: its response is ${status}`],
+      details: { check: "preload-failed", status },
+    });
+  }
   if (runtime.size > 0) {
     out.push({
       id: "loading:runtime-preloads",

@@ -34,9 +34,11 @@
   `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
 - Asset references: a public/ file a page loads is traced to the pages that load it, through the base scan or, without a base,
   through every text file that names its path (binary files are not read).
-- "Loaded on all N pages" (first-party files and vendors) is judged only on a run with two pages of the route type, as "never runs" is. A single-page run never says "all 1 pages".
+- "Loaded on all N pages" (first-party files and vendors) is judged only on a run with at least two scanned pages in all, across route types. A single-page run never says "all 1 pages".
 - JS "never runs" is now "did not run during load", a lead (out of the headline totals). A module any page ran (at more than 1%) is not claimed, whatever its route type. Load-time coverage cannot see code that runs on an interaction, so the hint says to check first that nothing needs it before interaction.
-- JS "never runs" and "loaded on all N pages" are judged only when the route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding. A page of a route type with one page is left out of "loaded on all N pages".
+- JS "never runs" is judged only when its route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding.
+- On a dev server (its scripts include the Vite client, React Refresh, or the Next dev HMR and overlay), build and tooling code (dev runtimes, HMR clients, bundler runtimes) gets no "did not run during load" finding. The run prints one note, `dev-server build code not judged; scan a production build`. A production build keeps the finding.
+- A preload whose response is 4xx or 5xx gets its own line, `preload of <file> fails (<status>): remove it`, with the error body's transfer bytes and no saving. It is never reported as an unused preload.
 - An unused preload is judged only when the served HTML or its `Link:` header names it. A preload that a script inserted at runtime is not judged, and the page gets one line, `N runtime preloads not judged`.
 - An LCP CSS background whose URL the served HTML names (an inline style, an <img>, or a preload) is found with the document, so it gets no "has no priority" finding from its request timing.
 - On a replay (`IMGTUNE_REPLAY_HAR`), a video preload finding says "bytes on load not measured on replay" and claims no bytes: a replayed range returns the whole recorded body.
