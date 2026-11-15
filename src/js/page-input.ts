@@ -53,12 +53,20 @@ export async function pageJsCssInput(
       transfer.set(r.url, Math.max(transfer.get(r.url) ?? 0, bytes));
     }
   }
+  // The page's own URL is the document: its inline blocks (scripts and styles with no src) are parts of it, so each takes
+  // its share of the document's transfer bytes (the compression ratio of the document times its size), not the whole.
+  let documentRatio = 1;
+  for (const v of views) {
+    for (const r of v.resources ?? []) {
+      if (r.url === pageUrl && r.bytes > 0 && r.transferBytes !== undefined) documentRatio = r.transferBytes / r.bytes;
+    }
+  }
   const chunks: ChunkInput[] = [];
   for (const [kind, files] of [["js", js], ["css", css]] as const) {
     for (const file of files) {
       const text = texts.get(`${file.url}\n${file.totalBytes}`);
       if (text === undefined) continue;
-      const transferBytes = transfer.get(file.url) ?? Buffer.byteLength(text, "utf8");
+      const transferBytes = file.url === pageUrl ? Math.round(file.totalBytes * documentRatio) : (transfer.get(file.url) ?? Buffer.byteLength(text, "utf8"));
       let modules: ModuleUnused[] = [];
       let hasMap = false;
       if (kind === "js" && vendorOf(file.url, pageUrl) === undefined) {
@@ -82,5 +90,14 @@ export async function pageJsCssInput(
       });
     }
   }
-  return { pageUrl, afterScroll: true, chunks };
+  // A file served in more than one variant (its text differs by the user agent) is one file: one chunk, the largest variant.
+  const largest = new Map<string, ChunkInput>();
+  for (const chunk of chunks) {
+    if (chunk.url === pageUrl) continue;
+    const key = `${chunk.kind}\n${chunk.url}`;
+    const known = largest.get(key);
+    if (known === undefined || chunk.totalBytes > known.totalBytes) largest.set(key, chunk);
+  }
+  const kept = chunks.filter((chunk) => chunk.url === pageUrl || largest.get(`${chunk.kind}\n${chunk.url}`) === chunk);
+  return { pageUrl, afterScroll: true, chunks: kept };
 }

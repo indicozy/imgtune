@@ -12,14 +12,17 @@ import type { PageJsCssInput } from "./page-input.js";
 export const isJsCss = (finding: ResourceFinding): boolean => finding.kind === "js" || finding.kind === "css";
 
 /**
- * The JavaScript and CSS lines that an embed-no-embed finding of the page already claims: the loader and the vendor's frames
- * (the embed line counts the loader's bytes and its frames' bytes, see loading.ts). Those lines claim nothing more.
+ * The JavaScript and CSS lines that a loading finding of the page already claims: an embed-no-embed finding (the loader and
+ * the vendor's frames, see loading.ts) and an unused preload of a script or stylesheet (its whole file). Those lines claim
+ * nothing more: the loading line counts the file's bytes once.
  */
-export function withoutEmbedClaims(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
+export function withoutLoadingClaims(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
   const embeds = existing.filter((f) => f.details?.check === "embed-no-embed");
-  if (embeds.length === 0) return added;
+  const preloads = existing.filter((f) => f.details?.check === "unused-preload" && f.savedBytes > 0 && (f.details.as === "script" || f.details.as === "style"));
+  if (embeds.length === 0 && preloads.length === 0) return added;
   return added.map((f) => {
     if (f.savedBytes === 0 || !isJsCss(f)) return f;
+    if (preloads.some((p) => p.url === f.url)) return { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "preload" } };
     const embed = embeds.find((e) => {
       if (e.url === f.url) return true;
       const vendor = EMBED_VENDORS.find((v) => v.vendor === e.details?.vendor);
@@ -34,7 +37,7 @@ export function withoutEmbedClaims(existing: ResourceFinding[], added: ResourceF
  * JavaScript or CSS line never claims the bytes of an embed-no-embed finding (see withoutEmbedClaims).
  */
 export function mergeResources(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
-  return [...existing, ...withoutEmbedClaims(existing, added)].sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+  return [...existing, ...withoutLoadingClaims(existing, added)].sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
 }
 
 /** The page inputs with their route types. The route type of a page is the run's grouping of its URL (routes.ts). */

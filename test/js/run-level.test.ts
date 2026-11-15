@@ -199,3 +199,57 @@ describe("an embed-no-embed claim is counted once", () => {
     expect(byId.get("loading:embed:x:1")?.savedBytes).toBe(1500);
   });
 });
+
+describe("one claim per byte: inline blocks, variants of one file, and preloads", () => {
+  const page = `${SITE}/`;
+  const document = (transferBytes: number, bytes: number) => ({
+    url: page,
+    pageUrl: page,
+    viewport: "d",
+    resourceType: "document",
+    contentType: "text/html",
+    bytes,
+    transferBytes,
+    status: 200,
+    thirdParty: false,
+  });
+
+  it("gives each inline block of the page a share of the document's transfer bytes, not the whole document", async () => {
+    const coverage: CoverageRead = {
+      js: [
+        { url: page, text: "x".repeat(4000), functions: [fn(1, 1000)] },
+        { url: page, text: "y".repeat(1000), functions: [fn(1, 100)] },
+      ],
+      css: [],
+    };
+    const input = await pageJsCssInput(page, [{ coverage, resources: [document(2500, 10000)] }], noMap, budgeted);
+    const transfers = input!.chunks.map((c) => c.transferBytes);
+    expect(transfers.reduce((total, t) => total + t, 0)).toBeLessThanOrEqual(2500);
+    for (const t of transfers) expect(t).toBeLessThan(2500);
+  });
+
+  it("keeps one chunk for a stylesheet served in two variants, so its transfer bytes are claimed once", async () => {
+    const css = (length: number) => ({ url: `${SITE}/css2`, text: "c".repeat(length), ranges: [{ start: 0, end: length }] });
+    const coverage: CoverageRead = { js: [], css: [css(600), css(500)] };
+    const input = await pageJsCssInput(page, [{ coverage, resources: [{ ...document(900, 900), url: `${SITE}/css2`, resourceType: "stylesheet" }] }], noMap, budgeted);
+    expect(input!.chunks.filter((c) => c.url === `${SITE}/css2`)).toHaveLength(1);
+  });
+
+  it("zeroes the JavaScript line of a script whose unused preload already claims its whole file", () => {
+    const preload: ResourceFinding = {
+      id: "loading:preload:script:1",
+      kind: "loading",
+      url: `${SITE}/ui.js`,
+      bytes: 1000,
+      savedBytes: 1000,
+      estimate: false,
+      title: "unused preload ui.js",
+      fix: ["move the preload"],
+      details: { check: "unused-preload", as: "script" },
+    };
+    const js: ResourceFinding = { id: "js:1", kind: "js", url: `${SITE}/ui.js`, bytes: 1000, savedBytes: 800, estimate: true, title: "ui.js", fix: ["split"] };
+    const merged = mergeResources([preload], [js]);
+    expect(merged.find((f) => f.id === "js:1")?.savedBytes).toBe(0);
+    expect(merged.find((f) => f.id === "loading:preload:script:1")?.savedBytes).toBe(1000);
+  });
+});
