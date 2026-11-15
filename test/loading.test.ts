@@ -242,7 +242,7 @@ describe("videoFindings: a video that loads a large file before play", () => {
   });
 
   it("names only the viewports where the video loads the large file", () => {
-    const v = videoRecord({ preload: "metadata", poster: "/still.webp", bytes: [900 * 1024, 40 * 1024] });
+    const v = { ...videoRecord({ preload: "metadata", poster: "/still.webp", bytes: [900 * 1024, 40 * 1024] }), bytes: { perView: 0, perPlay: 71 * 1024 * 1024, perViewBasis: "observed" as const, browserDependent: false, fullBytesKnown: true } };
     const [f] = videoFindings({ ...input([], []), videos: [v] });
     expect(f.details?.viewports).toEqual(["mobile"]);
     expect(f.savedBytes).toBe(900 * 1024);
@@ -255,6 +255,7 @@ describe("videoFindings: bytes loaded on page load, one claim per file", () => {
     const v = videoRecord({ preload: "metadata", poster: "/still.webp" });
     return {
       ...v,
+      bytes: { ...v.bytes, perPlay: 71 * 1024 * 1024 },
       ...over,
       perViewport: [
         { viewport: "mobile", boxWidth: 390, dpr: 2, inFirstViewport: false, bytes: 0, loadBytes: loaded[0] },
@@ -267,6 +268,19 @@ describe("videoFindings: bytes loaded on page load, one claim per file", () => {
     const [f] = videoFindings({ ...input([], []), videos: [metadataVideo([2_400 * 1024, 2_400 * 1024])] });
     expect(f?.savedBytes).toBe(2_400 * 1024);
     expect(f?.details?.viewports).toEqual(["mobile", "desktop"]);
+  });
+
+  it("does not claim a metadata preload whose read spans the whole file: its bytes on load are not measured", () => {
+    const whole = 71 * 1024 * 1024;
+    // With a poster the video cannot be judged (its bytes are unknown and the poster is there): no claim at all.
+    expect(videoFindings({ ...input([], []), videos: [metadataVideo([whole, whole])] })).toEqual([]);
+    // With no poster it is still a preload to fix, reported with no saving and the bytes marked as not measured.
+    const noPoster = { ...metadataVideo([whole, whole]), attributes: { autoplay: false, muted: true, loop: false, playsinline: true, preload: "metadata", poster: "" } };
+    const [f] = videoFindings({ ...input([], []), videos: [noPoster] });
+    expect(f?.savedBytes).toBe(0);
+    expect(f?.estimate).toBe(true);
+    expect(f?.title).toContain("not measured");
+    expect(f?.details).toMatchObject({ measured: false });
   });
 
   it("counts a file once when two elements play it, and once for a mobile and desktop twin pair", () => {
