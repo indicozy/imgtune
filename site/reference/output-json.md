@@ -402,3 +402,31 @@ table, with each page's top groups and the method. The CI action posts that Mark
 An image record's `fix` may carry `noSaving`: the reason a proposed `sizes` was left out (its predicted outcome adds
 bytes, or changes no bytes). In that case `fix.sizes` is absent and `fix.bytes.sizes` is 0. The reason also appears in the
 record's `evidence.notes`.
+
+## Diff (0.4.0)
+
+A diff check (`check` or `audit` with `--since` or `--changed-files`) writes a `diff` object into `run.json`. It is absent from
+other runs.
+
+- `base`: `"base-scan <dir>"`, `"base-url <origin>"`, or `"none"` (touched and untouched only, no comparison).
+- `head`: the site or list the run checked, as given.
+- `since`: the git ref of `--since`, or `null` for `--changed-files`.
+- `pages[]`: each picked page: `url`, and `reasons` (why it was picked: `route file <file>`, `imports <changed> via <file>`,
+  `references <path> in <file>`, `asset <path> loaded by the base scan`, `agent: <why>`, or `agent`).
+- `findings[]`: every classified finding: `class` (`added`, `grew`, `fixed`, `touched`, `untouched` or `failed`), `delta`
+  (bytes per view, negative when fixed; for a grew finding the larger growth, for a fixed one the more negative change),
+  and `item`:
+  - `item.key`: the finding's key on the page: the image join key, `video:<url>`, or `<kind>:<url>` (with an id suffix when a
+    URL has several findings);
+  - `item.page`: the head page URL;
+  - `item.bytesPerView`, `item.saving`: the bytes per view and the saving per view, in bytes;
+  - `item.file`, `item.line`: the source location, when it resolved;
+  - `item.assetPath`: the `public/` file the finding loads, when the repo has it;
+  - `item.variant`: present when the page varies between runs.
+- `unmapped[]`: changed files that map to no page: `{ file, why }`, where `why` is `no page`, `not a page file`,
+  `dynamic route, no known URL` or `unresolved import`.
+- `capped[]`: picked pages over `--max-pages`: `{ url, reasons }`.
+- `siteWide[]`: site-wide changes: `{ file, reason }`. When any is present, the run was the sampled check and `pages` is empty.
+
+The rendered hint lines are not in the JSON. `hints --diff <run dir>` prints them from `diff-hints.txt`.
+
