@@ -63,6 +63,7 @@ export type Vectorizer = typeof import("@neplex/vectorizer");
 
 /** Why a flat image has no traced SVG (see VectorFix.notChecked). */
 export type VectorNotChecked =
+  | "vector check off"
   | "survey"
   | "quality off"
   | "svg-budget 0"

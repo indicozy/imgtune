@@ -8,7 +8,8 @@ import type { ResultCache } from "../result-cache.js";
 import { isFirstParty, isThirdPartyBlocked, type ThirdPartyPolicy } from "../third-party.js";
 import type { Viewport } from "../types.js";
 import { newResourceRun, withResourceScope, type ResourceRun } from "./cache.js";
-import { ANALYZERS } from "./index.js";
+import { analyzersFor } from "./index.js";
+import type { OptInCheck } from "../checks.js";
 import { ICON_READ_MAX } from "./favicon.js";
 import { completeFontFaces, fontFaceRulesOf, RESOURCE_BODY_MAX, type FontFaceRule } from "./capture.js";
 import type { PageContextData } from "./capture.js";
@@ -53,6 +54,8 @@ export interface ResourceDeps {
   fetcher: Fetcher;
   allowPrivate: boolean;
   thirdParty?: ThirdPartyPolicy;
+  /** The opt-in checks of the run (--checks): see analyzersFor. Undefined: none. */
+  checks?: ReadonlySet<OptInCheck>;
   /** The run's resource state (the memo of the heavy steps and the --resource-time budget). Undefined: a fresh one per page. */
   run?: ResourceRun;
 }
@@ -81,9 +84,9 @@ function iconUrlsToFetch(view: ResourceView, pageUrl: string): string[] {
   return [...new Set(urls)].filter((url) => !have.has(url) && /^https?:/i.test(url));
 }
 
-/** The findings of a page's views, from the registered analyzers (see ANALYZERS). */
+/** The findings of a page's views, from the analyzers the run's checks turn on (see analyzersFor). */
 export function analyzeResources(views: ResourceView[], pageUrl: string, deps: ResourceDeps): Promise<ResourceFinding[]> {
-  return runPhaseWith(ANALYZERS, views, pageUrl, deps);
+  return runPhaseWith(analyzersFor(deps.checks), views, pageUrl, deps);
 }
 
 /** The phase over the given analyzers: the same merge for any list (the tests run one analyzer through it). */
@@ -118,7 +121,7 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
     for (const view of views) {
       const records: ResourceRecord[] = [];
       for (const r of view.resources ?? []) {
-        const needsBody = r.body === undefined && r.status >= 200 && r.status < 300 && r.bytes <= REFETCH_MAX_BYTES && analyzers.some((a) => a.wants(r));
+        const needsBody = r.body === undefined && r.status >= 200 && r.status < 300 && r.bytes <= REFETCH_MAX_BYTES && analyzers.some((a) => a.needsBody !== false && a.wants(r));
         const blocked = deps.thirdParty !== undefined && isThirdPartyBlocked(deps.thirdParty, { pageUrl: r.pageUrl, requestUrl: r.url, resourceType: r.resourceType, subFrame: false });
         if (needsBody && !blocked) {
           const body = await bodyOf(r.url);

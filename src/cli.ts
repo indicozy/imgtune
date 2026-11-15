@@ -11,6 +11,7 @@ import { runCommand, DEFAULT_RUN_DIR, DEFAULT_DEEP } from "./run.js";
 import { checkCommand, DEFAULT_CHECK_DIR, DEFAULT_CHECK_SAMPLE } from "./check.js";
 import { auditCommand, DEFAULT_AUDIT_DIR, DEFAULT_MAX_LOCALES } from "./audit.js";
 import { ALLOW_THIRD_PARTY_NOTE } from "./third-party.js";
+import { svgBudgetNoteOf } from "./checks.js";
 import { summaryCommand } from "./summary.js";
 import { ChromiumMissingError } from "./browser.js";
 import { IMGTUNE_VERSION } from "./version.js";
@@ -24,6 +25,10 @@ const OPTION_HELP = {
   out: ["--out <dir>", "directory for the JSON files (default: .imgtune/scan)"],
   noCache: ["--no-cache", "do not read or write the result cache in .imgtune/cache (the numbers are computed again)"],
   noResources: ["--no-resources", "skip the resource phase: no capture of the non-image responses, so none of the resource findings (compression, favicons, fonts, SVG, Lottie, 3D, audio)"],
+  checks: [
+    "--checks <list>",
+    "turn on the opt-in checks: audio (measure the audio re-encode and lazy load), vector (trace flat images to SVG, see --svg-budget), or all. A comma list, e.g. audio,vector. Off by default; an unknown name is an error",
+  ],
   resourceTime: ["--resource-time <s>", "time limit of the heavy resource work (3D, fonts, SVG, audio, lottie re-encodes), in seconds, 0 to 3600 (default 60); items over it are reported as not measured"],
   gpuEncode: [
     "--gpu-encode",
@@ -72,7 +77,7 @@ const OPTION_HELP = {
   ],
   svgBudget: [
     "--svg-budget <N>",
-    "trace at most N flat images (logos, icons, flat illustrations) to SVG and check them, heaviest first, 0 to 1000 (default 50; 0 traces none)",
+    "with --checks vector: trace at most N flat images (logos, icons, flat illustrations) to SVG and check them, heaviest first, 0 to 1000 (default 50; 0 traces none)",
   ],
   mediaTime: ["--media-time <s>", "time limit of the media encodes, in seconds, 1 to 3600 (default 600)"],
   videoBar: ["--video-bar <n>", "minimum VMAF of a video or animated encode, 0 to 100 (default 93)"],
@@ -166,6 +171,7 @@ const SCAN_HELP = commandHelp(
     "root",
     "noCache",
     "noResources",
+    "checks",
     "resourceTime",
     "gpuEncode",
     "aggressive",
@@ -232,7 +238,8 @@ Options:
   --gpu-encode                    EXPERIMENTAL: encode the deep pages' videos and animated images on the GPU (see scan --help)
   --page-concurrency <N>          pages at once in the deep phase (default 1)
   --idle-timeout <ms>             cap on the network-idle wait in the deep phase (default 10000)
-  --svg-budget <N>                trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
+  --checks <list>                 opt-in checks: audio, vector, or all (comma list; off by default)
+  --svg-budget <N>                with --checks vector: trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
   --block-third-party             abort the requests to other sites (off by default; can drop images a page loads from its API)
   --allow-host <h1,h2>            with --block-third-party: keep the requests to these hosts
   --no-cache                      do not read or write the result cache
@@ -272,7 +279,8 @@ Options:
   --gpu-encode                    EXPERIMENTAL: encode the deep pages' videos and animated images on the GPU (see scan --help)
   --page-concurrency <N>          pages at once in the deep phase (default 1)
   --idle-timeout <ms>             cap on the network-idle wait in the deep phase (default 10000)
-  --svg-budget <N>                trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
+  --checks <list>                 opt-in checks: audio, vector, or all (comma list; off by default)
+  --svg-budget <N>                with --checks vector: trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
   --block-third-party             abort the requests to other sites (off by default; can drop images a page loads from its API)
   --allow-host <h1,h2>            with --block-third-party: keep the requests to these hosts
   --no-cache                      do not read or write the result cache
@@ -307,7 +315,8 @@ Options:
   --gpu-encode                    EXPERIMENTAL: encode the deep pages' videos and animated images on the GPU (see scan --help)
   --page-concurrency <N>          pages at once in the survey (default 4) and in the deep phase (default 1)
   --idle-timeout <ms>             cap on the network-idle wait (default 3000 in the survey, 10000 in the deep phase)
-  --svg-budget <N>                trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
+  --checks <list>                 opt-in checks: audio, vector, or all (comma list; off by default)
+  --svg-budget <N>                with --checks vector: trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
   --no-cache                      do not read or write the result cache
   --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
@@ -475,6 +484,8 @@ async function main(): Promise<void> {
   }
 
   if (argv.includes("--allow-third-party")) progress(ALLOW_THIRD_PARTY_NOTE);
+  const svgBudgetNote = svgBudgetNoteOf(argv);
+  if (svgBudgetNote !== undefined) progress(svgBudgetNote);
 
   if (argv[0] === "check") {
     const outcome = await checkCommand(argv.slice(1), process.cwd(), progress);
