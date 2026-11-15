@@ -3,7 +3,7 @@
 // digests, and writes `.imgtune/index/<commit>.json` (or --out-index). The URLs are the target's list, spread over the route types
 // up to --max-pages. Run it against a dev server (next dev, astro dev, vite): production builds have no owner source.
 import { mkdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseCheckFlags, resolveCheckUrls, routeMapOf, type CheckArgs } from "./check.js";
 import { DEFAULT_VIEWPORTS } from "./config.js";
 import { headCommitOf, type PageReads } from "./diff/index-file.js";
@@ -13,6 +13,21 @@ import { groupRoutes, type RouteMapRule } from "./routes.js";
 import { readStorageState, runScan, type PageResult } from "./remote.js";
 import { safeText } from "./text.js";
 import { DEFAULT_THIRD_PARTY } from "./third-party.js";
+
+/**
+ * The index folder: the folder of --out-index, else `<cwd>/.imgtune/index` (the same place as the index file by default). The
+ * index's own files go under it, so an index run writes nothing into the scanned app's .imgtune/cache.
+ */
+export function indexFolderOf(cwd: string, outIndex: string | undefined): string {
+  return outIndex !== undefined ? dirname(resolve(cwd, outIndex)) : join(cwd, ".imgtune", "index");
+}
+
+/** The index's files under its folder: the result cache, the asset digests (see asset-join.ts) and the per-page scan output. */
+export function indexPathsOf(cwd: string, outIndex: string | undefined): { folder: string; cacheDir: string; assetDigestsFile: string; scanDir: string } {
+  const folder = indexFolderOf(cwd, outIndex);
+  const cacheDir = join(folder, "cache");
+  return { folder, cacheDir, assetDigestsFile: join(cacheDir, "asset-digests.json"), scanDir: join(folder, "scan", new Date().toISOString().replace(/[:.]/g, "-")) };
+}
 
 /** The pages an index run scans when --max-pages is not given. */
 export const DEFAULT_INDEX_MAX_PAGES = 50;
@@ -91,7 +106,8 @@ export async function indexCommand(argv: string[], cwd: string, log: (message: s
   const urls = spreadUrls([...new Set(listed.urls)], args.maxPages, routeMap);
   log(`index: ${urls.length} of ${listed.urls.length} URL(s) scanned (all viewports, no quality search, no encodes)`);
   const storageState = args.check.storageState !== undefined ? await readStorageState(resolve(cwd, args.check.storageState)) : undefined;
-  const outDir = resolve(cwd, args.check.out ?? join(".imgtune/index-scan", new Date().toISOString().replace(/[:.]/g, "-")));
+  const paths = indexPathsOf(cwd, args.outIndex);
+  const outDir = resolve(cwd, args.check.out ?? paths.scanDir);
   await mkdir(outDir, { recursive: true });
   const results: PageResult[] = await runScan(urls, {
     outDir,
@@ -101,12 +117,13 @@ export async function indexCommand(argv: string[], cwd: string, log: (message: s
     quality: false,
     viewports: [...DEFAULT_VIEWPORTS],
     cache: !args.check.noCache,
+    cacheDir: paths.cacheDir,
     index: true,
     thirdParty: args.check.thirdParty ?? DEFAULT_THIRD_PARTY,
     ignoreRobots: args.check.ignoreRobots,
     storageState,
   });
-  const written = await writeIndexOfPages({ cwd, root, commit, pages: results, outIndex: args.outIndex, log });
+  const written = await writeIndexOfPages({ cwd, root, commit, pages: results, outIndex: args.outIndex, assetDigestsFile: paths.assetDigestsFile, log });
   if (written === undefined) return { output: `imgtune index: no page was read (${urls.length} scanned)\n`, exitCode: 1 };
   return { output: written.summary, exitCode: 0 };
 }

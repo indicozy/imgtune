@@ -4083,6 +4083,8 @@ export interface ScanOptions {
   viewportConcurrency?: number;
   /** Read and write the result cache under the scan's folder (default true; --no-cache turns it off). */
   cache?: boolean;
+  /** The result cache's folder (default <cwd>/.imgtune/cache). `imgtune index` puts it under its index folder. */
+  cacheDir?: string;
   aggressive: boolean;
   quality: boolean;
   viewports: Viewport[];
@@ -4646,7 +4648,7 @@ async function withBrowser<T>(
     const resolver = opts.resolver ?? systemResolver;
     const fetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
     // The result cache (see result-cache.ts): under the scan's folder, bounded, and off with --no-cache.
-    const cache = opts.cache === false ? undefined : new ResultCache(join(opts.cwd, CACHE_DIR));
+    const cache = opts.cache === false ? undefined : new ResultCache(opts.cacheDir ?? join(opts.cwd, CACHE_DIR));
     await cache?.trim();
     const deps: QualityDeps = {
       score: makeScorer("ssimulacra2", { projectDir: opts.cwd, gpu }),

@@ -20,12 +20,14 @@ export async function writeIndexOfPages(input: {
   commit: string;
   pages: PageResult[];
   outIndex?: string;
+  /** The asset digests' cache file (default: under the repository root, as the diff check keeps it). `imgtune index` passes its folder's. */
+  assetDigestsFile?: string;
   log: (message: string) => void;
 }): Promise<{ file: string; summary: string } | undefined> {
   const pages = new Map<string, PageReads>();
   for (const page of input.pages) if (page.status === "ok" && page.indexed !== undefined) pages.set(page.url, page.indexed);
   if (pages.size === 0) return undefined;
-  const repo = await repoDigestsOf(input.root, await trackedFiles(input.root));
+  const repo = await repoDigestsOf(input.root, await trackedFiles(input.root), input.assetDigestsFile);
   const appDir = relative(input.root, input.cwd).split(sep).join("/");
   const index = buildIndex({ commit: input.commit, imgtune: IMGTUNE_VERSION, createdAt: new Date().toISOString(), pages, repo, appDir });
   const file = input.outIndex !== undefined ? resolve(input.cwd, input.outIndex) : resolve(input.cwd, indexFileOf(".", input.commit));

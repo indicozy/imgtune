@@ -314,10 +314,12 @@ const INDEX_HELP = `${INDEX_USAGE}
 Scans the pages on a dev server (next dev, astro dev, vite) with all six viewports and no quality search, and writes
 .imgtune/index/<commit>.json (HEAD of the repository) with each page's owner files, chunk files and asset files, and the
 inverted map of files to pages. A production build has no owner source: its index has the chunk and asset files only.
+The index's own files stay out of the app: the result cache and the asset digests go to cache/ in the index folder (the folder
+of --out-index, else .imgtune/index/ under the working directory).
   --out-index <file>              where the index is written (default .imgtune/index/<commit>.json)
   --max-pages <N>                 the most pages scanned (default ${DEFAULT_INDEX_MAX_PAGES}), one per route type first
   --route-map <file>              route rules for the route types (see the docs)
-  --out <dir>                     the per-page scan files (default .imgtune/index-scan/<timestamp>)
+  --out <dir>                     the per-page scan files (default .imgtune/index/scan/<timestamp>)
   --storage-state <file>          a logged-in session for every page (never commit it)
   --ignore-robots                 scan a page even when robots.txt disallows it
   --no-cache                      do not read the result cache`;

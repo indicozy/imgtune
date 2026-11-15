@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `imgtune index` writes nothing into the scanned app's `.imgtune/cache`. Its result cache, its asset digests and its per-page scan output go under the index folder: the folder of `--out-index`, else `.imgtune/index/` in the working directory (`cache/` and `scan/<timestamp>/`). `check` and `audit` keep their cache in `.imgtune/cache`.
 - Dev-server index (`imgtune index`). Run it against a dev server (`next dev`, `astro dev`, `vite`) on the repository, and it
   writes `.imgtune/index/<commit>.json`: for each page, the project files that render its elements (React and Next.js owners,
   Server Components included; Astro, Vue and Svelte dev attributes), the project files of the chunks it loaded (their source
