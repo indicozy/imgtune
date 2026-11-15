@@ -96,7 +96,7 @@ describe("lcpFindings: the LCP image is lazy", () => {
     expect(f.savedBytes).toBe(0);
     expect(f.details).toMatchObject({ check: "lcp-lazy", viewports: ["iphone-15"], lcpPath: true });
     expect(f.locator).toEqual({ selector: "body > img", file: "components/hero.tsx", line: 42 });
-    expect(f.fix).toEqual(['remove loading="lazy" and add fetchpriority="high" on the LCP image components/hero.tsx:42']);
+    expect(f.fix).toEqual(['remove loading="lazy" and add fetchpriority="high" on the LCP image body > img (hero.jpg) at components/hero.tsx:42']);
   });
 
   it("adds the first-viewport count when the element is one of a repeated list", () => {
@@ -109,7 +109,7 @@ describe("lcpFindings: the LCP image is lazy", () => {
       }),
     ];
     const [f] = lcpFindings(input(images, views));
-    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image ProductCard (for the first 2 items of the list)');
+    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image body > img (card-0.jpg) (for the first 2 items of the list)');
   });
   it("counts the items of a plain HTML list by their DOM group, when the items have no component", () => {
     // A list of five items with no component or file: the LCP is item 1, and the page's DOM group says three items are in view.
@@ -123,7 +123,7 @@ describe("lcpFindings: the LCP image is lazy", () => {
       }),
     ];
     const [f] = lcpFindings(input(images, views));
-    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image Hero (for the first 3 items of the list)');
+    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image body > img (card-1.jpg) (for the first 3 items of the list)');
   });
 
   it("says the first item, not the first 1 items, when one list item is in the first viewport", () => {
@@ -136,7 +136,7 @@ describe("lcpFindings: the LCP image is lazy", () => {
       }),
     ];
     const [f] = lcpFindings(input(images, views));
-    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image ProductCard (for the first item of the list)');
+    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image body > img (card-0.jpg) (for the first item of the list)');
   });
 
   it("is not reported as priority too: the lazy finding replaces the priority one", () => {
@@ -154,7 +154,7 @@ describe("lcpFindings: the LCP image has no priority", () => {
   it("asks for fetchpriority when the image is requested after the first two stylesheets have finished", () => {
     const [f] = lcpFindings(input([imageRecord("hero", ["iphone-15"])], [lcpView(900)]));
     expect(f.details).toMatchObject({ check: "lcp-priority", reason: "late", lcpPath: true });
-    expect(f.fix).toEqual(['add fetchpriority="high" to the LCP image Hero']);
+    expect(f.fix).toEqual(['add fetchpriority="high" to the LCP image body > img (hero.jpg)']);
   });
 
   it("says nothing when the image is requested before the first two stylesheets have finished", () => {
@@ -174,7 +174,7 @@ describe("lcpFindings: the LCP image has no priority", () => {
   it("asks for a preload when the markup does not name the image (inserted by script)", () => {
     const [f] = lcpFindings(input([imageRecord("hero", ["iphone-15"], { notInHtml: true })], [lcpView()]));
     expect(f.details).toMatchObject({ reason: "js-inserted" });
-    expect(f.fix).toEqual([`preload it: <link rel=preload as=image href=${page}hero.jpg fetchpriority=high> (the LCP image Hero is inserted by script)`]);
+    expect(f.fix).toEqual([`preload it: <link rel=preload as=image href=${page}hero.jpg fetchpriority=high> (the LCP image body > img (hero.jpg) is inserted by script)`]);
   });
 
   it("asks for a preload of a CSS background that is the LCP, unless it is preloaded", () => {

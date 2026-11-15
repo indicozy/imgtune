@@ -34,6 +34,47 @@ export function whereOfLocator(locator: Pick<ImageLocator, "file" | "line" | "co
   return component[0] ?? selector;
 }
 
+/**
+ * A short CSS selector for an element: its tag with its id, else its first class, else its parent segment and tag (`li > img`).
+ * The selector is the scan's cssPath (see remote.ts), so its last segment is the element itself.
+ */
+export function shortSelectorOf(selector: string, classes: string): string {
+  const segments = selector.split(" > ");
+  const last = segments[segments.length - 1] ?? selector;
+  const tag = /^[A-Za-z][\w-]*/.exec(last)?.[0] ?? "element";
+  const id = /#([A-Za-z][\w-]*)/.exec(last)?.[1];
+  if (id !== undefined) return `${tag}#${id}`;
+  const cls = classes.split(/\s+/).find((c) => /^[A-Za-z_][\w-]*$/.test(c));
+  if (cls !== undefined) return `${tag}.${cls}`;
+  const parent = segments.length > 1 ? segments[segments.length - 2] : undefined;
+  return parent !== undefined && parent !== "" ? `${parent} > ${tag}` : tag;
+}
+
+/** The file name of an image URL, for a name: the last path segment, decoded; a data URI is named as one. Empty when unknown. */
+function fileNameOf(url: string | undefined): string {
+  if (url === undefined || url === "") return "";
+  if (url.startsWith("data:")) return "data URI";
+  try {
+    const u = new URL(url);
+    return decodeURIComponent(u.pathname.split("/").pop() ?? "") || u.host;
+  } catch {
+    return url.slice(0, 60);
+  }
+}
+
+/**
+ * The name of an LCP element, so a finding can point at it: a short selector, the alt text (page text, cut and stripped of
+ * quotes), the image's file name, and file:line when it is located. Example: `img.photo (alt "Store front", hero-3f9a.jpg) at
+ * components/Hero.tsx:42`. Only the LCP findings use it (whereOf keeps the component or file line for the other findings).
+ */
+export function lcpNameOf(locator: Pick<ImageLocator, "selector" | "classes" | "alt" | "file" | "line">, url: string | undefined): string {
+  const alt = (locator.alt ?? "").replace(/[\u0000-\u001f\u007f"]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+  const parts = [alt !== "" ? `alt "${alt}"` : "", fileNameOf(url)].filter((part) => part !== "");
+  const short = shortSelectorOf(locator.selector, locator.classes);
+  const at = locator.file !== undefined ? ` at ${locator.file}:${locator.line ?? 0}` : "";
+  return `${short}${parts.length > 0 ? ` (${parts.join(", ")})` : ""}${at}`;
+}
+
 /** The viewports at which a record is the LCP, in the scan's viewport order. */
 export function lcpViewportsOf(record: ImageRecord): string[] {
   return record.perViewport.filter((p) => p.lcp === true).map((p) => p.viewport);
@@ -51,7 +92,7 @@ export function lcpImagesOf(result: PageResult): LcpImage[] {
     out.push({
       id: record.id,
       viewports,
-      where: whereOf(record),
+      where: lcpNameOf(record.locator, record.current.src),
       servedBytes: served.reduce((sum, p) => sum + p.servedBytes, 0) / served.length,
       savedBytes: record.fix.bytes.saved,
       exactBytes: record.fix.bytes.sizes ?? 0,

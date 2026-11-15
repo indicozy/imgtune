@@ -5,7 +5,7 @@
 import { sha1 } from "./atomic.js";
 import type { PageContextData } from "./resources/capture.js";
 import type { ImageRecord } from "./images.js";
-import { whereOf, whereOfLocator } from "./lcp.js";
+import { lcpNameOf, whereOfLocator } from "./lcp.js";
 import type { LcpObservation, ObservedImage, ViewportObservation } from "./remote.js";
 import type { ObservedBackground } from "./backgrounds.js";
 import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
@@ -182,7 +182,7 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
   }
 
   for (const [record, { viewports, view, img }] of imageLcp) {
-    const where = whereOf(record);
+    const where = lcpNameOf(record.locator, img.currentSrc);
     const bytes = Math.max(0, ...record.perViewport.filter((p) => viewports.includes(p.viewport)).map((p) => p.servedBytes));
     const locator = { selector: record.locator.selector, ...(record.locator.file !== undefined ? { file: record.locator.file, line: record.locator.line } : {}) };
     if (record.lazy === true) {
@@ -229,7 +229,7 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
     const background = input.images.find((r) => r.kind === "css-background" && (r.current.src === url || r.current.srcsetCandidates.some((c) => c.url === url)));
     // Only a URL some CSS background names is a background LCP: any other URL-bearing entry (a <video poster>) is not.
     if (background === undefined || preloaded.has(url)) continue;
-    const where = whereOf(background);
+    const where = lcpNameOf(background.locator, url);
     const bytes = Math.max(0, ...input.views.filter((v) => viewports.includes(v.viewport)).map((v) => v.responses?.get(url)?.bytes ?? 0));
     out.push({
       id: `loading:lcp-priority:${sha1(url).slice(0, 12)}`,
