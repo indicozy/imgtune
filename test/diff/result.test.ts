@@ -2,7 +2,7 @@
 // collapsed in the comment), the JSON object (no rendered lines), and the hints --diff lines.
 import { describe, expect, it } from "vitest";
 import type { Classified } from "../../src/diff/classify.js";
-import { diffHintLines, diffJson, diffLines, headlineOf, overAddedLimit, summaryOf, type DiffRun } from "../../src/diff/result.js";
+import { commentText, diffHintLines, diffJson, diffLines, headlineOf, overAddedLimit, summaryOf, type DiffRun } from "../../src/diff/result.js";
 
 const item = (key: string, page: string, extra: Record<string, unknown> = {}) => ({ key, page, bytesPerView: 0, saving: 0, ...extra });
 const row = (cls: Classified["class"], delta: number, extra: Record<string, unknown> = {}, key = `k-${cls}-${Math.abs(delta)}`): Classified => ({
@@ -85,6 +85,17 @@ describe("the text and Markdown lines", () => {
   it("keeps a page-derived key inside a code span, so it cannot format or link the Markdown", () => {
     const md = diffLines(run([row("added", KB, {}, "*bold* [x](y)")]), "markdown").join("\n");
     expect(md).toContain("`*bold* [x](y)`");
+  });
+});
+
+describe("the PR comment text", () => {
+  it("keeps a short comment as it is, and cuts a long one at a line, with a note", () => {
+    expect(commentText("short")).toBe("short");
+    const long = Array.from({ length: 5000 }, (_, i) => `line ${i} ${"x".repeat(20)}`).join("\n");
+    const cut = commentText(long, 2000);
+    expect(cut.length).toBeLessThanOrEqual(2000);
+    expect(cut).toContain("The rest is in the run folder");
+    expect(cut.split("\n\n")[0].split("\n").every((line) => line.startsWith("line "))).toBe(true);
   });
 });
 

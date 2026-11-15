@@ -41,6 +41,19 @@ export interface DiffSummary {
 
 const kb = (bytes: number): string => (bytes / 1024).toFixed(1);
 
+/** The longest PR comment the action posts, in characters (GitHub's comment limit is 65536). */
+export const COMMENT_CHARS = 60_000;
+
+/**
+ * The Markdown of a PR comment: the lines joined, cut at the last line that fits COMMENT_CHARS, with a note that the rest is in
+ * the run folder. Text that fits is returned as it is.
+ */
+export function commentText(text: string, limit = COMMENT_CHARS): string {
+  if (text.length <= limit) return text;
+  const cut = text.lastIndexOf("\n", limit - 200);
+  return `${text.slice(0, cut > 0 ? cut : limit - 200)}\n\nThe rest is in the run folder (report.md, run.json).\n`;
+}
+
 /** The numbers of a run. A finding's delta is bytes per view (or a saving) in bytes. */
 export function summaryOf(run: DiffRun): DiffSummary {
   const count = (cls: DiffClass) => run.findings.filter((f) => f.class === cls).length;

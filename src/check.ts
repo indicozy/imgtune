@@ -3,8 +3,8 @@
 // type is full-scanned (six viewports, the quality estimate). It writes the run directory: the survey and deep JSON, the
 // urls.txt, run.json (the manifest: `imgtune summary` reads it) and report.md (the report, built by check-report.ts).
 // The phases are shared with `imgtune audit` (audit.ts): scanCheckPages and finishCheck.
-import { mkdir, readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { DEFAULT_VIEWPORTS } from "./config.js";
 import { writeFileAtomic } from "./atomic.js";
 import { GpuSetting, gpuSettingOf, gpuSettingOne } from "./gpu.js";
@@ -13,7 +13,7 @@ import { BROKEN_EXIT, surveyStop, type SurveyStop } from "./broken.js";
 import { DEFAULT_THIRD_PARTY, parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
 import { checkDiffOptions, DIFF_FLAGS, newDiffOptions, setDiffFlag, type DiffOptions } from "./diff/flags.js";
-import { diffHintLines, diffJson, diffLines, overAddedLimit, summaryOf, type DiffRun } from "./diff/result.js";
+import { commentText, diffHintLines, diffJson, diffLines, overAddedLimit, summaryOf, type DiffRun } from "./diff/result.js";
 import { agentUrlsOf, baseUrlsOf, checkBaseSettings, diffRunOf, planDiff, type DiffPlan } from "./diff/run.js";
 import {
   MAX_IDLE_TIMEOUT_MS,
@@ -79,6 +79,8 @@ export interface CheckArgs extends CheckSettings {
   storageState?: string;
   /** The diff flags (--since, --changed-files, --base-scan, ...): undefined when none was given (see diff/flags.ts). */
   diff?: DiffOptions;
+  /** --markdown: a file for the PR comment (the diff's Markdown, or the report), at most COMMENT_CHARS long. */
+  markdown?: string;
 }
 
 const CHECK_USAGE =
@@ -122,6 +124,7 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
       arg === "--resource-time" ||
       arg === "--storage-state" ||
       arg === "--allow-host" ||
+      arg === "--markdown" ||
       DIFF_FLAGS.includes(arg)
     ) {
       const value = valueOf(argv, i, arg);
@@ -137,6 +140,7 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
       else if (arg === "--svg-budget") args.svgBudget = parseRange(arg, value, 0, MAX_SVG_BUDGET);
     else if (arg === "--resource-time") args.resourceTime = parseRange(arg, value, 0, MAX_RESOURCE_TIME);
       else if (arg === "--storage-state") args.storageState = value;
+      else if (arg === "--markdown") args.markdown = value;
       else if (DIFF_FLAGS.includes(arg)) {
         diff ??= newDiffOptions();
         setDiffFlag(diff, arg, value);
@@ -651,5 +655,11 @@ export async function checkCommand(argv: string[], cwd: string, log: (message: s
     diff,
     failOnAdded: args.diff?.failOnAdded,
   });
+  if (args.markdown !== undefined) {
+    const body = diff !== undefined ? diffLines(diff, "markdown").join("\n") : finished.report;
+    const file = resolve(cwd, args.markdown);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, `${commentText(body)}\n`);
+  }
   return { output: finished.output, exitCode: finished.exitCode };
 }

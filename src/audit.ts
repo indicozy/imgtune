@@ -327,6 +327,7 @@ async function locateDeep(input: {
 /** `imgtune audit`: the arguments after `audit`. Writes the audit directory and returns the terminal text and the exit code. */
 export async function auditCommand(argv: string[], cwd: string, log: (message: string) => void): Promise<{ output: string; exitCode: number }> {
   const args = parseAuditArgs(argv);
+  if (args.flags.markdown !== undefined) throw new Error("--markdown is for check: audit writes its report in the run folder");
   const started = new Date();
   const appRoot = resolve(cwd, args.app);
   const outRoot = resolve(cwd, args.flags.out ?? join(DEFAULT_AUDIT_DIR, stamp(started)));
