@@ -1795,7 +1795,8 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
             playsinline: video.hasAttribute("playsinline"),
             controls: video.controls,
             preload: video.getAttribute("preload") ?? "",
-            poster: video.poster ? shortUrl(video.poster) : undefined,
+            // The attribute, not video.poster: an empty poster="" makes the property the document's own URL.
+            poster: video.getAttribute("poster") ? shortUrl(video.poster) : undefined,
             paused: video.paused,
             ...(video.error ? { errorCode: video.error.code } : {}),
             renderedWidth: rect.width,

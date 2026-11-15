@@ -56,6 +56,11 @@ const PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>videos</ti
 </body></html>`;
 
 // A src attribute wins over <source> children: the browser ignores them, so the scan reads the src and no source at all.
+// A video with an empty poster attribute: the browser's video.poster resolves "" to the document's URL, so the attribute
+// (not the property) says the video has no poster.
+const EMPTY_POSTER_PAGE = `<!doctype html><html><head><meta charset="utf-8"><title>empty poster</title></head><body>
+<video src="/clip.mp4" preload="metadata" poster="" muted playsinline style="width:320px;height:180px"></video>
+</body></html>`;
 const SRC_WINS_PAGE = `<!doctype html><html><head><meta charset="utf-8"></head><body>
 <video id="both" autoplay muted width="320" height="180" src="/missing.webm"><source src="/clip.webm" type="video/webm"><source src="/clip.mp4" type="video/mp4"></video>
 </body></html>`;
@@ -222,6 +227,9 @@ describe("videos and media responses of a page", () => {
       } else if (path === "/unsupported.html") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(UNSUPPORTED_PAGE);
+      } else if (path === "/empty-poster.html") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        res.end(EMPTY_POSTER_PAGE);
       } else if (path === "/src-wins.html") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         res.end(SRC_WINS_PAGE);
@@ -285,6 +293,14 @@ describe("videos and media responses of a page", () => {
     // A source the browser cannot decode reports MEDIA_ERR_SRC_NOT_SUPPORTED.
     expect(broken.currentSrc.endsWith("/broken.webm")).toBe(true);
     expect(broken.errorCode).toBe(4);
+  }, 90_000);
+
+  it("reads an empty poster attribute as no poster, not as the document's URL", async () => {
+    const [outcome] = await observeLoads(browser as Browser, `${base}/empty-poster.html`, [desktop], guard, undefined, undefined, false, undefined, undefined, true);
+    if (!outcome.ok) throw outcome.error;
+    const video = outcome.value.videos?.[0];
+    expect(video).toBeDefined();
+    expect(video?.poster).toBeUndefined();
   }, 90_000);
 
   it("reads a preload=none video with its poster, its sources and no bytes, and it is below the first viewport", async () => {
