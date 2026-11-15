@@ -1437,6 +1437,18 @@ export function contentRangeOf(headers: Record<string, string>): { start?: numbe
   return { start: Number(range[1]), ...(total !== undefined ? { total } : {}) };
 }
 
+/**
+ * The bytes a media response delivered. The browser's own count of its body when it has one (`sizes`, for a response that
+ * finished or was cut short and reports it). Else the bytes that arrived (`received`), capped at the response's span: a range
+ * response the browser stopped reading early has a span (the whole remaining file) far above what arrived, so the span is
+ * never the figure on its own. Undefined span: the received bytes alone.
+ */
+export function mediaReceivedBytes(input: { sizes?: number; received: number; span: number }): number {
+  if (input.sizes !== undefined && input.sizes > 0) return input.sizes;
+  if (input.received <= 0) return 0;
+  return input.span > 0 ? Math.min(input.received, input.span) : input.received;
+}
+
 /** Merges [start, end) ranges into the ascending, disjoint list that covers the same bytes. */
 export function mergeRanges(ranges: [number, number][]): [number, number][] {
   const sorted = ranges.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
@@ -2341,8 +2353,10 @@ async function readGroup(
   const mediaFallbacks: (() => void)[] = [];
   // The media requests in flight, by request id: the bytes received so far (CDP dataReceived), for the fallback above.
   const inFlightMedia = new Map<string, { url: string; bytes: number }>();
+  // The bytes of the media requests that ended (finished or failed), by URL: a cut-short request is gone from inFlightMedia.
+  const endedMediaBytes = new Map<string, number>();
   const streamedBytesOf = (url: string): number => {
-    let bytes = 0;
+    let bytes = endedMediaBytes.get(url) ?? 0;
     for (const entry of inFlightMedia.values()) if (entry.url === url) bytes += entry.bytes;
     return bytes;
   };
@@ -2472,20 +2486,23 @@ async function readGroup(
             addMediaResponse(media, { url, status, contentType, bytes, start, total });
             if (resourceRecord !== undefined) resourceRecord.bytes = bytes;
           };
+          // The bytes received are the browser's body count when it has one, else the data events (see mediaReceivedBytes).
+          // A range the browser cut short is never counted at its header span.
           mediaReads.push(
             (async () => {
+              let sizes: number | undefined;
+              // An aborted range request also finishes (with an error): its sizes still count what was received.
+              await response.finished().catch(() => undefined);
               try {
-                // An aborted range request also finishes (with an error): its sizes still count what was received.
-                await response.finished();
-                const { responseBodySize } = await response.request().sizes();
-                count(responseBodySize > 0 ? responseBodySize : headerBytes);
+                sizes = (await response.request().sizes()).responseBodySize;
               } catch {
-                count(headerBytes);
+                sizes = undefined;
               }
+              count(mediaReceivedBytes({ sizes, received: streamedBytesOf(url), span: headerBytes }));
             })(),
           );
-          // Still streaming at the settle: the bytes that have arrived so far (or the header bytes, when those are more).
-          mediaFallbacks.push(() => count(Math.max(headerBytes, streamedBytesOf(url))));
+          // Still streaming at the settle: the bytes that have arrived so far.
+          mediaFallbacks.push(() => count(mediaReceivedBytes({ received: streamedBytesOf(url), span: headerBytes })));
           return;
         }
         // Every other response is a resource record (see resources/): its body is read only when an analyzer wants it.
@@ -2553,6 +2570,8 @@ async function readGroup(
       });
       const done = (event: { requestId: string }): void => {
         busy.delete(event.requestId);
+        const entry = inFlightMedia.get(event.requestId);
+        if (entry !== undefined) endedMediaBytes.set(entry.url, (endedMediaBytes.get(entry.url) ?? 0) + entry.bytes);
         inFlightMedia.delete(event.requestId);
       };
       cdp.on("Network.loadingFinished", done);
