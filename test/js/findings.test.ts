@@ -59,6 +59,16 @@ describe("vendor bytes reconcile with the script responses", () => {
   });
 });
 
+describe("on-every-page wording needs two pages", () => {
+  it("writes no 'loaded on all N pages' title on a single page, for a first-party file or a vendor", async () => {
+    const vendor = chunk({ url: "https://static.hotjar.com/c/hotjar.js", transferBytes: 9000, usedBytes: 0, totalBytes: 1000 });
+    const first = chunk({ url: `${SITE}/app.js`, usedBytes: 10, totalBytes: 1000, transferBytes: 800 });
+    const found = await findingsOf([page(`${SITE}/`, "home", [first, vendor])]);
+    expect(found.filter((f) => f.title.includes("loaded on all"))).toEqual([]);
+    expect(found.filter((f) => f.title.includes(" all "))).toEqual([]);
+  });
+});
+
 describe("the basis of a file's bytes", () => {
   it("labels a file's size in the details as decoded (the captured text), and its saving as transfer", async () => {
     const css = chunk({ url: `${SITE}/site.css`, kind: "css", totalBytes: 20000, usedBytes: 10000, transferBytes: 9000 });

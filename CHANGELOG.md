@@ -34,6 +34,7 @@
   `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
 - Asset references: a public/ file a page loads is traced to the pages that load it, through the base scan or, without a base,
   through every text file that names its path (binary files are not read).
+- "Loaded on all N pages" (first-party files and vendors) is judged only on a run with two pages of the route type, as "never runs" is. A single-page run never says "all 1 pages".
 - JS "never runs" is now "did not run during load", a lead (out of the headline totals). A module any page ran (at more than 1%) is not claimed, whatever its route type. Load-time coverage cannot see code that runs on an interaction, so the hint says to check first that nothing needs it before interaction.
 - JS "never runs" and "loaded on all N pages" are judged only when the route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding. A page of a route type with one page is left out of "loaded on all N pages".
 - An unused preload is judged only when the served HTML or its `Link:` header names it. A preload that a script inserted at runtime is not judged, and the page gets one line, `N runtime preloads not judged`.
