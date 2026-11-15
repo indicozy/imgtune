@@ -8,6 +8,7 @@ import { imageCommand } from "./image-file.js";
 import { compareCommand } from "./compare.js";
 import { reportCommand } from "./report.js";
 import { runCommand, DEFAULT_RUN_DIR, DEFAULT_DEEP } from "./run.js";
+import { pagesCommand } from "./diff/pages-command.js";
 import { checkCommand, DEFAULT_CHECK_DIR, DEFAULT_CHECK_SAMPLE } from "./check.js";
 import { auditCommand, DEFAULT_AUDIT_DIR, DEFAULT_MAX_LOCALES } from "./audit.js";
 import { ALLOW_THIRD_PARTY_NOTE } from "./third-party.js";
@@ -496,6 +497,13 @@ async function main(): Promise<void> {
 
   if (argv[0] === "audit") {
     const outcome = await auditCommand(argv.slice(1), process.cwd(), progress);
+    process.stdout.write(outcome.output);
+    process.exitCode = outcome.exitCode;
+    return;
+  }
+
+  if (argv[0] === "pages") {
+    const outcome = await pagesCommand(argv.slice(1), process.cwd(), progress);
     process.stdout.write(outcome.output);
     process.exitCode = outcome.exitCode;
     return;
