@@ -216,3 +216,14 @@ describe("a module and its file claim the same bytes once", () => {
     }
   });
 });
+
+describe("a module under a partly unused file claims nothing more than its file line", () => {
+  it("keeps a module's named finding, with no saving of its own, when the file line claims the unused share", async () => {
+    const heavy = mod("pkg:chart.js", 500, 500, { package: "chart.js", version: "4.4.0" });
+    const partly = chunk({ url: `${SITE}/vendor-app.js`, modules: [heavy], hasMap: true, usedBytes: 500, totalBytes: 1000, transferBytes: 800 });
+    const [home] = await jsCssFindings([page(`${SITE}/`, "home", [partly])]);
+    const claimed = home.findings.filter((f) => f.url === `${SITE}/vendor-app.js`).reduce((total, f) => total + f.savedBytes, 0);
+    expect(claimed).toBeLessThanOrEqual(800);
+    expect(home.findings.some((f) => f.id.includes(":never:"))).toBe(true);
+  });
+});

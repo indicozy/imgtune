@@ -306,9 +306,10 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
     }
   });
 
-  // A file the everywhere line claims whole already counts its modules' bytes: its never-runs lines claim nothing more.
+  // A file line already counts the bytes of its modules: a module's never-runs line claims nothing more.
   return pages.map((page, i) => {
-    const wholeFiles = new Set(perPage[i].filter((f) => f.id.includes(":unused:")).map((f) => f.url));
+    // A file line (its unused share, or the whole file when unused everywhere) claims the file's bytes, and a module's bytes lie in it.
+    const wholeFiles = new Set(perPage[i].filter((f) => f.id.includes(":unused:") || /^(js|css):[^:]+$/.test(f.id)).map((f) => f.url));
     const findings = perPage[i].map((f) =>
       f.id.includes(":never:") && wholeFiles.has(f.url) ? { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "file" } } : f,
     );
