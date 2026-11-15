@@ -5,6 +5,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { hiddenVideoSummaryLine, hintsCommand, videoTotalsLine } from "./hints.js";
 import { safeText, shellWord } from "./text.js";
 import { APPROX_MARK, APPROX_NOTE, pageFileName, type PageResult, siteNumbers, surveyLabelOf } from "./remote.js";
+import { vectorLine } from "./vector-phase.js";
 import type { VideoRecord } from "./video-analysis.js";
 import { candidatesOf, patternRanking } from "./worst.js";
 import { groupRoutes, parseRouteMap, type RouteGrouping } from "./routes.js";
@@ -172,30 +173,6 @@ function deepBlock(deep: PageResult[]): string[] {
   return lines;
 }
 
-/**
- * The vector check over the pages: the flat images, the ones traced to an SVG that passes, and the SVG's saving per view
- * (the bytes the passing SVGs save over their served files). Undefined when no image is flat.
- */
-export function vectorLine(pages: PageResult[]): string | undefined {
-  let flat = 0;
-  let passed = 0;
-  let savedPerView = 0;
-  let timedOut = 0;
-  for (const page of pages) {
-    for (const image of page.images ?? []) {
-      if (image.fix.vector === undefined) continue;
-      flat++;
-      if (image.fix.vector.notChecked === "time limit") timedOut++;
-      if (image.fix.vector.passed === true) {
-        passed++;
-        savedPerView += image.fix.vector.savedPerView ?? 0;
-      }
-    }
-  }
-  if (flat === 0) return undefined;
-  const notTraced = timedOut > 0 ? `; ${timedOut} not traced: time limit` : "";
-  return `vector art: ${flat} image(s) look like vector art, ${passed} traced to a smaller SVG, ${kbText(savedPerView / 1024)} KB/view${notTraced}`;
-}
 
 const exactOf = (page: PageResult): number => {
   const n = page.page as NonNullable<PageResult["page"]>;

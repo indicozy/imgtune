@@ -20,7 +20,7 @@ export { mdCode, mdText, safeText };
 export { MAX_INPUT_PIXELS, openImage };
 import { isLocalTarget, systemResolver, type Resolver } from "./address.js";
 import { loadVectorizer, stillFlatness, type Flatness } from "./vector-art.js";
-import { applyVector, FlatBuffers, runVectorPhase } from "./vector-phase.js";
+import { applyVector, FlatBuffers, runVectorPhase, vectorLine } from "./vector-phase.js";
 import { startEgressProxy, type EgressPolicy, type EgressProxy } from "./egress-proxy.js";
 import { makeFetcher, MAX_IMAGE_BYTES, type Fetcher, type FetchOptions } from "./fetch.js";
 import { sameSite } from "./site.js";
@@ -5136,6 +5136,9 @@ export function renderScan(results: PageResult[], aggressive: boolean, hintsFile
   if (media !== undefined) lines.push(safeText(media), "");
   const vectorNote = results.find((r) => r.vectorNote !== undefined)?.vectorNote;
   if (vectorNote !== undefined) lines.push(safeText(vectorNote), "");
+  // The vector-art count (the same line as the summary's), so the lead is in the scan text and not only in the hints.
+  const vector = vectorLine(results);
+  if (vector !== undefined) lines.push(vector, "");
   for (const result of results) lines.push(...renderPage(result, aggressive, hintsFile?.(result)), "");
   const byHost = new Map<string, PageNumbers[]>();
   for (const result of results) {

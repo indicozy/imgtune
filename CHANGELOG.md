@@ -42,6 +42,7 @@
 - With `--checks audio`, a probed file with no saving gets one informational line, `audio <file>: <KB>, no saving (<reason>)`, instead of nothing.
 - Vector trace is opt-in. Without `--checks vector`, a flat image keeps its "looks like vector art" line, with no trace, no
   byte claim and no vectorizer note. `--svg-budget` without `--checks vector` prints a one-line note that it has no effect.
+- The scan text prints the vector-art count line ("vector art: N image(s) look like vector art ...") under the scan, as the summary does. Before, the lead was in `imgtune hints` only.
 - A vector trace that hits its time limit is reported as "not traced: time limit" on the image, and the summary line counts it (N not traced: time limit). Before, it was silent.
 - `--checks vector` with `--no-quality` prints one note, once per command: "--checks vector needs quality scoring; drop --no-quality to trace flat images".
 - Third-party compression is one finding per vendor. The uncompressed files of one vendor (its registrable domain, all its
