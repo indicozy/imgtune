@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { jsCssFindings, jsCssTextRows, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
 import type { ModuleUnused } from "../../src/js/attribute.js";
 import type { ResourceFinding, ResourceKind } from "../../src/resources/types.js";
+import { minifyVerdict } from "../../src/js/minify.js";
 
 const SITE = "https://www.site.test";
 const APP = `${SITE}/_next/static/chunks/app.js`;
@@ -106,7 +107,8 @@ describe("duplicates, polyfills, minify and vendors", () => {
 
   it("reports an unminified file of 5 KB or more with the minify fix and an estimate", async () => {
     const pretty = Array.from({ length: 300 }, (_, i) => `    const value${i} = compute(${i}) + offset; // step ${i}`).join("\n");
-    const found = (await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, text: pretty, totalBytes: pretty.length, usedBytes: pretty.length, transferBytes: 3000 })])])).find((f) => f.id.includes(":minify:"));
+    const minify = await minifyVerdict(pretty, "js");
+    const found = (await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, minify, totalBytes: pretty.length, usedBytes: pretty.length, transferBytes: 3000 })])])).find((f) => f.id.includes(":minify:"));
     expect(found?.fix[0]).toBe("enable minification for app.js");
     expect(found?.estimate).toBe(true);
     expect(found?.savedBytes).toBeGreaterThan(0);
@@ -114,7 +116,8 @@ describe("duplicates, polyfills, minify and vendors", () => {
 
   it("does not report a small unminified file", async () => {
     const small = Array.from({ length: 20 }, (_, i) => `    const value${i} = ${i};`).join("\n");
-    const found = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/small.js`, text: small, totalBytes: small.length, usedBytes: small.length })])]);
+    const minify = await minifyVerdict(small, "js");
+    const found = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/small.js`, minify, totalBytes: small.length, usedBytes: small.length })])]);
     expect(found.filter((f) => f.id.includes(":minify:"))).toEqual([]);
   });
 

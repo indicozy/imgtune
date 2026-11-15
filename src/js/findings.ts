@@ -11,7 +11,7 @@ import type { ResourceFinding } from "../resources/types.js";
 import { safeText } from "../text.js";
 import type { ModuleUnused } from "./attribute.js";
 import { duplicatePackages } from "./duplicates.js";
-import { minifyVerdict } from "./minify.js";
+import type { MinifyVerdict } from "./minify.js";
 import { polyfillFindings } from "./polyfills.js";
 import { unusedEverywhere, vendorName, vendorOf, vendorTable } from "./vendors.js";
 
@@ -29,8 +29,8 @@ export interface ChunkInput {
   usedBytes: number;
   /** Compressed bytes the page downloaded for the file. The unused share is applied to this (spec: transfer bytes). */
   transferBytes: number;
-  /** The file's text, for the minify check. Without it the file is not checked for minification. */
-  text?: string;
+  /** The minify verdict of the file (minifyVerdict), when it was checked: the page job computes it, so the text is not kept. */
+  minify?: MinifyVerdict;
   /** Modules from attributeUnused. Empty without a source map. */
   modules: ModuleUnused[];
   hasMap: boolean;
@@ -85,14 +85,8 @@ function fileFinding(c: ChunkInput, unusedShare: number): ResourceFinding {
   };
 }
 
-interface Verdict {
-  bytes: number;
-  minifiedBytes: number;
-  savedShare: number;
-}
-
 /** The minify finding of one file: the estimated saving applied to its transfer bytes. */
-function minifyFinding(c: ChunkInput, verdict: Verdict): ResourceFinding {
+function minifyFinding(c: ChunkInput, verdict: MinifyVerdict): ResourceFinding {
   const file = fileOf(c.url);
   const saved = verdict.savedShare * c.transferBytes;
   return {
@@ -209,31 +203,17 @@ function duplicateFinding(d: ReturnType<typeof duplicatePackages>[number], ratio
 
 /**
  * The findings of a set of pages. Each page gets its findings sorted by the bytes they save. The minify check runs once per
- * distinct file (a file on several pages is measured once). Vendor rows are per page; the "on N of M pages" count is site-wide.
+ * distinct file is measured once (the page job memoises it). Vendor rows are per page; the "on N of M pages" count is site-wide.
  */
 export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindings[]> {
   const perPage: ResourceFinding[][] = pages.map(() => []);
-  const verdicts = new Map<string, ReturnType<typeof minifyVerdict>>();
-  const verdictOf = (c: ChunkInput, text: string): ReturnType<typeof minifyVerdict> => {
-    const key = `${c.kind}\n${c.url}\n${text.length}`;
-    let verdict = verdicts.get(key);
-    if (verdict === undefined) {
-      verdict = minifyVerdict(text, c.kind);
-      verdicts.set(key, verdict);
-    }
-    return verdict;
-  };
-
   for (let i = 0; i < pages.length; i++) {
     for (const c of pages[i].chunks) {
       if (c.totalBytes > 0) {
         const unusedShare = (c.totalBytes - c.usedBytes) / c.totalBytes;
         if (unusedShare >= FILE_UNUSED_MIN) perPage[i].push(fileFinding(c, unusedShare));
       }
-      if (c.text !== undefined) {
-        const verdict = await verdictOf(c, c.text);
-        if (verdict !== undefined) perPage[i].push(minifyFinding(c, verdict));
-      }
+      if (c.minify !== undefined) perPage[i].push(minifyFinding(c, c.minify));
     }
   }
 
