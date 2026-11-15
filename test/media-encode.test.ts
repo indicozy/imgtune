@@ -1,9 +1,9 @@
-import { readFileSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { probeFfmpeg, probeMedia, runFfmpeg, type MediaProbe } from "../src/ffmpeg.js";
 import {
   STILL_GUARD_FLOOR,
@@ -226,6 +226,42 @@ describe("searchQuality", () => {
     });
     expect(outcome).toEqual({ ok: false, reason: "time-limit" });
   });
+});
+
+describe("searchQuality deadline", () => {
+  it("gives time-limit, never the best quality so far, when the deadline passes after a quality passed", async () => {
+    const caps = await probeFfmpeg();
+    const probe = (await probeMedia(fixture("clip.mp4"), 10_000))!;
+    const dir = join(scratch, "search-deadline-mid");
+    const samples = await cutSamples(fixture("clip.mp4"), probe, dir, Date.now() + 120_000);
+    const work = join(dir, "work");
+    const deadline = Date.now() + 120_000;
+    const realNow = Date.now;
+    // The third evaluation (ceiling, then two bisection steps) is the one that runs past the deadline: its scorer call
+    // moves the clock past it, so the next ffmpeg run is refused by the deadline.
+    let expired = false;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (expired ? deadline + 1 : realNow()));
+    // Each evaluation has its own candidate folder, removed when it ends: the folders seen while scoring are counted.
+    const seen = new Set<string>();
+    const midway: Scorer = (ref, test) => {
+      if (existsSync(work)) for (const name of readdirSync(work)) if (name.startsWith("cand-")) seen.add(name);
+      if (seen.size >= 3) expired = true;
+      return score(ref, test);
+    };
+    try {
+      const outcome = await searchQuality(samples, probe, "av1-mp4", 640, {
+        vmafBar: 93,
+        stillBar: 65,
+        deadline,
+        caps,
+        score: midway,
+        workDir: work,
+      });
+      expect(outcome).toEqual({ ok: false, reason: "time-limit" });
+    } finally {
+      clock.mockRestore();
+    }
+  }, 120_000);
 });
 
 describe("hasRange", () => {
