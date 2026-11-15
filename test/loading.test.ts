@@ -236,3 +236,91 @@ describe("videoFindings: a video that loads a large file before play", () => {
     expect(f.savedBytes).toBe(900 * 1024);
   });
 });
+
+// ---- the unused preload check (loading.ts preloadFindings) ----
+
+import { preloadFindings, mediaMatchesWidth } from "../src/loading.js";
+import type { ObservedBackground } from "../src/backgrounds.js";
+
+const FONT = `${page}f/inter.woff2`;
+const HERO = `${page}hero.jpg`;
+
+/** A view with the page context of a preload: its links, faces, used fonts, requested files and timing. */
+function viewWith(viewport: string, width: number, ctx: Partial<PageContextData>, over: Partial<LoadingView> = {}): LoadingView {
+  const pageContext: PageContextData = { text: "", usedFonts: [], fontFaces: [], icons: [], audio: [], lottie: [], models: [], ...ctx };
+  return { viewport, width, images: [], backgrounds: [], resources: [], responses: new Map(), pageContext, ...over };
+}
+
+function fontResource(url: string, bytes = 64 * 1024) {
+  return { url, pageUrl: page, viewport: "x", resourceType: "font", contentType: "font/woff2", bytes, status: 200, thirdParty: false };
+}
+
+const interFace = { family: "inter", weight: "400", style: "normal", status: "loaded", url: FONT };
+
+describe("preloadFindings: a preload that nothing uses", () => {
+  it("reports a font preload whose face no rendered text uses, at each view, with the preloaded bytes", () => {
+    const links = [{ rel: "preload", href: FONT, as: "font", type: "font/woff2" }];
+    const views = [
+      viewWith("mobile", 390, { preloads: links, fontFaces: [interFace], usedFonts: [{ family: "georgia", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] }),
+      viewWith("desktop", 1280, { preloads: links, fontFaces: [interFace], usedFonts: [{ family: "georgia", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] }),
+    ];
+    const [f] = preloadFindings(input([], views));
+    expect(f.kind).toBe("loading");
+    expect(f.details).toMatchObject({ check: "unused-preload", viewports: ["mobile", "desktop"], as: "font" });
+    expect(f.savedBytes).toBe(64 * 1024);
+    expect(f.fix).toEqual([`move the preload of inter.woff2 into the views that use it, or remove it`]);
+  });
+
+  it("says nothing for a font preload whose face is used", () => {
+    const views = [viewWith("desktop", 1280, { preloads: [{ rel: "preload", href: FONT, as: "font" }], fontFaces: [{ ...interFace, weight: "100 900" }], usedFonts: [{ family: "inter", weight: 600, style: "normal" }] }, { resources: [fontResource(FONT)] })];
+    expect(preloadFindings(input([], views))).toEqual([]);
+  });
+
+  it("reports an image preload that no painted image or background uses", () => {
+    const hidden: ObservedImage = { index: 0, currentSrc: HERO, renderedWidth: 0, renderedHeight: 0, srcset: "", classes: "", nextImage: false, inFirstViewport: false, hidden: "display" };
+    const views = [viewWith("desktop", 1280, { preloads: [{ rel: "preload", href: HERO, as: "image" }] }, { images: [hidden], responses: new Map([[HERO, { bytes: 200 * 1024 }]]) })];
+    const [f] = preloadFindings(input([], views));
+    expect(f.details).toMatchObject({ check: "unused-preload", as: "image" });
+    expect(f.savedBytes).toBe(200 * 1024);
+  });
+
+  it("says nothing for an image preload that a painted image uses at its view", () => {
+    const shown: ObservedImage = { index: 0, currentSrc: HERO, renderedWidth: 300, renderedHeight: 300, srcset: "", classes: "", nextImage: false, inFirstViewport: true };
+    const views = [viewWith("desktop", 1280, { preloads: [{ rel: "preload", href: HERO, as: "image" }] }, { images: [shown], responses: new Map([[HERO, { bytes: 200 * 1024 }]]) })];
+    expect(preloadFindings(input([], views))).toEqual([]);
+  });
+
+  it("reports a modulepreload of a script the page never requests as a script", () => {
+    const mod = `${page}mod.js`;
+    const views = [viewWith("desktop", 1280, { preloads: [{ rel: "modulepreload", href: mod, as: "script" }], requested: { scripts: [`${page}app.js`], stylesheets: [] } }, { resources: [{ url: mod, pageUrl: page, viewport: "desktop", resourceType: "script", contentType: "text/javascript", bytes: 30 * 1024, status: 200, thirdParty: false }] })];
+    const [f] = preloadFindings(input([], views));
+    expect(f.details).toMatchObject({ check: "unused-preload", as: "script" });
+  });
+
+  it("names the media condition when the preload is used only at some views (not the current one)", () => {
+    const links = [{ rel: "preload", href: FONT, as: "font" }];
+    const used = viewWith("desktop", 1280, { preloads: links, fontFaces: [interFace], usedFonts: [{ family: "inter", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] });
+    const unused = viewWith("mobile", 390, { preloads: links, fontFaces: [interFace], usedFonts: [{ family: "georgia", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] });
+    const [f] = preloadFindings(input([], [unused, used]));
+    expect(f.details).toMatchObject({ check: "media-preload", viewports: ["mobile"] });
+    expect(f.fix[0]).toBe('preload only at (min-width: 1280px): add media="(min-width: 1280px)" to the link');
+  });
+
+  it("does not judge a view where the link's media does not match, nor a view with no fetch or no page context", () => {
+    const links = [{ rel: "preload", href: FONT, as: "font", media: "(min-width: 1000px)" }];
+    const mobile = viewWith("mobile", 390, { preloads: links, fontFaces: [interFace], usedFonts: [] }, { resources: [fontResource(FONT)] });
+    expect(preloadFindings(input([], [mobile]))).toEqual([]);
+    const noContext = { ...viewWith("desktop", 1280, {}, { resources: [] }), pageContext: undefined };
+    expect(preloadFindings(input([], [noContext]))).toEqual([]);
+  });
+});
+
+describe("mediaMatchesWidth", () => {
+  it("evaluates min-width and max-width in px, and takes an absent or unknown condition as a match", () => {
+    expect(mediaMatchesWidth("(min-width: 1000px)", 1280)).toBe(true);
+    expect(mediaMatchesWidth("(min-width: 1000px)", 390)).toBe(false);
+    expect(mediaMatchesWidth("(max-width: 600px) and (min-width: 300px)", 390)).toBe(true);
+    expect(mediaMatchesWidth(undefined, 390)).toBe(true);
+    expect(mediaMatchesWidth("print", 390)).toBe(true);
+  });
+});

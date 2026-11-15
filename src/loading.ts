@@ -247,7 +247,7 @@ export function loadingViewOf(obs: ViewportObservation): LoadingView {
 
 /** Every loading finding of a page: the checks in order (LCP, video, preloads, embeds). Never throws on a missing record. */
 export function loadingFindingsOf(input: LoadingInput): ResourceFinding[] {
-  return [...lcpFindings(input), ...videoFindings(input)];
+  return [...lcpFindings(input), ...videoFindings(input), ...preloadFindings(input)];
 }
 
 /** A video that loads at least this many bytes before play is a large preload (the scan's bytes, see VideoRecord.perViewport). */
@@ -283,6 +283,142 @@ export function videoFindings(input: LoadingInput): ResourceFinding[] {
       details: { check: "video-preload", viewports, preload: kind, poster: !noPoster },
       locator: { selector: video.locator.selector, ...(video.locator.file !== undefined ? { file: video.locator.file, line: video.locator.line } : {}) },
     });
+  }
+  return out;
+}
+
+/**
+ * Whether a link's media condition holds at a viewport width. Only the width conditions are read ((min-width: Npx) and
+ * (max-width: Npx), joined by and); a link with no width condition, or one this does not read, is taken to match.
+ */
+export function mediaMatchesWidth(media: string | undefined, width: number): boolean {
+  if (media === undefined || media.trim() === "") return true;
+  for (const match of media.toLowerCase().matchAll(/\((min|max)-width:\s*(\d+(?:\.\d+)?)px\)/g)) {
+    const limit = Number(match[2]);
+    if (match[1] === "min" && width < limit) return false;
+    if (match[1] === "max" && width > limit) return false;
+  }
+  return true;
+}
+
+/** The weight of a face (a number, a range "100 900", "normal" or "bold") holds a used weight. */
+function weightHolds(face: string, used: number): boolean {
+  const words = face.trim().toLowerCase().split(/\s+/);
+  if (words.length === 2 && words.every((w) => /^\d+$/.test(w))) return used >= Number(words[0]) && used <= Number(words[1]);
+  if (words[0] === "normal") return used === 400;
+  if (words[0] === "bold") return used === 700;
+  return Number(words[0]) === used;
+}
+
+/** The file name of a URL, for the lines that name a preload. */
+function fileOf(url: string): string {
+  try {
+    return decodeURIComponent(new URL(url).pathname.split("/").pop() ?? url) || url;
+  } catch {
+    return url;
+  }
+}
+
+/** The media condition that names the views a preload is used at, from their widths; the viewport names when no width splits them. */
+function mediaFor(used: LoadingView[], unused: LoadingView[]): string {
+  const usedMax = Math.max(...used.map((v) => v.width));
+  const usedMin = Math.min(...used.map((v) => v.width));
+  const unusedMax = Math.max(...unused.map((v) => v.width));
+  const unusedMin = Math.min(...unused.map((v) => v.width));
+  if (usedMax < unusedMin) return `(max-width: ${usedMax}px)`;
+  if (usedMin > unusedMax) return `(min-width: ${usedMin}px)`;
+  return `the viewports ${names(used.map((v) => v.viewport))}`;
+}
+
+/**
+ * Whether a preload is used at a view: a font whose face rendered text uses, an image painted at the view (or a background
+ * that paints it), a script the markup or the page requests, a stylesheet the markup links. Undefined when the view cannot
+ * say (no page context for the kind, or no face declares the URL).
+ */
+function usedAt(as: string, href: string, view: LoadingView, pageUrl: string): boolean | undefined {
+  const ctx = view.pageContext;
+  if (as === "font") {
+    const face = ctx?.fontFaces.find((f) => f.url === href);
+    if (ctx === undefined || face === undefined) return undefined;
+    const family = face.family.replace(/["']/g, "").trim().toLowerCase();
+    return ctx.usedFonts.some((u) => u.family === family && weightHolds(face.weight, u.weight) && u.style.split(" ")[0] === face.style.split(" ")[0]);
+  }
+  if (as === "image") {
+    const painted = view.images.some(
+      (img) => img.hidden === undefined && (img.currentSrc === href || candidatesOf(img.srcset, pageUrl).includes(href)),
+    );
+    return painted || view.backgrounds.some((bg) => !bg.hidden && bg.backgroundImage.includes(href));
+  }
+  if (as === "script") {
+    if (ctx?.requested === undefined) return undefined;
+    return ctx.requested.scripts.includes(href) || (ctx.timing ?? []).some((t) => t.url === href && t.initiator === "script");
+  }
+  if (as === "style") {
+    if (ctx?.requested === undefined) return undefined;
+    return ctx.requested.stylesheets.includes(href);
+  }
+  return undefined;
+}
+
+/** The bytes a view fetched for a URL: its image response, or its resource record. Zero when it did not fetch it. */
+function fetchedBytesOf(view: LoadingView, href: string): number | undefined {
+  const image = view.responses?.get(href);
+  if (image !== undefined) return image.bytes;
+  const resource = view.resources?.find((r) => r.url === href);
+  return resource?.bytes;
+}
+
+/**
+ * The unused preload check. A link preload (or modulepreload) of a font, image or script or style that nothing uses, at a view
+ * where the browser fetched it: an unused preload at every view it is fetched at is a removal (or a move into the views that
+ * use it); one used at other views only is a media condition on the link. Bytes are the preloaded bytes at the views it
+ * is unused at. A view that does not fetch it (its media does not match) is not judged.
+ */
+export function preloadFindings(input: LoadingInput): ResourceFinding[] {
+  const groups = new Map<string, { as: string; href: string; views: { view: LoadingView; media: string | undefined }[] }>();
+  for (const view of input.views) {
+    for (const link of view.pageContext?.preloads ?? []) {
+      const href = absoluteOf(link.href, input.pageUrl);
+      if (href === undefined || !["font", "image", "script", "style"].includes(link.as)) continue;
+      const key = `${link.as}|${href}`;
+      const group = groups.get(key) ?? { as: link.as, href, views: [] };
+      group.views.push({ view, media: link.media });
+      groups.set(key, group);
+    }
+  }
+  const out: ResourceFinding[] = [];
+  for (const { as, href, views } of groups.values()) {
+    const used: LoadingView[] = [];
+    const unused: LoadingView[] = [];
+    for (const { view, media } of views) {
+      if (!mediaMatchesWidth(media, view.width)) continue;
+      if (fetchedBytesOf(view, href) === undefined) continue;
+      const judged = usedAt(as, href, view, input.pageUrl);
+      if (judged === undefined) continue;
+      (judged ? used : unused).push(view);
+    }
+    if (unused.length === 0) continue;
+    const bytes = Math.max(...unused.map((v) => fetchedBytesOf(v, href) ?? 0));
+    const file = fileOf(href);
+    const viewports = unused.map((v) => v.viewport);
+    const detail = `${as}, ${kbOf(bytes)}/view`;
+    const base = { id: `loading:preload:${as}:${sha1(href).slice(0, 12)}`, kind: "loading" as const, url: href, bytes, savedBytes: bytes, estimate: false };
+    if (used.length === 0) {
+      out.push({
+        ...base,
+        title: `unused preload ${file} (${detail}, ${names(viewports)})`,
+        fix: [`move the preload of ${file} into the views that use it, or remove it`],
+        details: { check: "unused-preload", viewports, as },
+      });
+    } else {
+      const media = mediaFor(used, unused);
+      out.push({
+        ...base,
+        title: `preload ${file} is used only at other viewports (${detail}, ${names(viewports)})`,
+        fix: [media.startsWith("(") ? `preload only at ${media}: add media="${media}" to the link` : `preload only at the viewports that use it (${media.replace("the viewports ", "")}): add a media condition to the link`],
+        details: { check: "media-preload", viewports, as, usedAt: used.map((v) => v.viewport) },
+      });
+    }
   }
   return out;
 }
