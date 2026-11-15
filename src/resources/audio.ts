@@ -194,7 +194,27 @@ async function analyzeOne(r: ResourceRecord, ctx: PageContext, ffmpegOk: boolean
       }
     }
 
-    if (!reportReencode && !eager) return undefined;
+    if (!reportReencode && !eager) {
+      // A probed file with no saving is one informational line (no claim), so the file is not silent under --checks audio.
+      const kbNow = Math.round(perView / 1024);
+      const reason = !wantsReencode
+        ? "bitrate and channels within the target"
+        : encodedFull === undefined
+          ? "re-encode not measured"
+          : `re-encode saves under ${formatBytes(MIN_SAVING_BYTES)} and ${Math.round(MIN_SAVING_SHARE * 100)}%`;
+      return {
+        id: `audio:${hashUrl(r.url)}`,
+        kind: "audio",
+        url: r.url,
+        bytes: perView,
+        savedBytes: 0,
+        estimate: false,
+        title: `audio ${name}: ${kbNow} KB, no saving (${reason})`,
+        fix: [],
+        details: { ...details, reason },
+        ...(selector !== undefined ? { locator: { selector } } : {}),
+      };
+    }
 
     const channelsArg = mono ? " -ac 1" : "";
     const fix: string[] = [];

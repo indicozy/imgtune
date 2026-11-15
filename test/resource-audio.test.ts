@@ -159,10 +159,12 @@ describe("audio analyzer", () => {
     expect(f.fix.join("\n")).toContain("-ac 1 -c:a aac -b:a 64k");
   });
 
-  it("leaves a 128 kbps stereo MP3 alone", async () => {
+  it("leaves a 128 kbps stereo MP3 alone, with one informational line that it has no saving", async () => {
     if (!hasFfmpeg) return;
     const out = await analyzer.analyze([record("https://cdn.test/track.mp3", mp3At128, "audio/mpeg")], ctx());
-    expect(out).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0].savedBytes).toBe(0);
+    expect(out[0].title).toMatch(/^audio track\.mp3: \d+ KB, no saving \(bitrate and channels within the target\)$/);
   });
 
   it("re-encodes a 320 kbps stereo MP3", async () => {
@@ -188,7 +190,9 @@ describe("audio analyzer", () => {
     if (!hasFfmpeg) return;
     const audio = [{ src: "https://cdn.test/track.mp3", autoplay: false, loop: false, preload: "none", muted: false, selector: "audio" }];
     const out = await analyzer.analyze([record("https://cdn.test/track.mp3", mp3At128, "audio/mpeg")], ctx(audio));
-    expect(out).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0].savedBytes).toBe(0);
+    expect(out[0].title).toContain("no saving");
   });
 
   it("never throws on a body that is not audio", async () => {

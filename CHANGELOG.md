@@ -39,6 +39,7 @@
   `checks`. An unknown or empty name is an error that lists the valid names; the scan never runs with fewer checks than asked.
 - Audio is opt-in. Without `--checks audio`, each audio file a page loads gets one informational line with its size, and
   no re-encode or lazy-load claim. With the check, the measured analysis runs as before.
+- With `--checks audio`, a probed file with no saving gets one informational line, `audio <file>: <KB>, no saving (<reason>)`, instead of nothing.
 - Vector trace is opt-in. Without `--checks vector`, a flat image keeps its "looks like vector art" line, with no trace, no
   byte claim and no vectorizer note. `--svg-budget` without `--checks vector` prints a one-line note that it has no effect.
 - `--checks vector` with `--no-quality` prints one note, once per command: "--checks vector needs quality scoring; drop --no-quality to trace flat images".
