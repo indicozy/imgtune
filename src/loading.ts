@@ -283,17 +283,18 @@ const kbOf = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
  * file's bytes count once (the browser fetches a file once per viewport).
  */
 export function videoFindings(input: LoadingInput): ResourceFinding[] {
-  const files = new Map<string, { first: VideoRecord; kind: string; noPoster: boolean; loaded: Map<string, number>; unmeasured: Set<string>; elements: number }>();
+  const files = new Map<string, { first: VideoRecord; kind: string; noPoster: boolean; loaded: Map<string, number>; unmeasured: Set<string>; elements: number; seen: Set<string> }>();
   for (const video of input.videos) {
     const kind = preloadKindOf(video.attributes);
     if (kind === "autoplay" || kind === "none") continue;
-    const entry = files.get(video.src) ?? { first: video, kind, noPoster: false, loaded: new Map<string, number>(), unmeasured: new Set<string>(), elements: 0 };
+    const entry = files.get(video.src) ?? { first: video, kind, noPoster: false, loaded: new Map<string, number>(), unmeasured: new Set<string>(), elements: 0, seen: new Set<string>() };
     entry.elements += 1;
     entry.noPoster = entry.noPoster || !video.attributes.poster;
     // A metadata or default preload reads a header range. A read that spans the whole file is an open-ended range the browser
     // may have cut short: the bytes it took are not known, so they are not claimed (auto is browser-dependent and labelled so).
     const whole = kind !== "auto" && video.bytes.perPlay > 0 ? video.bytes.perPlay * 0.9 : Number.POSITIVE_INFINITY;
     for (const row of video.perViewport) {
+      entry.seen.add(row.viewport);
       const bytes = row.loadBytes ?? row.bytes;
       if (bytes >= whole) entry.unmeasured.add(row.viewport);
       else if (bytes > 0) entry.loaded.set(row.viewport, Math.max(entry.loaded.get(row.viewport) ?? 0, bytes));
@@ -301,7 +302,26 @@ export function videoFindings(input: LoadingInput): ResourceFinding[] {
     files.set(video.src, entry);
   }
   const out: ResourceFinding[] = [];
-  for (const [src, { first, kind, noPoster, loaded, unmeasured, elements }] of files) {
+  for (const [src, { first, kind, noPoster, loaded, unmeasured, elements, seen }] of files) {
+    if (input.replay === true) {
+      // A replay records no live bytes for a preload: the finding stands on the markup (no poster) or on a recorded body that is large.
+      if (!noPoster && ![...loaded.values()].some((bytes) => bytes >= LARGE_PRELOAD_BYTES)) continue;
+      const viewports = [...seen];
+      const where = whereOfLocator(first.locator);
+      out.push({
+        id: `loading:video-preload:${first.id}`,
+        kind: "loading",
+        url: src,
+        bytes: 0,
+        savedBytes: 0,
+        estimate: true,
+        title: `video ${where}: preload=${kind}, bytes on load not measured on replay (${names(viewports)})`,
+        fix: [`set preload="none" and give the <video> a poster image (a still frame at its rendered width) ${where}`],
+        details: { check: "video-preload", viewports, preload: kind, poster: !noPoster, elements, measured: false, replay: true },
+        locator: { selector: first.locator.selector, ...(first.locator.file !== undefined ? { file: first.locator.file, line: first.locator.line } : {}) },
+      });
+      continue;
+    }
     if (loaded.size === 0 && noPoster && unmeasured.size > 0) {
       // No poster and a read that spans the file: the video is a preload to fix, but its bytes are not measured.
       const viewports = [...unmeasured];
@@ -322,24 +342,6 @@ export function videoFindings(input: LoadingInput): ResourceFinding[] {
     }
     const rows = [...loaded.entries()].filter(([, bytes]) => bytes >= LARGE_PRELOAD_BYTES || noPoster);
     if (rows.length === 0) continue;
-    if (input.replay === true) {
-      // A replay answers a range with the whole recorded body: the bytes it took are not the live ones, so none is claimed.
-      const viewports = rows.map(([viewport]) => viewport);
-      const where = whereOfLocator(first.locator);
-      out.push({
-        id: `loading:video-preload:${first.id}`,
-        kind: "loading",
-        url: src,
-        bytes: 0,
-        savedBytes: 0,
-        estimate: true,
-        title: `video ${where}: preload=${kind}, bytes on load not measured on replay (${names(viewports)})`,
-        fix: [`set preload="none" and give the <video> a poster image (a still frame at its rendered width) ${where}`],
-        details: { check: "video-preload", viewports, preload: kind, poster: !noPoster, elements, measured: false, replay: true },
-        locator: { selector: first.locator.selector, ...(first.locator.file !== undefined ? { file: first.locator.file, line: first.locator.line } : {}) },
-      });
-      continue;
-    }
     const viewports = rows.map(([viewport]) => viewport);
     const bytes = Math.max(...rows.map(([, b]) => b));
     const where = whereOfLocator(first.locator);

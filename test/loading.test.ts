@@ -275,6 +275,13 @@ describe("videoFindings: a video that loads a large file before play", () => {
     expect(f.title).toContain("not measured on replay");
   });
 
+  it("keeps detecting a replay's metadata video with no poster, though its bytes are not measured", () => {
+    // A metadata preload reads a header on a live page: a replay records no bytes for it, so only the poster decides.
+    const [f] = videoFindings({ ...input([], []), videos: [videoRecord({ preload: "metadata", bytes: [0, 0] })], replay: true });
+    expect(f.title).toContain("not measured on replay");
+    expect(f.details).toMatchObject({ viewports: ["mobile", "desktop"], measured: false });
+  });
+
   it("does not flag a small video that has a poster", () => {
     expect(videoFindings({ ...input([], []), videos: [videoRecord({ poster: "/still.webp", bytes: [300 * 1024, 300 * 1024] })] })).toEqual([]);
   });
