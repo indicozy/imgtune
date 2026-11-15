@@ -92,8 +92,10 @@ describe("the JS and CSS weight check in a scan", () => {
       expect(never).toBeDefined();
       expect(never?.title).toContain("src/chart.js is loaded on");
       expect(never?.title).toContain("never runs");
-      // The test server sends the bundle uncompressed, so its transfer is its gzip size (the compression line claims the rest).
-      expect(never?.savedBytes ?? 0).toBeGreaterThan(300);
+      // The bundle is unused on the one page, so its file line claims the whole file: the module keeps its named finding with
+      // no saving of its own (claimedBy file), so the bytes count once.
+      expect(never?.savedBytes ?? 0).toBe(0);
+      expect(never?.details?.claimedBy).toBe("file");
       expect(never?.url).toBe(`${base}/bundle.js`);
       expect(never?.fix).toContain("import it with dynamic()/import() where it is used");
 

@@ -204,3 +204,15 @@ describe("one claim per byte, minify with unused", () => {
     expect(found.some((f) => f.id.includes(":minify:"))).toBe(true);
   });
 });
+
+describe("a module and its file claim the same bytes once", () => {
+  it("zeroes the never-runs lines of a file that the everywhere line claims whole", async () => {
+    const heavy = mod("pkg:chart.js", 500, 500, { package: "chart.js", version: "4.4.0" });
+    const shared = chunk({ url: `${SITE}/app.js`, modules: [heavy], hasMap: true, usedBytes: 10, totalBytes: 1000, transferBytes: 800 });
+    const result = await jsCssFindings([page(`${SITE}/`, "home", [shared]), page(`${SITE}/p`, "product", [shared])]);
+    for (const { findings } of result) {
+      const claimed = findings.filter((f) => f.url === `${SITE}/app.js`).reduce((total, f) => total + f.savedBytes, 0);
+      expect(claimed).toBeLessThanOrEqual(800);
+    }
+  });
+});

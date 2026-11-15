@@ -306,10 +306,17 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
     }
   });
 
-  return pages.map((page, i) => ({
-    pageUrl: page.pageUrl,
-    findings: perPage[i].map((f) => labelFinding(f, page.pageUrl)).sort((a, b) => b.savedBytes - a.savedBytes || a.id.localeCompare(b.id)),
-  }));
+  // A file the everywhere line claims whole already counts its modules' bytes: its never-runs lines claim nothing more.
+  return pages.map((page, i) => {
+    const wholeFiles = new Set(perPage[i].filter((f) => f.id.includes(":unused:")).map((f) => f.url));
+    const findings = perPage[i].map((f) =>
+      f.id.includes(":never:") && wholeFiles.has(f.url) ? { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "file" } } : f,
+    );
+    return {
+      pageUrl: page.pageUrl,
+      findings: findings.map((f) => labelFinding(f, page.pageUrl)).sort((a, b) => b.savedBytes - a.savedBytes || a.id.localeCompare(b.id)),
+    };
+  });
 }
 
 /** The used share of a file's transfer bytes: its used code units over its size (1 for an empty file). */
