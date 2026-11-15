@@ -1,0 +1,161 @@
+import { describe, expect, it } from "vitest";
+import { jsCssFindings, jsCssTextRows, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
+import type { ModuleUnused } from "../../src/js/attribute.js";
+import type { ResourceFinding, ResourceKind } from "../../src/resources/types.js";
+
+const SITE = "https://www.site.test";
+const APP = `${SITE}/_next/static/chunks/app.js`;
+
+function chunk(over: Partial<ChunkInput> = {}): ChunkInput {
+  return { url: APP, kind: "js", totalBytes: 1000, usedBytes: 1000, transferBytes: 400, modules: [], hasMap: false, ...over };
+}
+
+function page(pageUrl: string, routeType: string, chunks: ChunkInput[], afterScroll = true): PageJsCss {
+  return { pageUrl, routeType, afterScroll, chunks };
+}
+
+const mod = (module: string, totalBytes: number, unusedBytes: number, over: Partial<ModuleUnused> = {}): ModuleUnused => ({
+  module,
+  totalBytes,
+  unusedBytes,
+  ...over,
+});
+
+/** The findings of one page of a run, by their id prefix (the kind of check). */
+async function findingsOf(pages: PageJsCss[], index = 0): Promise<ResourceFinding[]> {
+  return (await jsCssFindings(pages))[index].findings;
+}
+
+describe("file-level unused share", () => {
+  it("reports a file at exactly 30% unused, with the saving at its transfer bytes", async () => {
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ usedBytes: 700, transferBytes: 4000 })])]);
+    expect(found.kind).toBe("js");
+    expect(found.savedBytes).toBeCloseTo(1200, 6);
+    expect(found.fix[0]).toBe("split or lazy-load: app.js uses 70% on this page");
+    expect(found.estimate).toBe(true);
+  });
+
+  it("does not report a file under 30% unused (29.9%)", async () => {
+    expect(await findingsOf([page(`${SITE}/`, "home", [chunk({ usedBytes: 701, transferBytes: 4000 })])])).toEqual([]);
+  });
+});
+
+describe("never runs", () => {
+  const heavy = mod("pkg:chart.js", 500, 500, { package: "chart.js", version: "4.4.0" });
+  const used = mod("pkg:chart.js", 500, 0, { package: "chart.js", version: "4.4.0" });
+  const withChart = (value: ModuleUnused): ChunkInput => chunk({ modules: [value], hasMap: true, usedBytes: 500, totalBytes: 1000, transferBytes: 400 });
+
+  it("reports a module only when every page of its route type never runs it", async () => {
+    const pages = [
+      page(`${SITE}/p/1`, "product", [withChart(heavy)]),
+      page(`${SITE}/p/2`, "product", [withChart(heavy)]),
+      page(`${SITE}/`, "home", [withChart(used)]),
+    ];
+    const result = await jsCssFindings(pages);
+    const onProduct = result[0].findings.filter((f) => f.id.includes(":never:"));
+    expect(onProduct).toHaveLength(1);
+    expect(result[1].findings.filter((f) => f.id.includes(":never:"))).toHaveLength(1);
+    expect(result[2].findings.filter((f) => f.id.includes(":never:"))).toEqual([]);
+    expect(onProduct[0].title).toBe("chart.js@4.4.0 is loaded on product and never runs");
+  });
+
+  it("does not report a module that one page of the route type runs", async () => {
+    const pages = [page(`${SITE}/p/1`, "product", [withChart(heavy)]), page(`${SITE}/p/2`, "product", [withChart(used)])];
+    const result = await jsCssFindings(pages);
+    expect(result.flatMap((r) => r.findings).filter((f) => f.id.includes(":never:"))).toEqual([]);
+  });
+
+  it("does not report a module on a route where a page does not load it", async () => {
+    const pages = [page(`${SITE}/p/1`, "product", [withChart(heavy)]), page(`${SITE}/p/2`, "product", [chunk()])];
+    const result = await jsCssFindings(pages);
+    expect(result.flatMap((r) => r.findings).filter((f) => f.id.includes(":never:"))).toEqual([]);
+  });
+
+  it("does not report a module before the scroll pass has run", async () => {
+    const pages = [page(`${SITE}/p/1`, "product", [withChart(heavy)], false)];
+    const result = await jsCssFindings(pages);
+    expect(result[0].findings.filter((f) => f.id.includes(":never:"))).toEqual([]);
+  });
+
+  it("gives the fixed never-runs hint, with the import step and the interaction caveat", async () => {
+    const [finding] = (await findingsOf([page(`${SITE}/p/1`, "product", [withChart(heavy)])])).filter((f) => f.id.includes(":never:"));
+    expect(finding.fix).toEqual([
+      "import it with dynamic()/import() where it is used",
+      "loaded on page load and not run during the scan; check whether it is needed before interaction",
+    ]);
+    expect(finding.locator).toBeUndefined();
+  });
+});
+
+describe("duplicates, polyfills, minify and vendors", () => {
+  it("dedupes a package at two versions with the fixed wording", async () => {
+    const dup = chunk({
+      hasMap: true,
+      modules: [mod("pkg:react", 300, 0, { package: "react", version: "17.0.2" }), mod("pkg:react", 500, 0, { package: "react", version: "18.2.0" })],
+    });
+    const found = (await findingsOf([page(`${SITE}/`, "home", [dup])])).find((f) => f.id.includes(":dup:"));
+    expect(found?.fix[0]).toBe("dedupe react (versions 17.0.2, 18.2.0)");
+    expect(found?.savedBytes).toBeCloseTo((300 / 1000) * 400, 6);
+  });
+
+  it("flags a polyfill with its fixed hint", async () => {
+    const withCore = chunk({ hasMap: true, modules: [mod("pkg:core-js", 600, 600, { package: "core-js" })] });
+    const found = (await findingsOf([page(`${SITE}/`, "home", [withCore])])).find((f) => f.id.includes(":polyfill:"));
+    expect(found?.fix).toEqual(["raise the browserslist target or drop core-js; modern browsers do not need it"]);
+  });
+
+  it("reports an unminified file of 5 KB or more with the minify fix and an estimate", async () => {
+    const pretty = Array.from({ length: 300 }, (_, i) => `    const value${i} = compute(${i}) + offset; // step ${i}`).join("\n");
+    const found = (await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, text: pretty, totalBytes: pretty.length, usedBytes: pretty.length, transferBytes: 3000 })])])).find((f) => f.id.includes(":minify:"));
+    expect(found?.fix[0]).toBe("enable minification for app.js");
+    expect(found?.estimate).toBe(true);
+    expect(found?.savedBytes).toBeGreaterThan(0);
+  });
+
+  it("does not report a small unminified file", async () => {
+    const small = Array.from({ length: 20 }, (_, i) => `    const value${i} = ${i};`).join("\n");
+    const found = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/small.js`, text: small, totalBytes: small.length, usedBytes: small.length })])]);
+    expect(found.filter((f) => f.id.includes(":minify:"))).toEqual([]);
+  });
+
+  it("labels a third-party vendor line with its name and the load-on-interaction hint", async () => {
+    const vendor = chunk({ url: "https://static.hotjar.com/c/hotjar.js", transferBytes: 9000, usedBytes: 100, totalBytes: 1000 });
+    const found = (await findingsOf([page(`${SITE}/`, "home", [vendor])])).find((f) => f.id.includes(":vendor:"));
+    expect(found?.title.startsWith("third-party (ask the vendor): Hotjar")).toBe(true);
+    expect(found?.fix).toEqual(["load on interaction or only on pages that use it"]);
+    expect(found?.details).toMatchObject({ thirdParty: true });
+  });
+
+  it("flags a file almost unused on every page, with the remove-or-lazy-load wording", async () => {
+    const shared = chunk({ url: `${SITE}/app.js`, usedBytes: 10, totalBytes: 1000, transferBytes: 800 });
+    const result = await jsCssFindings([page(`${SITE}/`, "home", [shared]), page(`${SITE}/shop`, "shop", [shared])]);
+    for (const { findings } of result) {
+      const found = findings.find((f) => f.id.includes(":unused:"));
+      expect(found?.fix).toEqual(["remove it, or load it only where it is used"]);
+    }
+  });
+});
+
+describe("output", () => {
+  it("gives the text output the 10 heaviest findings, and keeps all of them for the JSON", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => chunk({ url: `${SITE}/chunk-${i}.js`, usedBytes: 0, transferBytes: 1000 * (i + 1) }));
+    // Each file gives a file-level finding and a shared-file finding (one page loads it, all of it unused): 24 in all.
+    const findings = await findingsOf([page(`${SITE}/`, "home", many)]);
+    expect(findings.length).toBeGreaterThan(10);
+    const rows = jsCssTextRows(findings);
+    expect(rows).toHaveLength(10);
+    expect(rows[0].savedBytes).toBe(Math.max(...findings.map((f) => f.savedBytes)));
+    expect(rows[0].savedBytes).toBeGreaterThanOrEqual(rows[9].savedBytes);
+  });
+
+  it("gives every finding of a page a distinct id", async () => {
+    const findings = await findingsOf([page(`${SITE}/`, "home", [chunk({ usedBytes: 0 }), chunk({ url: `${SITE}/b.js`, usedBytes: 0 })])]);
+    const ids = findings.map((f) => f.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("admits js and css as resource kinds", () => {
+    const kinds: ResourceKind[] = ["js", "css"];
+    expect(kinds).toHaveLength(2);
+  });
+});
