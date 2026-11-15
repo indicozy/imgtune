@@ -429,11 +429,17 @@ function fetchedBytesOf(view: LoadingView, href: string): number | undefined {
  */
 export function preloadFindings(input: LoadingInput): ResourceFinding[] {
   const groups = new Map<string, { as: string; href: string; views: { view: LoadingView; media: string | undefined }[] }>();
+  // A preload the served HTML and its Link header do not name was inserted at runtime (see readView): not judged, and counted.
+  const runtime = new Set<string>();
   for (const view of input.views) {
     // A modulepreload (its `as` is empty) is not judged: the browser does not say which module graph ran.
     for (const link of view.pageContext?.preloads ?? []) {
       const href = absoluteOf(link.href, input.pageUrl);
       if (href === undefined || !["font", "image", "script", "style"].includes(link.as)) continue;
+      if (link.runtime === true) {
+        runtime.add(href);
+        continue;
+      }
       const key = `${link.as}|${href}`;
       const group = groups.get(key) ?? { as: link.as, href, views: [] };
       group.views.push({ view, media: link.media });
@@ -441,6 +447,19 @@ export function preloadFindings(input: LoadingInput): ResourceFinding[] {
     }
   }
   const out: ResourceFinding[] = [];
+  if (runtime.size > 0) {
+    out.push({
+      id: "loading:runtime-preloads",
+      kind: "loading",
+      url: input.pageUrl,
+      bytes: 0,
+      savedBytes: 0,
+      estimate: false,
+      title: `${runtime.size} runtime preload${runtime.size === 1 ? "" : "s"} not judged`,
+      fix: [],
+      details: { check: "runtime-preloads", count: runtime.size },
+    });
+  }
   for (const { as, href, views } of groups.values()) {
     const used: LoadingView[] = [];
     const unused: LoadingView[] = [];

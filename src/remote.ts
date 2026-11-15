@@ -2628,6 +2628,11 @@ async function readGroup(
           }
           const lcpImage = lcp?.kind === "image" ? seen.images.find((img) => img.index === lcp.index) : undefined;
           if (documentHtml !== undefined && lcpImage !== undefined && notInDocument(lcpImage.currentSrc, documentHtml)) lcpImage.notInHtml = true;
+          // A preload the served HTML and its Link header do not name was inserted by script: marked runtime (not judged, loading.ts).
+          if (documentHtml !== undefined && pageContext?.preloads !== undefined) {
+            const served = `${documentHtml}\n${loaded?.response?.headers()["link"] ?? ""}`;
+            for (const link of pageContext.preloads) if (notInDocument(link.href, served)) link.runtime = true;
+          }
           // A background LCP whose URL the served HTML names (an inline style) is discovered with the document, not late.
           if (documentHtml !== undefined && lcp?.kind === "other" && lcp.url !== undefined && !notInDocument(lcp.url, documentHtml)) lcp.inHtml = true;
           const status = loaded?.response?.status();

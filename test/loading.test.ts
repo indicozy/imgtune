@@ -177,6 +177,21 @@ describe("lcpFindings: the LCP image has no priority", () => {
     expect(f.fix).toEqual([`preload it: <link rel=preload as=image href=${page}hero.jpg fetchpriority=high> (the LCP image body > img (hero.jpg) is inserted by script)`]);
   });
 
+  it("skips a preload that is not in the served HTML or its Link header, and counts the runtime ones once", () => {
+    const served = { rel: "preload", href: `${page}served.woff2`, as: "font" };
+    const runtime = { rel: "preload", href: `${page}runtime.png`, as: "image", runtime: true as const };
+    const runtimeTwo = { rel: "preload", href: `${page}runtime-2.png`, as: "image", runtime: true as const };
+    const views = [
+      viewWith("desktop", 1280, { preloads: [served, runtime, runtimeTwo] }, { responses: new Map(), resources: [] }),
+    ];
+    const found = preloadFindings(input([], views));
+    expect(found.some((f) => f.url === `${page}runtime.png`)).toBe(false);
+    expect(found.some((f) => f.url === `${page}runtime-2.png`)).toBe(false);
+    const count = found.filter((f) => f.id === "loading:runtime-preloads");
+    expect(count).toHaveLength(1);
+    expect(count[0].title).toBe("2 runtime preloads not judged");
+  });
+
   it("does not mark a CSS background late when its URL is in the served HTML (an inline style)", () => {
     const bg: ImageRecord = {
       ...imageRecord("bg", []),

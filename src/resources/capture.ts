@@ -14,7 +14,7 @@ export const RESOURCE_BODY_MAX = 20 * 1024 * 1024;
  */
 export interface PageContextData extends Omit<PageContext, "url" | "viewport"> {
   /** The link preloads of the document (rel preload and modulepreload), as the markup declares them; href is absolute. */
-  preloads?: { rel: string; href: string; as: string; imagesrcset?: string; media?: string; type?: string }[];
+  preloads?: { rel: string; href: string; as: string; imagesrcset?: string; media?: string; type?: string; runtime?: true }[];
   /** The script and stylesheet URLs the markup names (script[src], link[rel~=stylesheet]), absolute. */
   requested?: { scripts: string[]; stylesheets: string[] };
   /** The resource timing of the page's images, backgrounds, sheets and scripts: request start and response end, in ms. */
