@@ -10,7 +10,8 @@ import { MAX_INPUT_PIXELS, openImage } from "./image-open.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
 import { hiddenPagesLine, hiddenVideoPagesLine, commentHints, hiddenSummaryLine, videoRowOf, videoTotalsLine } from "./hints.js";
 import { lcpLinesOf } from "./lcp.js";
-import { loadingFindingsOf, loadingViewOf, notInDocument } from "./loading.js";
+import { loadingFindingsOf, loadingViewOf, notInDocument, withoutDoubleClaims } from "./loading.js";
+import type { EmbedVendor } from "./embeds.js";
 import { MAX_MAX_QUALITIES, MIN_MAX_QUALITIES, planQualityCap, qualitiesLine } from "./qualities-cap.js";
 import type { LocateSummary } from "./locate-join.js";
 export { mdCode, mdText, safeText };
@@ -79,7 +80,7 @@ import { replayHarPath } from "./replay.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, newResourceRun, type ResourceRun } from "./resources/cache.js";
-import { resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
+import { compareByRank, resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
 import { sortFindings } from "./resources/phase.js";
 
 /** Resource findings listed in the PR-comment Markdown (the JSON and the text output have more). */
@@ -937,6 +938,8 @@ export interface QualityDeps {
   encode?: typeof encode;
   /** The opt-in checks of the run (--checks): the audio analyzer runs only with "audio" (see resources/index.ts). */
   checks?: ReadonlySet<OptInCheck>;
+  /** The embed loaders the embed check looks for (see ScanOptions.embedVendors). Undefined: the known four. */
+  embedVendors?: readonly EmbedVendor[];
   /** The resource analyzers' run state: the memo of their heavy steps and the --resource-time budget (see resources/cache.ts). */
   resourceRun?: ResourceRun;
   score: Scorer;
@@ -1164,8 +1167,8 @@ export interface ObservedImage {
   /** The element's fetchpriority attribute, lower-cased, when it has one. */
   fetchpriority?: string;
   /**
-   * The file the element names is not in the page's response HTML (read once, after the fresh load; see loading.ts
-   * notInDocument): the page's script inserts it. Absent when it is in the HTML, and when the HTML was not read.
+   * The LCP image's file is not named in the page's response HTML (read once, after the fresh load; see loading.ts
+   * notInDocument): the page's script inserts it. Set on the LCP image only; absent otherwise.
    */
   notInHtml?: true;
   /**
@@ -2531,12 +2534,13 @@ async function readGroup(
           }
           // What the page shows, once it has settled (the resource analyzers read it; a light read takes none).
           const pageContext = captureResources && !light ? await measure("page context", () => readPageContext(page)) : undefined;
-          // The document's response HTML, read once per page at the fresh load: an image the markup does not name is inserted
-          // by script (loading.ts notInDocument). A light read takes none.
+          // The document's response HTML, read once per page at the fresh load: the LCP image the markup does not name is inserted
+          // by script (loading.ts notInDocument). Only the LCP is checked. A light read takes none.
           if (step === 0 && !light && loaded?.response) {
             documentHtml = await measure("document html", () => (loaded?.response as BrowserResponse).text()).catch(() => undefined);
           }
-          if (documentHtml !== undefined) for (const img of seen.images) if (notInDocument(img.currentSrc, documentHtml)) img.notInHtml = true;
+          const lcpImage = lcp?.kind === "image" ? seen.images.find((img) => img.index === lcp.index) : undefined;
+          if (documentHtml !== undefined && lcpImage !== undefined && notInDocument(lcpImage.currentSrc, documentHtml)) lcpImage.notInHtml = true;
           const status = loaded?.response?.status();
           if (debug !== undefined && functionsWanted !== undefined) {
             for (const img of seen.images) {
@@ -3847,16 +3851,23 @@ export async function analysePage(
     [...images, ...backgroundRecords].flatMap((r) => (r.hidden !== undefined && r.hidden.shownIn.length === 0 ? [r.current.src] : [])).filter((src): src is string => src !== undefined && src !== ""),
   );
   const found = resourcesFound?.filter((finding) => finding.kind === "favicon" || !neverShown.has(finding.url));
-  // The loading findings (kind loading) of the page's own markup and observations: the same list, in the same order. They are
-  // resource analysis, so --no-resources (no resource capture) gives none.
-  const loadingFound = observations.some((o) => o.resources !== undefined)
-    ? loadingFindingsOf({
-        pageUrl: ctx.pageUrl,
-        images: [...images, ...backgroundRecords],
-        videos,
-        views: observations.map(loadingViewOf),
-      })
-    : [];
+  // The loading findings (kind loading) of the page's own markup and observations. They are resource analysis, so
+  // --no-resources (no resource capture) gives none. A failed check gives none rather than failing the page.
+  let loadingFound: ResourceFinding[] = [];
+  if (observations.some((o) => o.resources !== undefined)) {
+    try {
+      loadingFound = withoutDoubleClaims(
+        loadingFindingsOf(
+          { pageUrl: ctx.pageUrl, images: [...images, ...backgroundRecords], videos, views: observations.map(loadingViewOf) },
+          ctx.deps.embedVendors,
+        ),
+        found ?? [],
+        neverShown,
+      );
+    } catch {
+      loadingFound = [];
+    }
+  }
   const resources = found !== undefined || loadingFound.length > 0 ? sortFindings([...(found ?? []), ...loadingFound]) : undefined;
   return {
     ...base,
@@ -3954,6 +3965,8 @@ export interface ScanOptions {
   svgBudget?: number;
   /** The opt-in checks (--checks, see checks.ts). Undefined or empty: none. */
   checks?: ReadonlySet<OptInCheck>;
+  /** The embed loaders the embed check looks for (embeds.ts). Undefined: the known four. A test injects a loader served locally. */
+  embedVendors?: readonly EmbedVendor[];
   /** The resource analyzers' heavy work per run, in seconds (--resource-time). Undefined: 60 s (see resources/cache.ts). */
   resourceTime?: number;
   /** Reuse the complete pages already in outDir with the same options (--resume). */
@@ -4423,6 +4436,7 @@ async function withBrowser<T>(
       cache,
       resourceRun: newResourceRun((opts.resourceTime ?? DEFAULT_RESOURCE_TIME_S) * 1000),
       checks: opts.checks,
+      embedVendors: opts.embedVendors,
       scorerId: gpu !== undefined ? `gpu:${gpu.deviceName}` : "cpu",
       cpuScored: gpu !== undefined ? () => gpu.cpuScores : undefined,
     };
@@ -5063,7 +5077,7 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
   const resourceTotals = resourceTotalsLine(resourceRows);
   if (resourceTotals !== undefined) {
     lines.push("", mdText(resourceTotals));
-    const largest = [...resourceRows].sort((a, b) => b.savedBytes - a.savedBytes).slice(0, RESOURCE_MARKDOWN_ROWS);
+    const largest = [...resourceRows].sort(compareByRank).slice(0, RESOURCE_MARKDOWN_ROWS);
     for (const finding of largest) {
       const saved = finding.savedBytes > 0 ? ` saves ${kbNumber(finding.savedBytes)} KB${finding.estimate ? APPROX_MARK : ""}` : "";
       lines.push(`- ${mdCode(`${finding.kind}: ${safeText(finding.title)}`)}${saved}`);

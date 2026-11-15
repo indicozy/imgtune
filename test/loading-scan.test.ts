@@ -1,10 +1,12 @@
-// The loading findings in a real scan: a local page with a lazy LCP image and a font preload no text uses. The findings are
-// on the result (resources, kind loading). The embed check is covered by loading.test.ts: its vendor hosts cannot be served
-// locally, so this page has no embed loader.
+// The loading findings in a real scan: a local page with a lazy LCP image and a font preload no text uses, and a page that loads
+// an embed loader with no embed. The findings are on the result (resources, kind loading). The embed loader is a stub served
+// on 127.0.0.2 (an IP host, so third-party to the page), and the scan is told to look for that host (embedVendors): the
+// vendor hosts of the real loaders cannot be served locally.
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import sharp from "sharp";
+import { EMBED_VENDORS } from "../src/embeds.js";
 import { runScan, type ScanOptions } from "../src/remote.js";
 import type { Viewport } from "../src/types.js";
 
@@ -23,18 +25,28 @@ describe("loading findings in a scan", () => {
 body { font-family: Georgia, serif; margin: 0; }</style></head>
 <body><img src="/hero.png" loading="lazy" width="600" height="400" alt="">
 <p>Some visible text, set in a face that is not the preloaded one.</p></body></html>`;
+    // The embed page: it loads the stub from 127.0.0.2, and has no embed markup.
+    const embedPage = `<!doctype html><html><head><meta charset="utf-8"><title>embed fixture</title>
+<script src="http://127.0.0.2:PORT/widgets.js"></script></head><body><p>No embed here.</p></body></html>`;
+    const stub = `/* stub */${"x".repeat(40_000)}`;
     server = createServer((req, res) => {
       const url = req.url ?? "";
       if (url === "/" || url === "/page") {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         return res.end(page);
       }
+      if (url === "/embed") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        return res.end(embedPage.replace("PORT", String((server?.address() as AddressInfo).port)));
+      }
+      if (url === "/widgets.js") return res.writeHead(200, { "content-type": "text/javascript" }).end(stub);
       if (url === "/hero.png") return res.writeHead(200, { "content-type": "image/png" }).end(picture);
       if (url === "/fonts/unused.woff2") return res.writeHead(200, { "content-type": "font/woff2" }).end(font);
       res.writeHead(404);
       res.end();
     });
-    await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", () => resolve()));
+    // Listens on every address, so the stub answers on 127.0.0.2 as well as the page on 127.0.0.1.
+    await new Promise<void>((resolve) => server?.listen(0, "0.0.0.0", () => resolve()));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
@@ -77,6 +89,34 @@ body { font-family: Georgia, serif; margin: 0; }</style></head>
       expect(preload?.url).toBe(`${base}/fonts/unused.woff2`);
       expect(preload?.details).toMatchObject({ viewports: ["desktop"], as: "font" });
       expect(preload?.savedBytes ?? 0).toBeGreaterThan(30 * 1024);
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("reports an embed loader with no embed on the page, labelled third-party", async () => {
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const out = await mkdtemp(join(tmpdir(), "imgtune-loading-embed-"));
+    const port = (server?.address() as AddressInfo).port;
+    const options: ScanOptions = {
+      outDir: out,
+      cwd: out,
+      aggressive: false,
+      quality: false,
+      viewports: [desktop],
+      log: () => undefined,
+      embedVendors: [{ ...EMBED_VENDORS[0], loaderHost: "127.0.0.2" }],
+    };
+    try {
+      const [result] = await runScan([`${base}/embed`], options);
+      expect(result.status).toBe("ok");
+      const embed = (result.resources ?? []).find((f) => f.details?.check === "embed-no-embed");
+      expect(embed?.url).toBe(`http://127.0.0.2:${port}/widgets.js`);
+      expect(embed?.details).toMatchObject({ viewports: ["desktop"], vendor: "x", thirdParty: true });
+      expect(embed?.title.startsWith("third-party (ask the vendor): ")).toBe(true);
+      expect(embed?.savedBytes ?? 0).toBeGreaterThan(30 * 1024);
     } finally {
       await rm(out, { recursive: true, force: true });
     }

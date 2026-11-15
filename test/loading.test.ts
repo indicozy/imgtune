@@ -26,7 +26,7 @@ describe("notInDocument", () => {
 import type { ImageRecord, ImagePerViewport } from "../src/images.js";
 import type { ObservedImage } from "../src/remote.js";
 import type { PageContextData } from "../src/resources/capture.js";
-import { lcpFindings, startsLate, type LoadingInput, type LoadingView } from "../src/loading.js";
+import { lcpFindings, startsLate, withoutDoubleClaims, type LoadingInput, type LoadingView } from "../src/loading.js";
 import type { ResourceFinding } from "../src/resources/types.js";
 
 const page = "https://shop.example/";
@@ -290,11 +290,17 @@ describe("preloadFindings: a preload that nothing uses", () => {
     expect(preloadFindings(input([], views))).toEqual([]);
   });
 
-  it("reports a modulepreload of a script the page never requests as a script", () => {
+  it("reports a preload of a script the page never requests as a script", () => {
     const mod = `${page}mod.js`;
-    const views = [viewWith("desktop", 1280, { preloads: [{ rel: "modulepreload", href: mod, as: "script" }], requested: { scripts: [`${page}app.js`], stylesheets: [] } }, { resources: [{ url: mod, pageUrl: page, viewport: "desktop", resourceType: "script", contentType: "text/javascript", bytes: 30 * 1024, status: 200, thirdParty: false }] })];
+    const views = [viewWith("desktop", 1280, { preloads: [{ rel: "preload", href: mod, as: "script" }], requested: { scripts: [`${page}app.js`], stylesheets: [] } }, { resources: [{ url: mod, pageUrl: page, viewport: "desktop", resourceType: "script", contentType: "text/javascript", bytes: 30 * 1024, status: 200, thirdParty: false }] })];
     const [f] = preloadFindings(input([], views));
     expect(f.details).toMatchObject({ check: "unused-preload", as: "script" });
+  });
+
+  it("does not judge a modulepreload: the browser does not say which module graph ran", () => {
+    const mod = `${page}dep.js`;
+    const views = [viewWith("desktop", 1280, { preloads: [{ rel: "modulepreload", href: mod, as: "" }], requested: { scripts: [`${page}main.js`], stylesheets: [] } }, { resources: [{ url: mod, pageUrl: page, viewport: "desktop", resourceType: "script", contentType: "text/javascript", bytes: 30 * 1024, status: 200, thirdParty: false }] })];
+    expect(preloadFindings(input([], views))).toEqual([]);
   });
 
   it("names the media condition when the preload is used only at some views (not the current one)", () => {
@@ -375,5 +381,52 @@ describe("embedFindings: an embed loader on a page with no embed", () => {
     const view = embedsView("desktop", 0, 0, [scriptResource(url, 12 * 1024)]);
     expect(embedFindings(input([], [view]), local)).toHaveLength(1);
     expect(embedFindings(input([], [view]))).toEqual([]);
+  });
+});
+
+// ---- the review fixes: the inserted-image test, the background rule, the double claims ----
+
+describe("notInDocument: a file is named by its path, its decoded path or its file name", () => {
+  it("is false for a relative src on a deeper page, whose file name the HTML names", () => {
+    expect(notInDocument("https://shop.example/blog/hero.png", `<img src="hero.png">`)).toBe(false);
+  });
+
+  it("is false for a percent-encoded path whose decoded form the HTML names", () => {
+    expect(notInDocument("https://shop.example/img/my%20photo.jpg", `<img alt="my photo.jpg">`)).toBe(false);
+  });
+});
+
+describe("lcpFindings: only a URL some CSS background names is a background LCP", () => {
+  it("says nothing for a video poster that is the LCP (its URL names no background record)", () => {
+    const views = [view("desktop", { lcp: { kind: "other", url: `${page}poster.jpg` } })];
+    expect(lcpFindings(input([], views))).toEqual([]);
+  });
+});
+
+describe("withoutDoubleClaims", () => {
+  const unused = (url: string, as: string, savedBytes: number): ResourceFinding => ({
+    id: `loading:preload:${as}:x`,
+    kind: "loading",
+    url,
+    bytes: savedBytes,
+    savedBytes,
+    estimate: false,
+    title: "unused preload",
+    fix: [],
+    details: { check: "unused-preload", viewports: ["desktop"], as },
+  });
+
+  it("keeps a font preload's bytes with the font finding, and a hidden image's with the hidden check", () => {
+    const font = unused(FONT, "font", 64 * 1024);
+    const image = unused(HERO, "image", 200 * 1024);
+    const fontFinding: ResourceFinding = { id: "font:1", kind: "font", url: FONT, bytes: 64 * 1024, savedBytes: 64 * 1024, estimate: false, title: "", fix: [] };
+    const [f, i] = withoutDoubleClaims([font, image], [fontFinding], new Set([HERO]));
+    expect(f).toMatchObject({ savedBytes: 0, details: { claimedBy: "font" } });
+    expect(i).toMatchObject({ savedBytes: 0, details: { claimedBy: "hidden" } });
+  });
+
+  it("leaves an unclaimed preload's bytes as they are", () => {
+    const [f] = withoutDoubleClaims([unused(FONT, "font", 64 * 1024)], [], new Set());
+    expect(f.savedBytes).toBe(64 * 1024);
   });
 });

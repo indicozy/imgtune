@@ -1,7 +1,7 @@
 // The Loading group of the text report: loading findings under their own heading, LCP-path first, then by bytes, with the
 // see-also line for the no-srcset hints when there are some.
 import { describe, expect, it } from "vitest";
-import { resourceLinesOf } from "../src/resources/report.js";
+import { compareByRank, resourceLinesOf } from "../src/resources/report.js";
 import type { ResourceFinding } from "../src/resources/types.js";
 
 const page = "https://site.example/";
@@ -68,5 +68,19 @@ describe("the Loading group in the text report", () => {
     const lines = resourceLinesOf([...many, loading({})], (text) => text);
     expect(lines).toContain("    ... 1 more in the JSON (resources)");
     expect(lines).toContain("  Loading");
+  });
+});
+
+describe("compareByRank: the LCP-path findings survive a cut list", () => {
+  it("puts an LCP-path finding that saves nothing before the largest savings", () => {
+    const lcp = loading({ id: "loading:lcp", savedBytes: 0 });
+    const ranked = [compression, lcp].sort(compareByRank);
+    expect(ranked[0]).toBe(lcp);
+  });
+
+  it("keeps the LCP-path finding in the first rows when the list is cut to a few", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ ...compression, id: `compression:${i}`, savedBytes: (20 + i) * 1024 }));
+    const lcp = loading({ id: "loading:lcp", savedBytes: 0 });
+    expect([...many, lcp].sort(compareByRank).slice(0, 8)).toContain(lcp);
   });
 });

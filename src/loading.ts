@@ -39,8 +39,9 @@ export interface LoadingInput {
 const names = (viewports: string[]): string => viewports.join(", ");
 
 /**
- * Whether an image's file is not named in the page's response HTML, so a script inserts it. The file is matched by its path
- * (the query is left out: a CDN rewrites it). A data: or blob: URL, or the root path, is never a case.
+ * Whether an image's file is not named in the page's response HTML, so a script inserts it. The file counts as named when its
+ * path, the decoded path or its file name (a relative `src="hero.png"` on a deeper page) is in the HTML: a false "inserted" is
+ * the costly error, so each form is tried before it is called. A data: or blob: URL, or the root path, is never a case.
  */
 export function notInDocument(src: string, html: string): boolean {
   let path: string;
@@ -52,7 +53,16 @@ export function notInDocument(src: string, html: string): boolean {
     return false;
   }
   if (path.length <= 1) return false;
-  return !html.includes(path);
+  const decode = (text: string): string => {
+    try {
+      return decodeURIComponent(text);
+    } catch {
+      return text;
+    }
+  };
+  const fileName = path.split("/").pop() ?? "";
+  const forms = [path, decode(path), fileName, decode(fileName)].filter((form) => form !== "" && form !== "/");
+  return !forms.some((form) => html.includes(form));
 }
 
 /** The absolute URL of a link or a srcset candidate, or undefined when it does not resolve. */
@@ -99,8 +109,9 @@ export function startsLate(pageContext: PageContextData | undefined, url: string
   if (mine === undefined) return false;
   const sheets = new Set(pageContext?.requested?.stylesheets ?? []);
   const scripts = new Set(pageContext?.requested?.scripts ?? []);
+  // Matched by URL alone: a preloaded sheet or script's entry is initiated by its link, not by the sheet or script.
   const gates = timing
-    .filter((t) => (t.initiator === "link" && sheets.has(t.url)) || (t.initiator === "script" && scripts.has(t.url)))
+    .filter((t) => sheets.has(t.url) || scripts.has(t.url))
     .map((t) => t.end)
     .sort((a, b) => a - b);
   if (gates.length < 2) return false;
@@ -214,8 +225,9 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
 
   for (const [url, { viewports }] of backgroundLcp) {
     const background = input.images.find((r) => r.kind === "css-background" && (r.current.src === url || r.current.srcsetCandidates.some((c) => c.url === url)));
-    if (preloaded.has(url)) continue;
-    const where = background !== undefined ? whereOf(background) : url;
+    // Only a URL some CSS background names is a background LCP: any other URL-bearing entry (a <video poster>) is not.
+    if (background === undefined || preloaded.has(url)) continue;
+    const where = whereOf(background);
     const bytes = Math.max(0, ...input.views.filter((v) => viewports.includes(v.viewport)).map((v) => v.responses?.get(url)?.bytes ?? 0));
     out.push({
       id: `loading:lcp-priority:${sha1(url).slice(0, 12)}`,
@@ -227,7 +239,7 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
       title: `LCP background image ${where} has no priority (${names(viewports)}): a CSS background is found late`,
       fix: [`preload it: <link rel=preload as=image href=${url} fetchpriority=high>`],
       details: { check: "lcp-priority", viewports, lcpPath: true, reason: "css-background" },
-      ...(background !== undefined ? { locator: { selector: background.locator.selector, ...(background.locator.file !== undefined ? { file: background.locator.file, line: background.locator.line } : {}) } } : {}),
+      locator: { selector: background.locator.selector, ...(background.locator.file !== undefined ? { file: background.locator.file, line: background.locator.line } : {}) },
     });
   }
   return out;
@@ -247,9 +259,9 @@ export function loadingViewOf(obs: ViewportObservation): LoadingView {
   };
 }
 
-/** Every loading finding of a page: the checks in order (LCP, video, preloads, embeds). Never throws on a missing record. */
-export function loadingFindingsOf(input: LoadingInput): ResourceFinding[] {
-  return [...lcpFindings(input), ...videoFindings(input), ...preloadFindings(input), ...embedFindings(input)];
+/** Every loading finding of a page: the checks in order (LCP, video, preloads, embeds). `vendors`: the embed loaders (see embeds.ts). */
+export function loadingFindingsOf(input: LoadingInput, vendors?: readonly EmbedVendor[]): ResourceFinding[] {
+  return [...lcpFindings(input), ...videoFindings(input), ...preloadFindings(input), ...embedFindings(input, vendors)];
 }
 
 /** A video that loads at least this many bytes before play is a large preload (the scan's bytes, see VideoRecord.perViewport). */
@@ -371,7 +383,7 @@ function fetchedBytesOf(view: LoadingView, href: string): number | undefined {
 }
 
 /**
- * The unused preload check. A link preload (or modulepreload) of a font, image or script or style that nothing uses, at a view
+ * The unused preload check. A link preload of a font, image, script or style that nothing uses, at a view
  * where the browser fetched it: an unused preload at every view it is fetched at is a removal (or a move into the views that
  * use it); one used at other views only is a media condition on the link. Bytes are the preloaded bytes at the views it
  * is unused at. A view that does not fetch it (its media does not match) is not judged.
@@ -379,6 +391,7 @@ function fetchedBytesOf(view: LoadingView, href: string): number | undefined {
 export function preloadFindings(input: LoadingInput): ResourceFinding[] {
   const groups = new Map<string, { as: string; href: string; views: { view: LoadingView; media: string | undefined }[] }>();
   for (const view of input.views) {
+    // A modulepreload (its `as` is empty) is not judged: the browser does not say which module graph ran.
     for (const link of view.pageContext?.preloads ?? []) {
       const href = absoluteOf(link.href, input.pageUrl);
       if (href === undefined || !["font", "image", "script", "style"].includes(link.as)) continue;
@@ -464,4 +477,19 @@ export function embedFindings(input: LoadingInput, vendors: readonly EmbedVendor
     }
   }
   return out;
+}
+
+/**
+ * The loading findings with no bytes of their own where another finding already claims the same file: an unused preload of
+ * a font whose face is a font finding, or of an image the page loads but never shows (the hidden check claims it). The finding
+ * stays, with savedBytes 0 and details.claimedBy naming the other finding, so the totals count the bytes once.
+ */
+export function withoutDoubleClaims(loading: ResourceFinding[], others: ResourceFinding[], hiddenUrls: ReadonlySet<string>): ResourceFinding[] {
+  const fontUrls = new Set(others.filter((f) => f.kind === "font" && f.savedBytes > 0).map((f) => f.url));
+  return loading.map((f) => {
+    if (f.details?.check !== "unused-preload" || f.savedBytes === 0) return f;
+    if (f.details.as === "font" && fontUrls.has(f.url)) return { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "font" } };
+    if (hiddenUrls.has(f.url)) return { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "hidden" } };
+    return f;
+  });
 }

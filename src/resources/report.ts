@@ -46,8 +46,11 @@ export function resourceTotalsLine(findings: ResourceFinding[]): string | undefi
 /** The one line the Loading group links the no-srcset hints with (see resourceLinesOf). */
 export const LOADING_SEE_ALSO = "see also: missing srcset on small slots";
 
-/** LCP-path findings first, then by bytes saved, then by id. */
-function loadingOrder(a: ResourceFinding, b: ResourceFinding): number {
+/**
+ * The rank of findings in a list that is cut to a few rows: LCP-path findings first (they save no bytes, but they are the
+ * loading headline), then by bytes saved, then by id. Every list that is cut (the text, the PR comment, the summary) uses it.
+ */
+export function compareByRank(a: ResourceFinding, b: ResourceFinding): number {
   const lcp = (f: ResourceFinding): number => (f.details?.lcpPath === true ? 1 : 0);
   return lcp(b) - lcp(a) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id);
 }
@@ -62,7 +65,7 @@ export function resourceLinesOf(findings: ResourceFinding[], text: (value: strin
   if (total === undefined) return [];
   const lines = [`  ${total}`];
   const rows = findings.filter((f) => f.kind !== "loading");
-  const loadingRows = findings.filter((f) => f.kind === "loading").sort(loadingOrder);
+  const loadingRows = findings.filter((f) => f.kind === "loading").sort(compareByRank);
   const rowLines = (finding: ResourceFinding, indent: string): void => {
     const saved = finding.savedBytes > 0 ? `  saves ${kb(finding.savedBytes)}/view${finding.estimate ? " (est.)" : ""}` : "";
     lines.push(`${indent}${finding.kind === "loading" ? "" : `${finding.kind}: `}${text(finding.title)}${saved}`);

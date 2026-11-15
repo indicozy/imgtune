@@ -17,9 +17,9 @@ text report.
 - **A video that loads a large file before play.** A `<video>` whose `preload` fetches on load (`auto`, `metadata`, or the
   default) and loads 500 KB or more, or has no poster or an empty one. The fix is `preload="none"` with a poster image.
   Autoplay videos are not checked: their file is their own claim already.
-- **An unused preload.** A `<link rel="preload">` or `modulepreload` whose file nothing uses. A font whose face no rendered
-  text uses, an image that no painted image or background uses, a script or stylesheet the page never requests. A preload
-  used only at other viewports gets a `media` condition on the link.
+- **An unused preload.** A `<link rel="preload">` whose file nothing uses: a font whose face no rendered text uses, an image
+  that no painted image or background uses, a script or stylesheet the page never requests. A preload used only at other
+  viewports gets a `media` condition on the link.
 - **An embed script with no embed.** The loader of X/Twitter, Instagram, TikTok or Facebook, loaded on a page with none of
   its embed markup and no visible iframe from the vendor. Its bytes are the script's plus its iframes'. It is labelled
   third-party: the vendor or the page owner decides.
@@ -41,8 +41,13 @@ The finding's first line is the change: the attribute, the preload tag with its 
 ## Limits
 
 - The embed check knows four vendors (the list is in `src/embeds.ts`). Other embeds are not checked.
-- A script-inserted image is one whose file path the document's response HTML does not contain. An image the page builds from
-  a JSON blob that names its path is not called inserted.
+- A `modulepreload` is not checked for use. The browser does not say which module graph ran, so a preloaded module cannot
+  be told unused.
+- A font or an image preload that another finding already counts (the font's own finding, or the hidden-image check) keeps
+  its place with no saving of its own, so the bytes are counted once.
+- Only the LCP image is checked for script insertion. Its file is inserted when neither its path, its decoded path nor its file
+  name is in the document's response HTML. An image the page builds from a JSON blob that names the file is not called
+  inserted.
 - The lateness of a request reads the browser's resource timing, which keeps a fixed number of entries per page view. On a
   very large page the LCP's own entry may be missing, and then the LCP is not called late.
 - The media condition of a preload reads only `min-width` and `max-width` in px. Other conditions are taken as matching.

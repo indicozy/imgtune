@@ -1,6 +1,6 @@
 # Resources
 
-`scan` records every response a page makes, not only images, and runs seven checks on the non-image ones. They are reported
+`scan` records every response a page makes, not only images, and runs seven checks on the non-image ones and the loading checks on the page's own images, videos and preloads. They are reported
 in their own Resources section, after the video section, with their own totals. They never change the image numbers.
 
 | Check | What it finds | Guide |
