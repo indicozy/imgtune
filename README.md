@@ -147,7 +147,8 @@ desktop at 1x), scrolls it to the end, and records every image.
 SVG, Lottie, 3D models and audio. They are reported on their own, not in the image totals. Guides:
 [compression](https://indicozy.github.io/imgtune/guide/compression), [favicons](https://indicozy.github.io/imgtune/guide/favicons), [fonts](https://indicozy.github.io/imgtune/guide/fonts), [SVG](https://indicozy.github.io/imgtune/guide/svg), [Lottie](https://indicozy.github.io/imgtune/guide/lottie),
 [3D models](https://indicozy.github.io/imgtune/guide/3d-models) and [audio](https://indicozy.github.io/imgtune/guide/audio). The [resources overview](https://indicozy.github.io/imgtune/guide/resources) covers the labels, the budget
-and the flags: `--no-resources` turns all seven off, and `--resource-time` caps the heavy work.
+and the flags: `--no-resources` turns all seven off, and `--resource-time` caps the heavy work. The audio re-encode and the
+vector trace are opt-in (`--checks audio`, `--checks vector`); see the sections below.
 
 ## The evidence ladder
 
@@ -175,14 +176,17 @@ the render still scores 70 or more on SSIMULACRA2 at half size. Guides: [Lottie]
 `scan` also reads the 3D models and audio files a page loads. A glTF or GLB gets a measured meshopt saving (the file is
 repacked with gltf-transform), base64 buffers get the GLB repack, and PNG or JPEG textures get a WebP estimate. An audio
 file that is lossless, above 128 kbps stereo, or stereo with identical channels gets an Opus re-encode, measured on a 10 s
-sample with ffmpeg. Guides: [3D models](https://indicozy.github.io/imgtune/guide/3d-models) and [audio](https://indicozy.github.io/imgtune/guide/audio).
+sample with ffmpeg. This check is opt-in: pass `--checks audio` (or `--checks all`). Without it, each audio file the page
+loads gets one informational line with its size and no saving. Guides: [3D models](https://indicozy.github.io/imgtune/guide/3d-models) and [audio](https://indicozy.github.io/imgtune/guide/audio).
 
 ## Vector art
 
 A flat logo, icon or illustration served as PNG, WebP or JPEG can often be an SVG: smaller, and sharp at every density.
-`scan` traces the heaviest flat images (`--svg-budget`, default 50) with an optional dependency, `@neplex/vectorizer`,
-renders each SVG back, and keeps it only when it scores at least 70 at half size and is at least 30% smaller. A passing
-trace is written to `svg/` in the scan folder. Without the dependency, a flat image gets one note and no byte claim. See [the guide](https://indicozy.github.io/imgtune/guide/vector-art).
+The trace is opt-in: with `--checks vector`, `scan` traces the heaviest flat images (`--svg-budget`, default 50) with an
+optional dependency, `@neplex/vectorizer`, renders each SVG back, and keeps it only when it scores at least 70 at half size
+and is at least 30% smaller. A passing trace is written to `svg/` in the scan folder. Without the check, a flat image keeps
+its "looks like vector art" line and no trace or byte claim. Without the dependency, a traced run gets one note and no byte
+claim. See [the guide](https://indicozy.github.io/imgtune/guide/vector-art).
 
 ## Loaded but not shown
 

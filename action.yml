@@ -16,6 +16,10 @@ inputs:
     description: "Comma-separated viewport names (default: all six)"
     required: false
     default: ""
+  checks:
+    description: "Opt-in checks to turn on, comma-separated: audio, vector or all (default: none; see scan --checks)"
+    required: false
+    default: ""
   github-token:
     description: "Token that posts the pull request comment"
     required: false
@@ -53,6 +57,7 @@ runs:
         IMGTUNE_URLS: ${{ inputs.urls }}
         IMGTUNE_FAIL_OVER: ${{ inputs.fail-over }}
         IMGTUNE_VIEWPORTS: ${{ inputs.viewports }}
+        IMGTUNE_CHECKS: ${{ inputs.checks }}
         IMGTUNE_ACTION_PATH: ${{ github.action_path }}
         IMGTUNE_RESULTS: ${{ runner.temp }}/imgtune
       run: |
@@ -63,6 +68,7 @@ runs:
         set +f
         if [ -n "$IMGTUNE_FAIL_OVER" ]; then args+=(--fail-over "$IMGTUNE_FAIL_OVER"); fi
         if [ -n "$IMGTUNE_VIEWPORTS" ]; then args+=(--viewports "$IMGTUNE_VIEWPORTS"); fi
+        if [ -n "$IMGTUNE_CHECKS" ]; then args+=(--checks "$IMGTUNE_CHECKS"); fi
         # Under bash -e a failing scan would end the step before its code is kept, so the code is read in the || branch.
         code=0
         node "$IMGTUNE_ACTION_PATH/dist/cli.js" scan "${args[@]}" \

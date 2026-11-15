@@ -12,6 +12,7 @@ request. One comment per pull request is created, then updated on each push. It 
 | `fail-over` | none | exit 3 when a page's exact + est. share is above this percentage |
 | `comment` | `true` | post or update the pull request comment (see below for which pull request) |
 | `viewports` | all six | comma-separated viewport names |
+| `checks` | none | opt-in checks to turn on, comma-separated: `audio`, `vector` or `all` (see `scan --checks`) |
 | `github-token` | `github.token` | token that posts the comment |
 | `comment-author` | `github-actions[bot]` | login whose comments the action may update |
 
