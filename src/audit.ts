@@ -13,7 +13,7 @@ import { isLocalTarget } from "./address.js";
 import { learnedValues, matchRoute, routeFileOf, routesFromFiles, seedUrlsOf, staticRouteUrls, type AppRoute } from "./app-routes.js";
 import { CRAWL_DEPTH, crawlSite } from "./crawl.js";
 import { nextQualities } from "./next-config.js";
-import { DEFAULT_CHECK_SAMPLE, diffResultOf, finishCheck, parseCheckFlags, routeMapOf, sampleUrls, scanCheckPages, type CheckArgs, type CheckSettings } from "./check.js";
+import { DEFAULT_CHECK_SAMPLE, diffResultOf, finishCheck, parseCheckFlags, routeMapOf, sampleUrls, scanCheckPages, writeRunIndex, type CheckArgs, type CheckSettings } from "./check.js";
 import { planDiff, type DiffPlan } from "./diff/run.js";
 import { type DiffRun } from "./diff/result.js";
 import { groupRoutes, routeGrouping, type RouteGrouping, type RouteMapRule, type RouteOf } from "./routes.js";
@@ -359,6 +359,7 @@ export async function auditCommand(argv: string[], cwd: string, log: (message: s
   const scanUrls = plan !== undefined && diffRunning ? plan.scanUrls : picked.urls;
   const scanRoutes = plan !== undefined && diffRunning ? groupRoutes(scanUrls, { routeMap }) : picked.routes;
   const scans = await scanCheckPages({ cwd, log, outRoot, urls: scanUrls, routes: scanRoutes, settings, storageState, deepAll: diffRunning });
+  if (args.flags.writeIndex === true) await writeRunIndex(cwd, scans.deep, log);
   const diffCommands: RunManifest["commands"] = [];
   const diff: DiffRun | undefined =
     plan !== undefined

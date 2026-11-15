@@ -11,6 +11,7 @@ import { routesFromFiles, type AppRoute } from "../app-routes.js";
 import { changedFromGit, parseChangedInput, type ChangedFile } from "./git-diff.js";
 import { buildReverseGraph, isScannable, type ReverseGraph } from "./imports.js";
 import { pickPages, type PickResult } from "./pick.js";
+import { AUTO_MAX_COMMITS, filesChangedBetween, filesMapOf, findAutoIndex, mergeBaseOf, readIndex, type ProjectIndex } from "./index-file.js";
 import { classifyFindings, type DiffItem } from "./classify.js";
 import { diffItemsOf } from "./items.js";
 import { readBaseScan, refuseMismatchedOptions, withOrigin, type BaseScan } from "./base.js";
@@ -114,6 +115,8 @@ export interface DiffPlan {
   agent: AgentUrl[];
   /** The repo's files as a set (for the public/ asset check). */
   repoFiles: Set<string>;
+  /** The dev-server index the pick read (6.3), when one was found: its file and commit, and how many commits before the base. */
+  index?: { file: string; commit: string; distance: number };
 }
 
 /**
@@ -133,12 +136,15 @@ export async function planDiff(input: {
   const { root, git } = await repoRootOf(cwd);
   const files = git ? await trackedFiles(root) : [];
   const repoFiles = new Set(files);
-  const { changed, since } = await readChange(options, root, cwd, input.env);
+  const { changed: changedInput, since } = await readChange(options, root, cwd, input.env);
   const read = (path: string) => readFile(join(root, path), "utf8");
   const graph = await buildReverseGraph(root, files, read);
   const routes = routesFromFiles(files);
   const baseScan = options.baseScan !== undefined ? await readBaseScan(options.baseScan, cwd) : undefined;
   const baseList = baseScan !== undefined ? [...baseScan.pages.values()].filter((p) => p.status === "ok") : [];
+  const dev = await diffIndexOf({ root, cwd, option: options.index, since, log });
+  // The files changed between the index's commit and the base are part of the change (their lines count as all changed).
+  const changed = [...changedInput, ...dev.extra.filter((extra) => !changedInput.some((c) => c.path === extra.path))];
   const pick = await pickPages({
     changed,
     ignore: options.diffIgnore,
@@ -147,6 +153,7 @@ export async function planDiff(input: {
     urls,
     baseAssets: baseScan !== undefined ? baseAssetsOf(baseList) : undefined,
     baseBytes: baseScan !== undefined ? baseBytesOf(baseList, repoFiles) : undefined,
+    index: dev.index !== undefined ? filesMapOf(dev.index) : undefined,
     readFile: read,
     maxPages: options.maxPages ?? DEFAULT_MAX_PAGES,
     samplePerPattern: input.samplePerPattern,
@@ -173,7 +180,56 @@ export async function planDiff(input: {
     baseScan,
     agent,
     repoFiles,
+    index: dev.found,
   };
+}
+
+/**
+ * The dev-server index the diff reads (6.3): `--index <file>` as given, else `auto` (the default of a --since run): the index of the
+ * base commit (the merge-base of the ref and HEAD) or of its nearest ancestor that has one, at most AUTO_MAX_COMMITS back. With
+ * `auto` the files changed between that ancestor and the base are added to the change. Logs the index used, or "no index".
+ * `extra` are those added files, with every line changed.
+ */
+export async function diffIndexOf(input: {
+  root: string;
+  cwd: string;
+  option?: string;
+  since: string | null;
+  log: (message: string) => void;
+}): Promise<{ index?: ProjectIndex; found?: { file: string; commit: string; distance: number }; extra: ChangedFile[] }> {
+  const { root, cwd, option, since, log } = input;
+  if (option !== undefined && option !== "auto") {
+    const file = resolve(cwd, option);
+    const index = await readIndex(file);
+    log(`index: ${safeText(file, 200)} (commit ${safeText(index.commit.slice(0, 12))}, ${Object.keys(index.pages).length} page(s))`);
+    return { index, extra: [] };
+  }
+  if (since === null) {
+    log("no index: --changed-files names no base commit (use --since, or --index <file>)");
+    return { extra: [] };
+  }
+  let base: string;
+  try {
+    base = await mergeBaseOf(root, since);
+  } catch (err) {
+    log(`no index: ${safeText((err as Error).message, 200)}`);
+    return { extra: [] };
+  }
+  const found = await findAutoIndex(root, cwd, base);
+  if (found === undefined) {
+    log(`no index: none at the base ${base.slice(0, 12)} or its ${AUTO_MAX_COMMITS} ancestors (build one with imgtune index)`);
+    return { extra: [] };
+  }
+  const index = await readIndex(found.file);
+  const between = found.commit === base ? [] : await filesChangedBetween(root, found.commit, base);
+  const before = found.distance > 0 ? `, ${found.distance} commit(s) before the base` : "";
+  log(`index: ${safeText(found.file, 200)} (commit ${found.commit.slice(0, 12)}${before}, ${Object.keys(index.pages).length} page(s))`);
+  if (between.length > 0) log(`index: ${between.length} file(s) changed between the index and the base are added to the diff`);
+  for (const [url, page] of Object.entries(index.pages)) {
+    if (page.owners.length === 0 && !page.sources.chunkMaps) log(`index: ${safeText(url, 200)} has no owners and no chunk maps`);
+  }
+  const extra = between.map((path) => ({ path, status: "modified" as const, binary: false, ranges: [{ start: 1, end: Number.POSITIVE_INFINITY }] }));
+  return { index, found, extra };
 }
 
 /** The picked pages with the agent's URLs added (each agent URL once; its reasons are its own). */

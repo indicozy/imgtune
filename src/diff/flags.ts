@@ -20,6 +20,11 @@ export interface DiffOptions {
   failOnAdded?: number;
   /** --diff-ignore: extra ignore globs, added to the default list. */
   diffIgnore: string[];
+  /**
+   * --index <file|auto>: the dev-server index the pick reads (6.3). `auto` (the default of a --since run) takes the base's index, or
+   * its nearest ancestor's. Undefined: not given (auto applies).
+   */
+  index?: string;
 }
 
 /** The diff flags, each with its value (the flags that take one). */
@@ -78,6 +83,7 @@ export function hasDiffFlags(options: DiffOptions): boolean {
     options.baseUrl !== undefined ||
     options.maxPages !== undefined ||
     options.failOnAdded !== undefined ||
+    options.index !== undefined ||
     options.diffIgnore.length > 0
   );
 }
@@ -86,6 +92,9 @@ export function hasDiffFlags(options: DiffOptions): boolean {
 export function checkDiffOptions(options: DiffOptions): void {
   if (options.since !== undefined && options.changedFiles !== undefined) throw new Error("--since and --changed-files cannot be used together");
   if (options.baseScan !== undefined && options.baseUrl !== undefined) throw new Error("--base-scan and --base-url cannot be used together");
+  if (options.index !== undefined && options.since === undefined && options.changedFiles === undefined) {
+    throw new Error("--index <file|auto> needs --since or --changed-files (a full run writes its index with a bare --index)");
+  }
   if (!hasDiffFlags(options)) return;
   if (options.since === undefined && options.changedFiles === undefined) {
     throw new Error("--base-scan, --base-url, --max-pages, --fail-on-added and --diff-ignore need --since or --changed-files");
