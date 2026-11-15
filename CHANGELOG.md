@@ -41,6 +41,7 @@
   no re-encode or lazy-load claim. With the check, the measured analysis runs as before.
 - Vector trace is opt-in. Without `--checks vector`, a flat image keeps its "looks like vector art" line, with no trace, no
   byte claim and no vectorizer note. `--svg-budget` without `--checks vector` prints a one-line note that it has no effect.
+- `--checks vector` with `--no-quality` prints one note, once per command: "--checks vector needs quality scoring; drop --no-quality to trace flat images".
 - Third-party compression is one finding per vendor. The uncompressed files of one vendor (its registrable domain, all its
   subdomains) on a page are one line, `third-party (ask the vendor): <vendor> serves <n> uncompressed file(s), <KB>, brotli
   would save ~<KB>`, with the file count in `details.files` and the URLs in `details.urls`. They stay out of the first-party totals, as before.

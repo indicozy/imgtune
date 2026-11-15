@@ -121,7 +121,7 @@ describe("runVectorPhase", () => {
     const fetch = vi.fn(async (url: string) => served[url]);
     const run = await runVectorPhase(pages, base({ quality: false }), { fetch });
     expect(run.note).toBe(VECTOR_QUALITY_NOTE);
-    expect(run.note).toContain("--no-quality");
+    expect(VECTOR_QUALITY_NOTE).toBe("--checks vector needs quality scoring; drop --no-quality to trace flat images");
   });
 
   it("skips with the reason: a survey, no quality, a budget of 0", async () => {
