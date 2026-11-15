@@ -52,6 +52,8 @@ export interface VectorRun {
 }
 
 export interface VectorPhaseOptions {
+  /** --checks vector: the flat images are traced only when it is on. Off: nothing is traced, and no note is printed. */
+  enabled: boolean;
   /** --svg-budget: the most URLs traced. 0 traces none. */
   budget: number;
   /** A --survey scan: nothing is traced. */
@@ -138,7 +140,7 @@ export async function runVectorPhase(pages: PageResult[], opts: VectorPhaseOptio
   const byUrl = new Map<string, VectorOutcome>();
   const candidates = candidatesOf(pages);
   if (candidates.length === 0) return { byUrl };
-  const skip = opts.survey ? "survey" : !opts.quality ? "quality off" : opts.budget === 0 ? "svg-budget 0" : undefined;
+  const skip = !opts.enabled ? "vector check off" : opts.survey ? "survey" : !opts.quality ? "quality off" : opts.budget === 0 ? "svg-budget 0" : undefined;
   if (skip !== undefined) {
     for (const c of candidates) byUrl.set(c.url, { notChecked: skip });
     return { byUrl };

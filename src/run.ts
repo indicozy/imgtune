@@ -31,6 +31,7 @@ import { groupRoutes, parseRouteMap, type RouteGrouping, type RouteMapRule } fro
 import { selectDeepPages, type DeepPick, type LeftOutType } from "./deep.js";
 import { showPath, summaryCommand } from "./summary.js";
 import { safeText, shellWord } from "./text.js";
+import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
 import { IMGTUNE_VERSION } from "./version.js";
 import type { Viewport } from "./types.js";
 
@@ -68,6 +69,8 @@ export interface RunArgs {
   thirdParty: ThirdPartyPolicy;
   /** --route-map: a file of route rules (see routes.ts), read when the run starts. */
   routeMap?: string;
+  /** --checks: the opt-in checks turned on (audio, vector). Undefined: none. */
+  checks?: Set<OptInCheck>;
 }
 
 const RUN_USAGE =
@@ -94,7 +97,10 @@ export function parseRunArgs(argv: string[]): RunArgs {
     if (arg === "--no-cache") args.noCache = true;
     else if (arg === "--gpu-encode") args.gpuEncode = true;
     else if (arg === "--no-resources") args.noResources = true;
-    else if (arg === "--ignore-robots") args.ignoreRobots = true;
+    else if (arg === "--checks") {
+      args.checks = parseChecks(checksValueAt(argv, i));
+      i++;
+    } else if (arg === "--ignore-robots") args.ignoreRobots = true;
     else if (arg === "--block-third-party") blockThirdParty = true;
     // --allow-third-party: deprecated, accepted as a no-op (the note is printed by the CLI).
     else if (arg === "--allow-third-party") continue;
@@ -218,6 +224,8 @@ export interface RunManifest {
     noCache: boolean;
     /** --no-resources: the resource phase was skipped. Absent when it ran. */
     noResources?: boolean;
+    /** --checks: the opt-in checks turned on, sorted. Absent when none. */
+    checks?: string[];
     root?: string;
     ignoreRobots: boolean;
     storageState: boolean;
@@ -277,6 +285,7 @@ export async function runCommand(
     aggressive: false,
     thirdParty: args.thirdParty,
     resources: args.noResources !== true,
+    checks: args.checks,
   };
   const base: ScanArgs = { urls: [], out: outRoot, aggressive: false, quality: true, thirdParty: DEFAULT_THIRD_PARTY };
   const surveyPlan = scanPlan({ ...base, survey: true, pageConcurrency: args.pageConcurrency, idleTimeoutMs: args.idleTimeoutMs });
@@ -441,6 +450,7 @@ function runFlags(args: RunArgs): { survey: string[]; deep: string[] } {
   if (args.noCache) common.push("--no-cache");
   if (args.gpuEncode) common.push("--gpu-encode");
   if (args.noResources) common.push("--no-resources");
+  if (args.checks !== undefined && args.checks.size > 0) common.push("--checks", [...args.checks].sort().join(","));
   if (args.resourceTime !== undefined) common.push("--resource-time", String(args.resourceTime));
   if (args.pageConcurrency !== undefined) common.push("--page-concurrency", String(args.pageConcurrency));
   if (args.idleTimeoutMs !== undefined) common.push("--idle-timeout", String(args.idleTimeoutMs));
@@ -540,6 +550,7 @@ export async function writeManifest(
       noCache: args.noCache,
       ...(args.noResources ? { noResources: true } : {}),
       ...(args.resourceTime !== undefined ? { resourceTime: args.resourceTime } : {}),
+      ...(args.checks !== undefined && args.checks.size > 0 ? { checks: [...args.checks].sort() } : {}),
       root: args.root,
       ignoreRobots: args.ignoreRobots,
       storageState: args.storageState !== undefined,

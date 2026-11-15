@@ -73,6 +73,7 @@ import {
   type MediaResults,
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
+import { analyzersFor } from "./resources/index.js";
 import { replayHarPath } from "./replay.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
@@ -81,7 +82,7 @@ import { resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
 
 /** Resource findings listed in the PR-comment Markdown (the JSON and the text output have more). */
 const RESOURCE_MARKDOWN_ROWS = 5;
-import { readPageContext, readResourceBody, resourceRecordOf, type PageContextData } from "./resources/capture.js";
+import { readPageContext, readResourceBody, resourceRecordOf, type PageContextData, type ResourceCapture } from "./resources/capture.js";
 import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
 import { BROKEN_EXIT, withBroken, type BrokenInfo } from "./broken.js";
 import { EstimateRegistry, hashOf, withEstimates, type EstimateStore } from "./estimate-jobs.js";
@@ -97,6 +98,7 @@ import { mapLimit, settleLimit } from "./concurrency.js";
 import { getBlob, putBlob, readStagedJson, removeStage, stageDirOf, writeStagedJson } from "./stage.js";
 import { loadGroups } from "./loads.js";
 import { probeFfmpeg } from "./ffmpeg.js";
+import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
 
 export { ipv6Bytes, isBlockedAddress, isLocalTarget, isPrivateAddress, refusedAddress, guardedLookup, type Resolver } from "./address.js";
 export { makeFetcher, MAX_IMAGE_BYTES, type Fetcher, type FetchOptions } from "./fetch.js";
@@ -550,6 +552,8 @@ export interface ScanArgs {
   thirdParty: ThirdPartyPolicy;
   /** --fail-on-broken: exit 4 when a page is broken (see broken.ts). */
   failOnBroken?: boolean;
+  /** --checks: the opt-in checks (audio, vector) turned on. Undefined: none (see checks.ts). */
+  checks?: Set<OptInCheck>;
 }
 
 /** The stderr warning for a page that robots.txt disallows and that is scanned anyway (--ignore-robots). */
@@ -664,6 +668,10 @@ export function parseScanArgs(argv: string[]): ScanArgs {
     else if (arg === "--survey") args.survey = true;
     else if (arg === "--fail-on-broken") args.failOnBroken = true;
     else if (arg === "--shared-loads") args.sharedLoads = true;
+    else if (arg === "--checks") {
+      args.checks = parseChecks(checksValueAt(argv, i));
+      i++;
+    }
     else if (VALUE_OPTIONS.includes(arg)) {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith("--")) throw new Error(`${arg} needs a value`);
@@ -925,6 +933,8 @@ export interface QualityInput {
 
 export interface QualityDeps {
   encode?: typeof encode;
+  /** The opt-in checks of the run (--checks): the audio analyzer runs only with "audio" (see resources/index.ts). */
+  checks?: ReadonlySet<OptInCheck>;
   /** The resource analyzers' run state: the memo of their heavy steps and the --resource-time budget (see resources/cache.ts). */
   resourceRun?: ResourceRun;
   score: Scorer;
@@ -2239,7 +2249,7 @@ async function readGroup(
   functionsWanted: ((img: ObservedImage) => boolean) | undefined,
   idleTimeoutMs: number,
   withVideos = false,
-  captureResources = false,
+  captureResources: ResourceCapture = false,
 ): Promise<{ outcomes: ViewportOutcome[]; fresh: Viewport[] }> {
   const first = viewports[0];
   const outcomes: ViewportOutcome[] = [];
@@ -2412,7 +2422,7 @@ async function readGroup(
         if (captureResources && !light) {
           const record = resourceRecordOf(response, pageUrl, "", contentType);
           others.set(response.url(), record);
-          resourceReads.push(readResourceBody(record, response).catch(() => {}));
+          resourceReads.push(readResourceBody(record, response, captureResources).catch(() => {}));
         }
         const isImage = response.request().resourceType() === "image" || (contentType ?? "").toLowerCase().startsWith("image/");
         if (!isImage) return;
@@ -2595,7 +2605,7 @@ export async function observeLoads(
   functionsWanted?: (img: ObservedImage) => boolean,
   idleTimeoutMs = NETWORK_IDLE_TIMEOUT_MS,
   withVideos = false,
-  captureResources = false,
+  captureResources: ResourceCapture = false,
 ): Promise<ViewportOutcome[]> {
   const { outcomes, fresh } = await readGroup(browser, pageUrl, viewports, guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources);
   for (const viewport of fresh) {
@@ -3468,6 +3478,8 @@ export interface ScanRecordOptions {
    */
   svgBudget?: number;
   vectorizer?: boolean;
+  /** The opt-in checks turned on by --checks, sorted. Absent when none, so older scans still match. */
+  checks?: OptInCheck[];
   /** The hosts kept while blocking (--allow-host), sorted. Absent when there are none. */
   allowHosts?: string[];
   /**
@@ -3481,7 +3493,7 @@ export interface ScanRecordOptions {
 export function recordOptionsOf(
   opts: Pick<
     ScanOptions,
-    "aggressive" | "quality" | "viewports" | "ignoreRobots" | "storageState" | "gpu" | "harness" | "idleTimeoutMs" | "survey" | "thirdParty" | "sharedLoads" | "mediaBudget" | "mediaTime" | "videoBar" | "videoStillBar" | "maxVideoWidths" | "resources" | "svgBudget"
+    "aggressive" | "quality" | "viewports" | "ignoreRobots" | "storageState" | "gpu" | "harness" | "idleTimeoutMs" | "survey" | "thirdParty" | "sharedLoads" | "mediaBudget" | "mediaTime" | "videoBar" | "videoStillBar" | "maxVideoWidths" | "resources" | "svgBudget" | "checks"
   >,
   ffmpeg?: boolean,
   vectorizer?: boolean,
@@ -3500,13 +3512,16 @@ export function recordOptionsOf(
         ffmpeg,
       }
     : {};
+  // The vector settings are recorded only with the vector check on: its budget has no effect without it.
   const vector =
-    opts.quality === true && opts.survey !== true
+    opts.quality === true && opts.survey !== true && opts.checks?.has("vector") === true
       ? { svgBudget: opts.svgBudget ?? DEFAULT_SVG_BUDGET, vectorizer: vectorizer === true }
       : {};
+  const checks = opts.checks !== undefined && opts.checks.size > 0 ? { checks: [...opts.checks].sort() } : {};
   return {
     ...media,
     ...vector,
+    ...checks,
     imgtuneVersion: IMGTUNE_VERSION,
     aggressive: opts.aggressive,
     quality: opts.quality,
@@ -3907,6 +3922,8 @@ export interface ScanOptions {
   maxVideoWidths?: number;
   /** The vector check's budget: the flat images traced per run (--svg-budget). Undefined: DEFAULT_SVG_BUDGET. */
   svgBudget?: number;
+  /** The opt-in checks (--checks, see checks.ts). Undefined or empty: none. */
+  checks?: ReadonlySet<OptInCheck>;
   /** The resource analyzers' heavy work per run, in seconds (--resource-time). Undefined: 60 s (see resources/cache.ts). */
   resourceTime?: number;
   /** Reuse the complete pages already in outDir with the same options (--resume). */
@@ -4001,7 +4018,7 @@ async function scanPage(
     /** The run's stage (see stage.ts and runScan): the measured pages are written here before their analysis. */
     stage?: { dir: string; options: ScanRecordOptions };
     /** Capture the resources of each page and run the resource phase (see resources/). */
-    resources: boolean;
+    resources: ResourceCapture;
     storageState?: StorageState;
     thirdParty: ThirdPartyPolicy;
     qualityFor?: (inst: Instance) => boolean;
@@ -4161,7 +4178,7 @@ async function resourcesOf(ctx: Omit<AnalysisContext, "store">, observations: Vi
       analyzeResources(
         observations.map((o) => ({ viewport: o.viewport, resources: o.resources, pageContext: o.pageContext, loadedAt: o.loadedAt })),
         ctx.pageUrl,
-        { cache: ctx.deps.cache, fetcher: ctx.fetcher, allowPrivate: ctx.allowPrivate, thirdParty: ctx.thirdParty, run: ctx.deps.resourceRun },
+        { cache: ctx.deps.cache, fetcher: ctx.fetcher, allowPrivate: ctx.allowPrivate, thirdParty: ctx.thirdParty, run: ctx.deps.resourceRun, checks: ctx.deps.checks },
       ),
     );
   } catch {
@@ -4375,6 +4392,7 @@ async function withBrowser<T>(
       score: makeScorer("ssimulacra2", { projectDir: opts.cwd, gpu }),
       cache,
       resourceRun: newResourceRun((opts.resourceTime ?? DEFAULT_RESOURCE_TIME_S) * 1000),
+      checks: opts.checks,
       scorerId: gpu !== undefined ? `gpu:${gpu.deviceName}` : "cpu",
       cpuScored: gpu !== undefined ? () => gpu.cpuScores : undefined,
     };
@@ -4391,7 +4409,7 @@ async function withBrowser<T>(
       harness: opts.harness === true,
       sourceMaps: new Map(),
       // The browser's own bytes of the flat images the vector check may trace (see FlatBuffers); none without the check.
-      flatBuffers: new FlatBuffers(opts.quality && opts.survey !== true ? (opts.svgBudget ?? DEFAULT_SVG_BUDGET) : 0),
+      flatBuffers: new FlatBuffers(opts.quality && opts.survey !== true && opts.checks?.has("vector") === true ? (opts.svgBudget ?? DEFAULT_SVG_BUDGET) : 0),
       storageState: opts.storageState,
       thirdParty: opts.thirdParty ?? DEFAULT_THIRD_PARTY,
       qualityFor: opts.qualityFor,
@@ -4401,7 +4419,8 @@ async function withBrowser<T>(
       viewportConcurrency: opts.viewportConcurrency ?? VIEWPORT_CONCURRENCY,
       idleTimeoutMs: opts.idleTimeoutMs ?? NETWORK_IDLE_TIMEOUT_MS,
       sharedLoads: opts.sharedLoads === true,
-      resources: opts.resources !== false,
+      // The analyzers of the run's checks: a check that is off keeps no body for its files (see capture.ts).
+      resources: opts.resources !== false ? analyzersFor(opts.checks) : (false as const),
       estimates: opts.survey !== true,
       log: opts.log,
       gpu,
@@ -4547,7 +4566,8 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
   return withScanRun(opts, async (browser, run, robotsFor) => {
     await mkdir(opts.outDir, { recursive: true });
     // Whether ffmpeg is installed decides whether the media encodes run, so it is part of the record (see recordOptionsOf).
-    const vectorizer = (await loadVectorizer()) !== undefined;
+    // The vectorizer is loaded only for the vector check (--checks vector): its install state is part of the record then.
+    const vectorizer = opts.checks?.has("vector") === true && (await loadVectorizer()) !== undefined;
     const options = recordOptionsOf(opts, (await probeFfmpeg()).ffmpeg, vectorizer);
     run.stage = { dir: stageDirOf(opts.outDir), options };
     const results = new Array<PageResult | undefined>(urls.length);
@@ -4641,6 +4661,7 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
         analysedPages.map((p) => p.analysed),
         {
           budget: opts.svgBudget ?? DEFAULT_SVG_BUDGET,
+          enabled: opts.checks?.has("vector") === true,
           survey: opts.survey === true,
           quality: opts.quality,
           outDir: resolve(opts.outDir),
@@ -5198,6 +5219,7 @@ export async function scanCommand(
     pageConcurrency: plan.pageConcurrency,
     idleTimeoutMs: plan.idleTimeoutMs,
     sharedLoads: args.sharedLoads === true,
+    checks: args.checks,
     storageState,
     gpu: args.gpu,
     gpuEncode: args.gpuEncode,

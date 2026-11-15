@@ -11,6 +11,7 @@ import { GpuSetting, gpuSettingOf, gpuSettingOne } from "./gpu.js";
 import { parseQualities } from "./hints.js";
 import { BROKEN_EXIT, surveyStop, type SurveyStop } from "./broken.js";
 import { DEFAULT_THIRD_PARTY, parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
+import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
 import {
   MAX_IDLE_TIMEOUT_MS,
   MAX_PAGE_CONCURRENCY,
@@ -59,6 +60,8 @@ export interface CheckSettings {
   noResources?: boolean;
   /** --resource-time: the heavy resource work per run, in seconds. */
   resourceTime?: number;
+  /** --checks: the opt-in checks turned on (audio, vector). Undefined: none. */
+  checks?: Set<OptInCheck>;
   ignoreRobots: boolean;
   thirdParty: ThirdPartyPolicy;
 }
@@ -89,7 +92,10 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
     if (arg === "--no-cache") args.noCache = true;
     else if (arg === "--gpu-encode") args.gpuEncode = true;
     else if (arg === "--no-resources") args.noResources = true;
-    else if (arg === "--ignore-robots") args.ignoreRobots = true;
+    else if (arg === "--checks") {
+      args.checks = parseChecks(checksValueAt(argv, i));
+      i++;
+    } else if (arg === "--ignore-robots") args.ignoreRobots = true;
     else if (arg === "--block-third-party") blockThirdParty = true;
     // --allow-third-party: deprecated, accepted as a no-op (the note is printed by the CLI).
     else if (arg === "--allow-third-party") continue;
@@ -142,6 +148,11 @@ export function parseCheckArgs(argv: string[]): CheckArgs {
   if (args.target === undefined && args.urlsFrom === undefined) throw new Error(CHECK_USAGE);
   if (args.target !== undefined && args.urlsFrom !== undefined) throw new Error("check takes a URL or --urls-from, not both");
   return args;
+}
+
+/** The --checks flag as the commands spell it (none when no check is on). */
+export function checksFlags(checks: ReadonlySet<OptInCheck> | undefined): string[] {
+  return checks !== undefined && checks.size > 0 ? ["--checks", [...checks].sort().join(",")] : [];
 }
 
 function valueOf(argv: string[], index: number, name: string): string {
@@ -258,6 +269,7 @@ export async function scanCheckPages(input: {
     aggressive: false,
     thirdParty: settings.thirdParty,
     resources: settings.noResources !== true,
+    checks: settings.checks,
   };
   const base = { urls: [], out: outRoot, aggressive: false, quality: true, thirdParty: settings.thirdParty };
   const surveyPlan = scanPlan({ ...base, survey: true });
@@ -284,6 +296,7 @@ export async function scanCheckPages(input: {
       ...(settings.gpuEncode ? ["--gpu-encode"] : []),
       ...(settings.noResources ? ["--no-resources"] : []),
       ...(settings.resourceTime !== undefined ? ["--resource-time", String(settings.resourceTime)] : []),
+      ...checksFlags(settings.checks),
     ].join(" "),
   });
   log(`survey: ${urls.length} URL(s), ${routes.types.length} route type(s)`);
@@ -321,6 +334,7 @@ export async function scanCheckPages(input: {
       ...(settings.gpuEncode ? ["--gpu-encode"] : []),
       ...(settings.noResources ? ["--no-resources"] : []),
       ...(settings.resourceTime !== undefined ? ["--resource-time", String(settings.resourceTime)] : []),
+      ...checksFlags(settings.checks),
       ...(settings.ignoreRobots ? ["--ignore-robots"] : []),
       ...(settings.pageConcurrency !== undefined ? ["--page-concurrency", String(settings.pageConcurrency)] : []),
       ...(settings.idleTimeoutMs !== undefined ? ["--idle-timeout", String(settings.idleTimeoutMs)] : []),
@@ -337,6 +351,7 @@ export async function scanCheckPages(input: {
       idleTimeoutMs: fullPlan.idleTimeoutMs,
       gpu: settings.gpu,
       svgBudget: settings.svgBudget,
+      checks: settings.checks,
       expectImages: (url: string) => expected.get(url),
     };
     const deepStart = performance.now();
@@ -463,6 +478,7 @@ export async function finishCheck(input: FinishInput): Promise<{ output: string;
       noCache: settings.noCache,
       ...(settings.noResources ? { noResources: true } : {}),
       ...(settings.resourceTime !== undefined ? { resourceTime: settings.resourceTime } : {}),
+      ...(settings.checks !== undefined && settings.checks.size > 0 ? { checks: [...settings.checks].sort() } : {}),
       ignoreRobots: settings.ignoreRobots,
       storageState: input.storageState,
       thirdParty: settings.thirdParty.block ? "blocked" : "allowed",

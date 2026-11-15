@@ -57,8 +57,10 @@ export interface ResourceFinding {
 
 export interface ResourceAnalyzer {
   kind: ResourceKind;
-  /** Cheap filter; true means the analyzer needs this response (and its body). */
+  /** Cheap filter; true means the analyzer needs this response. */
   wants(r: ResourceRecord): boolean;
+  /** false: the analysis reads the record's URL and size only, so the phase does not fetch the body for it. */
+  needsBody?: false;
   /** Must never throw; return [] on any failure. Should finish in < 2 s per resource; heavy work samples. */
   analyze(records: ResourceRecord[], ctx: PageContext): Promise<ResourceFinding[]>;
 }

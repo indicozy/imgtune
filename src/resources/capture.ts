@@ -2,8 +2,7 @@
 // view. The capture runs in the scan (remote.ts readGroup); the analyzers never see a Playwright object.
 import type { Page, Response } from "playwright";
 import { isFirstParty } from "../third-party.js";
-import { ANALYZERS } from "./index.js";
-import type { PageContext, ResourceRecord } from "./types.js";
+import type { PageContext, ResourceAnalyzer, ResourceRecord } from "./types.js";
 
 /** A body larger than this is never kept (the record keeps its bytes): see ResourceRecord.body. */
 export const RESOURCE_BODY_MAX = 20 * 1024 * 1024;
@@ -22,9 +21,15 @@ export function contentEncodingOf(header: string | undefined): string | undefine
   return value === "" || value === "identity" ? undefined : value;
 }
 
-/** Whether any registered analyzer wants a response with this record (decided before its body is read). */
-export function anyAnalyzerWants(record: ResourceRecord): boolean {
-  return ANALYZERS.some((analyzer) => analyzer.wants(record));
+/**
+ * The analyzers a run captures bodies for: the run's enabled analyzers (see analyzersFor), or false when the resource capture
+ * is off. Only these decide a body is read, so a check that is off keeps no body for its files.
+ */
+export type ResourceCapture = false | readonly ResourceAnalyzer[];
+
+/** Whether any of the given analyzers wants a response with this record (decided before its body is read). */
+export function anyAnalyzerWants(record: ResourceRecord, analyzers: readonly ResourceAnalyzer[]): boolean {
+  return analyzers.some((analyzer) => analyzer.needsBody !== false && analyzer.wants(record));
 }
 
 /**
@@ -67,7 +72,7 @@ function startedAtOf(response: Response): number | undefined {
 /** How long a scan waits for the resource bodies of a page view before it moves on (a body still streaming is fetched again by the phase). */
 export const RESOURCE_BODY_SETTLE_MS = 1500;
 
-export async function readResourceBody(record: ResourceRecord, response: Response): Promise<void> {
+export async function readResourceBody(record: ResourceRecord, response: Response, analyzers: readonly ResourceAnalyzer[]): Promise<void> {
   await response.finished().catch(() => null);
   let encoded = 0;
   try {
@@ -77,7 +82,7 @@ export async function readResourceBody(record: ResourceRecord, response: Respons
   }
   const length = Number(response.headers()["content-length"]);
   record.bytes = encoded > 0 ? encoded : Number.isFinite(length) && length >= 0 ? length : 0;
-  if (record.bytes > RESOURCE_BODY_MAX || !anyAnalyzerWants(record)) return;
+  if (record.bytes > RESOURCE_BODY_MAX || !anyAnalyzerWants(record, analyzers)) return;
   const body = await response.body().catch(() => undefined);
   if (body === undefined) return;
   // Playwright's headers can lack a Content-Encoding the server sent (seen on an SVG served as br): a body that decodes

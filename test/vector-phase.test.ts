@@ -105,6 +105,7 @@ describe("runVectorPhase", () => {
   });
 
   const base = (over: Partial<Parameters<typeof runVectorPhase>[1]> = {}) => ({
+    enabled: true,
     budget: 50,
     survey: false,
     quality: true,
@@ -154,6 +155,22 @@ describe("runVectorPhase", () => {
     expect(outcome?.passed).not.toBe(true);
     expect(outcome?.tracedFile).toBeUndefined();
     expect(outcome?.notChecked).toBeUndefined();
+  });
+
+  it("with the vector check off (no --checks vector): no trace, no fetch, no note, and no vectorizer load", async () => {
+    const fetch = vi.fn(async () => logo);
+    const page = pageOf([flatRecord("o", "https://site.test/o.png", 9000)]);
+    const run = await runVectorPhase([page], base({ enabled: false }), { fetch });
+    expect(run.byUrl.get("https://site.test/o.png")).toEqual({ notChecked: "vector check off" });
+    expect(run.note).toBeUndefined();
+    expect(fetch).not.toHaveBeenCalled();
+    // The record keeps its flatness lead, with no traced SVG and no byte claim.
+    const after = applyVector(page, run).images?.[0].fix.vector;
+    expect(after?.flatness.flat).toBe(true);
+    expect(after?.notChecked).toBe("vector check off");
+    expect(after?.passed).toBeUndefined();
+    expect(after?.savedPerView).toBeUndefined();
+    expect(applyVector(page, run).vectorNote).toBeUndefined();
   });
 
   it("says vectorizer not installed, with the note, when the vectorizer cannot load", async () => {
@@ -221,7 +238,7 @@ describe("FlatBuffers: the browser's bytes for the vector check", () => {
     const fetch = vi.fn(async (_url: string): Promise<Buffer | undefined> => undefined);
     const run = await runVectorPhase(
       [pageOf([flatRecord("k", "https://site.test/k.png", logo.length)])],
-      { budget: 5, survey: false, quality: true, outDir: join(tmpdir(), "imgtune-flatbuf-test"), cwd: tmpdir(), log: () => undefined },
+      { enabled: true, budget: 5, survey: false, quality: true, outDir: join(tmpdir(), "imgtune-flatbuf-test"), cwd: tmpdir(), log: () => undefined },
       { fetch: async (url) => store.get(url) ?? (await fetch(url)) },
     );
     expect(run.byUrl.get("https://site.test/k.png")?.passed).toBe(true);

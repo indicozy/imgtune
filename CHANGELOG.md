@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Opt-in checks. `--checks <list>` turns on the checks that are off by default: `audio`, `vector`, or `all` (a comma list,
+  case-insensitive). It is accepted by `scan`, `check`, `audit` and `run`, and the composite action takes it as the input
+  `checks`. An unknown or empty name is an error that lists the valid names; the scan never runs with fewer checks than asked.
+- Audio is opt-in. Without `--checks audio`, each audio file a page loads gets one informational line with its size, and
+  no re-encode or lazy-load claim. With the check, the measured analysis runs as before.
+- Vector trace is opt-in. Without `--checks vector`, a flat image keeps its "looks like vector art" line, with no trace, no
+  byte claim and no vectorizer note. `--svg-budget` without `--checks vector` prints a one-line note that it has no effect.
+- Third-party compression is one finding per vendor. The uncompressed files of one vendor (its registrable domain, all its
+  subdomains) on a page are one line, `third-party (ask the vendor): <vendor> serves <n> uncompressed file(s), <KB>, brotli
+  would save ~<KB>`, with the file count in `details.files` and the URLs in `details.urls`. They stay out of the first-party totals, as before.
 - A media search cut short by the time limit gives no quality result. When the deadline or a timeout ends a video or GIF
   search, the asset now reports `notEncoded: "time-limit"` with the cheap hints, and never a partial best quality. Before, a
   search cut short after a quality passed kept that quality, so one run could report a cheaper file than a run with more
@@ -21,6 +31,11 @@
 - `scripts/repeat-diff.mjs <runA> <runB> [--json]` compares two scan folders of the same URLs: the wasted total per page (image
   exact + est., video saveable, resources) in each run, the differences, the pages whose image URLs differ (page-variant), and
   the 90th percentile of the difference. It measures how repeatable a scan is.
+
+### Upgrading from 0.3
+
+- Audio and vector tracing are now opt-in via `--checks`. To keep the 0.3 numbers for both, pass `--checks all`. In CI, set
+  the action's input `checks: all`.
 
 ## 0.3.0 (date TBD)
 
