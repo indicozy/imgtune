@@ -1,6 +1,6 @@
 // src/resources/types.ts: the shared interface of the resource analyzers (streams R, F, L, M). Every analyzer lives in
 // src/resources/<kind>.ts and implements ResourceAnalyzer. Changing this file changes every analyzer.
-export type ResourceKind = "compression" | "favicon" | "font" | "lottie" | "svg" | "model" | "audio";
+export type ResourceKind = "compression" | "favicon" | "font" | "lottie" | "svg" | "model" | "audio" | "js" | "css";
 
 /** One response the page made, deduped by URL within a page view. */
 export interface ResourceRecord {

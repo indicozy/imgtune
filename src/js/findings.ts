@@ -1,0 +1,338 @@
+// JS and CSS weight findings (spec §7): turns each page's coverage, module attribution, duplicates, polyfills, minify verdicts
+// and vendor table into ResourceFinding objects. Takes the results of the other modules in this folder plus each file's
+// compressed size and the page's route type; it reads no file and no browser. Pure apart from the async minify check.
+//
+// Not here yet (left to the wiring task): the render-blocking CSS check (unused CSS at first paint), and the file:line of an
+// import for a never-runs module (see the TODO in neverRunFindings). Those need the capture and the import graph.
+
+import { createHash } from "node:crypto";
+import { labelFinding } from "../resources/phase.js";
+import type { ResourceFinding } from "../resources/types.js";
+import { safeText } from "../text.js";
+import type { ModuleUnused } from "./attribute.js";
+import { duplicatePackages } from "./duplicates.js";
+import { minifyVerdict } from "./minify.js";
+import { polyfillFindings } from "./polyfills.js";
+import { unusedEverywhere, vendorName, vendorOf, vendorTable } from "./vendors.js";
+
+/** A file is reported when at least this share of its bytes is unused on the page (inclusive). */
+export const FILE_UNUSED_MIN = 0.3;
+/** Rows of the text output per page, heaviest first. The JSON keeps every finding (see jsCssTextRows). */
+export const JS_TEXT_ROWS = 10;
+
+/** One script or stylesheet of a page, with its coverage, the modules attributed to it and its compressed size. */
+export interface ChunkInput {
+  url: string;
+  kind: "js" | "css";
+  /** The file's size in coverage units (code units of its text). Only the share of it that is unused is used. */
+  totalBytes: number;
+  usedBytes: number;
+  /** Compressed bytes the page downloaded for the file. The unused share is applied to this (spec: transfer bytes). */
+  transferBytes: number;
+  /** The file's text, for the minify check. Without it the file is not checked for minification. */
+  text?: string;
+  /** Modules from attributeUnused. Empty without a source map. */
+  modules: ModuleUnused[];
+  hasMap: boolean;
+}
+
+/** One scanned page: its route type (pages of one type are compared for "never runs"), its chunks, and whether its coverage
+ * includes the scroll pass (a module is called "never runs" only when it does). */
+export interface PageJsCss {
+  pageUrl: string;
+  routeType: string;
+  afterScroll: boolean;
+  chunks: ChunkInput[];
+}
+
+export interface PageJsCssFindings {
+  pageUrl: string;
+  findings: ResourceFinding[];
+}
+
+const hash = (text: string): string => createHash("sha1").update(text).digest("hex").slice(0, 12);
+const kib = (bytes: number): string => (bytes < 10 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${Math.round(bytes / 1024)} KB`);
+const pct = (share: number): string => `${Math.round(share * 100)}%`;
+const shown = (text: string, limit = 120): string => safeText(text, limit);
+
+/** The last path segment of a file URL, for the text (the URL itself stays in the JSON). */
+function fileOf(url: string): string {
+  try {
+    const last = new URL(url).pathname.split("/").filter((s) => s !== "").pop();
+    return shown(last ?? url, 80);
+  } catch {
+    return shown(url, 80);
+  }
+}
+
+/** Transfer bytes per source byte of a file: the compressed size spread over its size. */
+const ratioOf = (c: ChunkInput): number => (c.totalBytes > 0 ? c.transferBytes / c.totalBytes : 0);
+
+/** The file-level finding: the share of the file unused on the page, applied to its transfer bytes. */
+function fileFinding(c: ChunkInput, unusedShare: number): ResourceFinding {
+  const file = fileOf(c.url);
+  const saved = unusedShare * c.transferBytes;
+  return {
+    id: `${c.kind}:${hash(c.url)}`,
+    kind: c.kind,
+    url: c.url,
+    bytes: c.transferBytes,
+    savedBytes: saved,
+    estimate: true,
+    title: `${file}: ${pct(unusedShare)} unused on this page (${kib(saved)} of transfer)`,
+    fix: [`split or lazy-load: ${file} uses ${pct(1 - unusedShare)} on this page`],
+    details: { unusedShare, totalBytes: c.totalBytes, usedBytes: c.usedBytes },
+  };
+}
+
+interface Verdict {
+  bytes: number;
+  minifiedBytes: number;
+  savedShare: number;
+}
+
+/** The minify finding of one file: the estimated saving applied to its transfer bytes. */
+function minifyFinding(c: ChunkInput, verdict: Verdict): ResourceFinding {
+  const file = fileOf(c.url);
+  const saved = verdict.savedShare * c.transferBytes;
+  return {
+    id: `${c.kind}:minify:${hash(c.url)}`,
+    kind: c.kind,
+    url: c.url,
+    bytes: c.transferBytes,
+    savedBytes: saved,
+    estimate: true,
+    title: `${file} is not minified: ${kib(verdict.bytes)} source, ${pct(verdict.savedShare)} smaller minified (estimate)`,
+    fix: [`enable minification for ${file}`, `expected: about ${kib(saved)} less transfer (estimate)`],
+    details: { sourceBytes: verdict.bytes, minifiedBytes: verdict.minifiedBytes },
+  };
+}
+
+/** One module of a page, with its bytes summed over the chunks it is in. */
+interface ModuleEntry {
+  label: string;
+  module: string;
+  package?: string;
+  version?: string;
+  url: string;
+  total: number;
+  unused: number;
+  transfer: number;
+}
+
+/** The page's modules keyed by name and version. The file's own bucket (its URL) is not a module. */
+function modulesOf(page: PageJsCss): Map<string, ModuleEntry> {
+  const found = new Map<string, ModuleEntry>();
+  for (const c of page.chunks) {
+    for (const m of c.modules) {
+      if (m.module === c.url) continue;
+      const key = `${m.module}@${m.version ?? ""}`;
+      const entry = found.get(key) ?? {
+        label: m.package !== undefined ? `${m.package}${m.version !== undefined ? `@${m.version}` : ""}` : m.module,
+        module: m.module,
+        ...(m.package !== undefined ? { package: m.package } : {}),
+        ...(m.version !== undefined ? { version: m.version } : {}),
+        url: c.url,
+        total: 0,
+        unused: 0,
+        transfer: 0,
+      };
+      entry.total += m.totalBytes;
+      entry.unused += m.unusedBytes;
+      entry.transfer += m.totalBytes * ratioOf(c);
+      found.set(key, entry);
+    }
+  }
+  return found;
+}
+
+/**
+ * "Never runs": a module that every page of its route type loads and that no page of that route runs (every byte unused), with
+ * the coverage after the scroll pass. Pages whose coverage lacks the scroll pass make the route ineligible. A module on only
+ * some pages of its route is not reported, since it is not loaded on the rest.
+ */
+function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): void {
+  const routes = new Map<string, number[]>();
+  pages.forEach((page, i) => routes.set(page.routeType, [...(routes.get(page.routeType) ?? []), i]));
+  for (const [routeType, indexes] of routes) {
+    if (indexes.some((i) => !pages[i].afterScroll)) continue;
+    const maps = indexes.map((i) => modulesOf(pages[i]));
+    for (const key of maps[0].keys()) {
+      const entries = maps.map((map) => map.get(key));
+      if (!entries.every((e) => e !== undefined && e.total > 0 && e.unused === e.total)) continue;
+      indexes.forEach((pageIndex, j) => {
+        const e = entries[j]!;
+        // TODO(wiring): the file:line of the import comes from importersOf (src/diff/imports.ts) once the scan has the import
+        // graph; until then the finding has no locator and the fix names no line.
+        perPage[pageIndex].push({
+          id: `js:never:${hash(key)}`,
+          kind: "js",
+          url: e.url,
+          bytes: e.transfer,
+          savedBytes: e.transfer,
+          estimate: true,
+          title: `${shown(e.label)} is loaded on ${shown(routeType, 60)} and never runs`,
+          fix: [
+            "import it with dynamic()/import() where it is used",
+            "loaded on page load and not run during the scan; check whether it is needed before interaction",
+          ],
+          details: { module: e.module, package: e.package, version: e.version, routeType, routePages: indexes.length },
+        });
+      });
+    }
+  }
+}
+
+/** The duplicate finding for a page: the saving is the transfer bytes of every copy but the largest. */
+function duplicateFinding(d: ReturnType<typeof duplicatePackages>[number], ratios: Map<string, number>): ResourceFinding {
+  const transfer = d.copies.map((copy) => copy.totalBytes * (ratios.get(copy.chunkUrl) ?? 0));
+  const saved = transfer.reduce((sum, bytes) => sum + bytes, 0) - Math.max(...transfer);
+  const name = shown(d.package ?? d.module);
+  const versions = (d.versions ?? []).map((v) => shown(v, 64)).join(", ");
+  const versionsDup = d.kind === "versions";
+  return {
+    id: `js:dup:${hash(d.module)}`,
+    kind: "js",
+    url: d.copies[0].chunkUrl,
+    bytes: transfer.reduce((sum, bytes) => sum + bytes, 0),
+    savedBytes: saved,
+    estimate: true,
+    title: versionsDup
+      ? `${name} is bundled at ${versions} on this page`
+      : `${shown(d.module)} is in ${d.chunks.length} chunks on this page`,
+    fix: versionsDup
+      ? [`dedupe ${name} (versions ${versions})`, "align the version ranges so one copy is installed"]
+      : [`dedupe ${shown(d.module)} (in ${d.chunks.length} chunks)`, "load it from one shared chunk"],
+    details: { kind: d.kind, module: d.module, chunks: d.chunks.length, copies: d.copies.length },
+  };
+}
+
+/**
+ * The findings of a set of pages. Each page gets its findings sorted by the bytes they save. The minify check runs once per
+ * distinct file (a file on several pages is measured once). Vendor rows are per page; the "on N of M pages" count is site-wide.
+ */
+export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindings[]> {
+  const perPage: ResourceFinding[][] = pages.map(() => []);
+  const verdicts = new Map<string, ReturnType<typeof minifyVerdict>>();
+  const verdictOf = (c: ChunkInput, text: string): ReturnType<typeof minifyVerdict> => {
+    const key = `${c.kind}\n${c.url}\n${text.length}`;
+    let verdict = verdicts.get(key);
+    if (verdict === undefined) {
+      verdict = minifyVerdict(text, c.kind);
+      verdicts.set(key, verdict);
+    }
+    return verdict;
+  };
+
+  for (let i = 0; i < pages.length; i++) {
+    for (const c of pages[i].chunks) {
+      if (c.totalBytes > 0) {
+        const unusedShare = (c.totalBytes - c.usedBytes) / c.totalBytes;
+        if (unusedShare >= FILE_UNUSED_MIN) perPage[i].push(fileFinding(c, unusedShare));
+      }
+      if (c.text !== undefined) {
+        const verdict = await verdictOf(c, c.text);
+        if (verdict !== undefined) perPage[i].push(minifyFinding(c, verdict));
+      }
+    }
+  }
+
+  neverRunFindings(pages, perPage);
+
+  // Site-wide: the vendor table over every page, for the pages count of each vendor; and the files every page loads.
+  const scripts = pages.flatMap((page) =>
+    page.chunks.filter((c) => c.kind === "js").map((c) => ({ url: c.url, bytes: c.transferBytes, usedBytes: usedOf(c), pageUrl: page.pageUrl })),
+  );
+  const sitePages = new Set(pages.map((p) => p.pageUrl)).size;
+  const vendorPages = new Map(vendorTable(scripts).map((row) => [row.vendor, row.pages]));
+  const itemsPerPage = pages.map((page) => itemsOf(page));
+  const everywhere = unusedEverywhere(pages.map((page, i) => ({ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) })));
+
+  pages.forEach((page, i) => {
+    const out = perPage[i];
+    const modulesPerChunk = page.chunks.map((c) => ({ chunkUrl: c.url, modules: c.modules.filter((m) => m.module !== c.url) }));
+    const ratios = new Map(page.chunks.map((c) => [c.url, ratioOf(c)]));
+    for (const d of duplicatePackages(modulesPerChunk)) out.push(duplicateFinding(d, ratios));
+
+    for (const hit of polyfillFindings(modulesPerChunk, page.chunks.map((c) => ({ url: c.url, totalBytes: c.transferBytes })))) {
+      const isModule = hit.module !== undefined;
+      const bytes = isModule ? hit.bytes * (ratios.get(hit.chunkUrl) ?? 0) : hit.bytes;
+      out.push({
+        id: `js:polyfill:${hash(`${hit.chunkUrl}|${hit.module ?? ""}|${hit.name}`)}`,
+        kind: "js",
+        url: hit.chunkUrl,
+        bytes,
+        savedBytes: bytes,
+        estimate: isModule,
+        title: `${shown(hit.name, 60)} is loaded on this page`,
+        fix: [hit.hint],
+        details: { polyfill: hit.name, ...(isModule ? { module: hit.module } : {}) },
+      });
+    }
+
+    const urlOf = new Map<string, string>();
+    for (const item of itemsPerPage[i]) urlOf.set(item.key, item.url);
+    for (const row of vendorTable(scripts.filter((s) => s.pageUrl === page.pageUrl))) {
+      const url = urlOf.get(row.vendor);
+      if (url === undefined) continue;
+      const bytes = row.bytesPerView;
+      out.push({
+        id: `js:vendor:${hash(row.vendor)}`,
+        kind: "js",
+        url,
+        bytes,
+        savedBytes: bytes * (1 - row.usedShare),
+        estimate: true,
+        title: `${shown(row.vendor, 60)}: ${kib(bytes)} per view, ${pct(row.usedShare)} used on this page (on ${vendorPages.get(row.vendor) ?? 1} of ${sitePages} pages)`,
+        fix: ["load on interaction or only on pages that use it"],
+        details: { vendor: row.vendor, domain: row.domain, pages: vendorPages.get(row.vendor) ?? 1, usedShare: row.usedShare },
+      });
+    }
+
+    for (const flagged of everywhere) {
+      const item = itemsPerPage[i].find((x) => x.key === flagged.key);
+      if (item === undefined) continue;
+      out.push({
+        id: `js:unused:${hash(flagged.key)}`,
+        kind: "js",
+        url: item.url,
+        bytes: item.bytes,
+        savedBytes: item.bytes,
+        estimate: false,
+        title: `${shown(flagged.key, 80)} is loaded on all ${flagged.pages} pages and ${pct(flagged.usedShare)} used`,
+        fix: ["remove it, or load it only where it is used"],
+        details: { pages: flagged.pages, usedShare: flagged.usedShare },
+      });
+    }
+  });
+
+  return pages.map((page, i) => ({
+    pageUrl: page.pageUrl,
+    findings: perPage[i].map((f) => labelFinding(f, page.pageUrl)).sort((a, b) => b.savedBytes - a.savedBytes || a.id.localeCompare(b.id)),
+  }));
+}
+
+/** The used share of a file's transfer bytes: its used code units over its size (1 for an empty file). */
+function usedOf(c: ChunkInput): number {
+  const share = c.totalBytes > 0 ? c.usedBytes / c.totalBytes : 1;
+  return c.transferBytes * share;
+}
+
+/** The items of a page for the unused-everywhere check: a vendor by its name, a first-party file by its URL. */
+function itemsOf(page: PageJsCss): { key: string; url: string; bytes: number; usedBytes: number }[] {
+  return page.chunks
+    .filter((c) => c.kind === "js")
+    .map((c) => {
+      const domain = vendorOf(c.url, page.pageUrl);
+      const key = domain === undefined ? c.url : (vendorName(c.url) ?? domain);
+      return { key, url: c.url, bytes: c.transferBytes, usedBytes: usedOf(c) };
+    });
+}
+
+/** The findings for the text output: the heaviest JS_TEXT_ROWS of a page. The JSON keeps every finding. */
+export function jsCssTextRows(findings: ResourceFinding[]): ResourceFinding[] {
+  return findings
+    .filter((f) => f.kind === "js" || f.kind === "css")
+    .sort((a, b) => b.savedBytes - a.savedBytes)
+    .slice(0, JS_TEXT_ROWS);
+}
