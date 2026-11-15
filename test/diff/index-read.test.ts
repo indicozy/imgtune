@@ -1,0 +1,134 @@
+// The Node side of the owner read (diff/index-read.ts) and the chunk map loader it relies on (remote.ts loadSourceMap): the file
+// names a framework gives, the dependencies a bundle names, the owners resolved through their frames, and the dev endpoint that
+// serves a Next.js server chunk's map. The fetcher is a fake, so no server is needed.
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { SourceMapData } from "../../src/locate.js";
+import { chunkFilesOf, dependencyNamesOf, ownerFilesOf, projectFileOf, type PageOwnerRead } from "../../src/diff/index-read.js";
+import { loadSourceMap } from "../../src/remote.js";
+
+const MAP: SourceMapData = { sources: ["file:///proj/components/Card.tsx"], lines: [] };
+
+describe("projectFileOf", () => {
+  it("takes an absolute path under the project folder relative to it", () => {
+    expect(projectFileOf("/proj/src/components/Hero.astro", "/proj")).toBe("src/components/Hero.astro");
+    expect(projectFileOf("src/App.svelte", "/proj")).toBe("src/App.svelte");
+  });
+
+  it("keeps only the app-folder part of an absolute path outside the project folder", () => {
+    expect(projectFileOf("/elsewhere/shop/src/App.vue", "/proj")).toBe("src/App.vue");
+    expect(projectFileOf("/elsewhere/tools/App.vue", "/proj")).toBeUndefined();
+  });
+
+  it("refuses node_modules, runtime modules and a path that climbs out", () => {
+    expect(projectFileOf("/proj/node_modules/pkg/Card.vue", "/proj")).toBeUndefined();
+    expect(projectFileOf("../secret/Card.vue", "/proj")).toBeUndefined();
+  });
+});
+
+describe("chunkFilesOf and dependencyNamesOf", () => {
+  it("takes the project sources of each chunk's map, and drops runtime, virtual and dependency sources", async () => {
+    const maps: Record<string, SourceMapData> = {
+      "https://s.test/a.js": {
+        sources: [
+          "webpack://shop/./components/Card.tsx",
+          "webpack://next/./src/next-devtools/global.css",
+          "turbopack:///[turbopack]/runtime.js",
+          "file:///x/node_modules/react/index.js",
+          "webpack://@scope/ui/./src/Button.tsx",
+        ],
+        lines: [],
+      },
+      "https://s.test/b.css": { sources: ["webpack://shop/./app/globals.css"], lines: [] },
+    };
+    const loadMap = async (chunk: string) => maps[chunk];
+    const out = await chunkFilesOf(["https://s.test/a.js", "https://s.test/b.css", "https://s.test/none.js"], loadMap, new Set(["next", "@scope/ui"]));
+    expect(out.mapped).toBe(2);
+    expect(out.files.sort()).toEqual(["app/globals.css", "components/Card.tsx"]);
+  });
+
+  it("reads a project's dependency names from its package.json, and none from a missing one", async () => {
+    await mkdir(resolve(".imgtune/test-repos"), { recursive: true });
+    const dir = await mkdtemp(resolve(".imgtune/test-repos/deps-"));
+    try {
+      await writeFile(join(dir, "package.json"), JSON.stringify({ dependencies: { next: "1" }, devDependencies: { "@scope/ui": "1" } }));
+      expect([...(await dependencyNamesOf(dir))].sort()).toEqual(["@scope/ui", "next"]);
+      expect((await dependencyNamesOf(join(dir, "missing"))).size).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("ownerFilesOf", () => {
+  it("resolves each owner through its frames, and adds the framework file strings", async () => {
+    const maps: Record<string, SourceMapData> = {
+      "file:///proj/.next/server/card.js": {
+        sources: ["file:///proj/components/Card.tsx"],
+        lines: [[[0, 0, 4, 0]]],
+      },
+    };
+    const read: PageOwnerRead = {
+      owners: [
+        { name: "Card", frames: [{ url: "file:///proj/.next/server/card.js", line: 1, col: 1 }] },
+        { name: "Unknown", frames: [] },
+      ],
+      files: ["/proj/src/Hero.astro", "/proj/src/Hero.astro"],
+      chunks: [],
+      elements: 2,
+    };
+    const loadMap = async (chunk: string) => maps[chunk.split("?")[0]];
+    const files = await ownerFilesOf(read, loadMap, "/proj");
+    expect(files.sort()).toEqual(["components/Card.tsx", "src/Hero.astro"]);
+  });
+});
+
+describe("loadSourceMap", () => {
+  const calls: string[] = [];
+  let mapBody: Buffer;
+  const fetcher = {
+    get: async (url: string) => {
+      calls.push(url);
+      return mapBody;
+    },
+  };
+
+  beforeAll(() => {
+    mapBody = Buffer.from(JSON.stringify({ version: 3, sources: ["file:///proj/components/Card.tsx"], names: [], mappings: "" }));
+  });
+
+  afterAll(() => {
+    calls.length = 0;
+  });
+
+  it("reads a same-origin chunk's map at <chunk>.map, with the query and hash left out of the key", async () => {
+    const ctx = { pageUrl: "https://shop.test/p", allowPrivate: false, fetcher: fetcher as never, sourceMaps: new Map() };
+    const map = await loadSourceMap(ctx, "https://shop.test/_next/a.js?v=2#x");
+    expect(map?.sources).toEqual(["file:///proj/components/Card.tsx"]);
+    expect(calls.at(-1)).toBe("https://shop.test/_next/a.js.map");
+    await loadSourceMap(ctx, "https://shop.test/_next/a.js");
+    expect(calls.length).toBe(1);
+  });
+
+  it("reads a server chunk's map from the dev endpoint, for a local target and a file inside the project", async () => {
+    const ctx = { pageUrl: "http://127.0.0.1:3137/p", allowPrivate: true, projectDir: "/proj", fetcher: fetcher as never, sourceMaps: new Map() };
+    await loadSourceMap(ctx, "file:///proj/.next/dev/server/chunks/ssr/page.js?4");
+    expect(calls.at(-1)).toBe(`http://127.0.0.1:3137/__nextjs_source-map?filename=${encodeURIComponent("/proj/.next/dev/server/chunks/ssr/page.js")}`);
+  });
+
+  it("does not read a file outside the project, nor any file on a public page", async () => {
+    const before = calls.length;
+    const local = { pageUrl: "http://127.0.0.1:3137/p", allowPrivate: true, projectDir: "/proj", fetcher: fetcher as never, sourceMaps: new Map() };
+    expect(await loadSourceMap(local, "file:///etc/passwd.js")).toBeUndefined();
+    const remote = { pageUrl: "https://shop.test/p", allowPrivate: false, projectDir: "/proj", fetcher: fetcher as never, sourceMaps: new Map() };
+    expect(await loadSourceMap(remote, "file:///proj/.next/x.js")).toBeUndefined();
+    expect(calls.length).toBe(before);
+  });
+
+  it("stops at the map cap of its context", async () => {
+    const ctx = { pageUrl: "https://shop.test/p", allowPrivate: false, fetcher: fetcher as never, sourceMaps: new Map(), sourceMapCap: 1 };
+    await loadSourceMap(ctx, "https://shop.test/a.js");
+    expect(await loadSourceMap(ctx, "https://shop.test/b.js")).toBeUndefined();
+  });
+});

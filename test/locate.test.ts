@@ -10,6 +10,7 @@ import {
   originalPosition,
   parseSourceMap,
   projectPath,
+  projectSourcePath,
   resolveOwners,
   resolveOwnerChain,
   cleanOwnerChain,
@@ -124,6 +125,23 @@ describe("projectPath", () => {
     expect(projectPath("webpack://app/./components/Card\n.tsx")).toBeUndefined();
     expect(projectPath("webpack://app/./components/Ca;rd.tsx")).toBeUndefined();
     expect(projectPath(`webpack://app/./${"a".repeat(300)}.tsx`)).toBeUndefined();
+  });
+
+  it("decodes the percent-encoded names of a file: source (a Next route folder)", () => {
+    expect(projectPath("file:///home/someone/shop/app/%5Bstore%5D/%5B...slug%5D/page.tsx")).toBe("app/[store]/[...slug]/page.tsx");
+    expect(projectPath("file:///home/someone/shop/app/%2e%2e/%2e%2e/etc/page.tsx")).toBeUndefined();
+    expect(projectPath("file:///home/someone/shop/app/%E0%A4%A/page.tsx")).toBeUndefined();
+  });
+
+  it("projectSourcePath also keeps the styles and the component formats of a chunk's sources", () => {
+    expect(projectSourcePath("file:///home/someone/shop/app/globals.css")).toBe("app/globals.css");
+    expect(projectSourcePath("webpack://shop/./src/components/Hero.vue")).toBe("src/components/Hero.vue");
+    expect(projectSourcePath("file:///home/someone/shop/src/pages/index.astro")).toBe("src/pages/index.astro");
+    expect(projectSourcePath("webpack://shop/./src/App.svelte")).toBe("src/App.svelte");
+    expect(projectSourcePath("turbopack:///[turbopack]/runtime.js")).toBeUndefined();
+    expect(projectSourcePath("webpack://x/./node_modules/react/index.css")).toBeUndefined();
+    expect(projectSourcePath("webpack://app/./components/../../../etc/passwd.css")).toBeUndefined();
+    expect(projectPath("webpack://x/./styles/site.css")).toBeUndefined();
   });
 
   it("refuses dependencies, runtime modules and non-script files", () => {
