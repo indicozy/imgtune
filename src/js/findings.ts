@@ -41,7 +41,7 @@ export interface ChunkInput {
   hasMap: boolean;
 }
 
-/** The fewest scanned pages of a route type that judge "never runs" and "loaded on all N pages" (fewer: not judged). */
+/** The fewest scanned pages that judge "did not run during load" (per route type) and "loaded on all N pages" (per run). */
 export const MIN_JUDGED_PAGES = 2;
 
 /** One scanned page: its route type (pages of one type are compared for "never runs"), its chunks, and whether its coverage
@@ -257,10 +257,10 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
   // Site-wide: the items of every page, and the ones flagged unused on every page. A flagged item claims all of its bytes
   // once (the everywhere line below), so its per-file line and its minify line claim nothing more.
   const itemsPerPage = pages.map((page) => itemsOf(page));
-  // "Loaded on all N pages" counts the pages of the route types with MIN_JUDGED_PAGES or more; a route type with fewer is not judged.
-  const routePageCount = new Map<string, number>();
-  for (const page of pages) routePageCount.set(page.routeType, (routePageCount.get(page.routeType) ?? 0) + 1);
-  const judged = pages.map((page) => (routePageCount.get(page.routeType) ?? 0) >= MIN_JUDGED_PAGES);
+  // "Loaded on all N pages" (first-party files and vendors) is judged across the run: it needs MIN_JUDGED_PAGES scanned pages in
+  // all, whatever their route types. (The per-route rule is for "did not run during load", see neverRunFindings.)
+  const runJudged = pages.length >= MIN_JUDGED_PAGES;
+  const judged = pages.map(() => runJudged);
   const everywhere = unusedEverywhere(
     pages.flatMap((page, i) => (judged[i] ? [{ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) }] : [])),
   );

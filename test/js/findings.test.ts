@@ -69,6 +69,22 @@ describe("on-every-page wording needs two pages", () => {
   });
 });
 
+describe("loaded on every page: two pages of the run, across route types", () => {
+  it("judges a file on every page when the run has two pages, even of two route types", async () => {
+    const shared = chunk({ url: `${SITE}/app.js`, usedBytes: 10, totalBytes: 1000, transferBytes: 800 });
+    const result = await jsCssFindings([page(`${SITE}/`, "home", [shared]), page(`${SITE}/shop`, "shop", [shared])]);
+    for (const { findings } of result) {
+      expect(findings.find((f) => f.id.includes(":unused:"))?.title).toContain("is loaded on all 2 pages");
+    }
+  });
+
+  it("does not judge it on a single-page run", async () => {
+    const shared = chunk({ url: `${SITE}/app.js`, usedBytes: 10, totalBytes: 1000, transferBytes: 800 });
+    const [only] = await jsCssFindings([page(`${SITE}/`, "home", [shared])]);
+    expect(only.findings.filter((f) => f.id.includes(":unused:"))).toEqual([]);
+  });
+});
+
 describe("the basis of a file's bytes", () => {
   it("labels a file's size in the details as decoded (the captured text), and its saving as transfer", async () => {
     const css = chunk({ url: `${SITE}/site.css`, kind: "css", totalBytes: 20000, usedBytes: 10000, transferBytes: 9000 });
