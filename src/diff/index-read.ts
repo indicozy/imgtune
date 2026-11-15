@@ -148,7 +148,7 @@ export function projectFileOf(raw: string, projectDir: string | undefined): stri
  * map to read for these, so the URL itself is the source. Undefined for another origin, a virtual or dependency module, or a file
  * that is not source.
  */
-export function moduleFileOf(url: string, origin: string, projectDir?: string): string | undefined {
+export function moduleFileOf(url: string, origin: string, projectDir?: string, exists?: (rel: string) => boolean): string | undefined {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -165,14 +165,23 @@ export function moduleFileOf(url: string, origin: string, projectDir?: string): 
   // A file outside the app folder is served at /@fs/<absolute path>: its path from the app folder (it may climb to the repository).
   if (path.startsWith("/@fs/")) return projectDir === undefined ? undefined : fromAbsolute(path.slice("/@fs".length), projectDir);
   if (!path.startsWith("/") || /^\/(?:@|__|node_modules\/|_next\/|_astro\/)/.test(path)) return undefined;
-  return projectSourcePath(path.slice(1));
+  if (exists === undefined) return projectSourcePath(path.slice(1));
+  // With the disk to check: the URL's path, or Nuxt's /_nuxt/ path under app/ (or src/), that is a file of the project. A folder
+  // a tool generates (a dot folder such as .nuxt/) is not a source.
+  const rel = path.slice(1).replace(/^_nuxt\//, "");
+  if (rel.split("/").some((part) => part.startsWith("."))) return undefined;
+  for (const candidate of [rel, `app/${rel}`, `src/${rel}`]) {
+    if (exists(candidate)) return projectSourcePath(candidate);
+  }
+  return undefined;
 }
 
 /** A source file's name from an absolute path, relative to the app folder (it may start with "../" for a file beside it). */
 function fromAbsolute(absolute: string, projectDir: string): string | undefined {
   if (!absolute.startsWith("/") || absolute.includes("/node_modules/") || !SOURCE_NAME.test(absolute)) return undefined;
   const rel = posix.relative(projectDir, absolute);
-  return rel === "" || rel.includes("node_modules") ? undefined : rel;
+  if (rel === "" || rel.includes("node_modules") || rel.split("/").some((part) => part.startsWith(".") && part !== "..")) return undefined;
+  return rel;
 }
 
 /** The file names a bundle's map may name: scripts, styles and component formats. */
@@ -224,6 +233,7 @@ export async function ownerFilesOf(
   loadMap: (chunk: string) => Promise<SourceMapData | undefined>,
   projectDir?: string,
   origin?: string,
+  exists?: (rel: string) => boolean,
 ): Promise<string[]> {
   const out = new Set<string>();
   for (const owner of read.owners) {
@@ -234,7 +244,7 @@ export async function ownerFilesOf(
     }
     if (origin === undefined) continue;
     for (const frame of owner.frames) {
-      const file = moduleFileOf(frame.url, origin, projectDir);
+      const file = moduleFileOf(frame.url, origin, projectDir, exists);
       if (file !== undefined) {
         out.add(file);
         break;
@@ -277,9 +287,9 @@ export async function dependencyNamesOf(root: string): Promise<Set<string>> {
 export async function chunkFilesOf(
   chunks: string[],
   loadMap: (chunk: string) => Promise<SourceMapData | undefined>,
-  options: { origin?: string; projectDir?: string; dependencies?: ReadonlySet<string> } = {},
+  options: { origin?: string; projectDir?: string; dependencies?: ReadonlySet<string>; exists?: (rel: string) => boolean } = {},
 ): Promise<{ files: string[]; mapped: number }> {
-  const { origin, projectDir, dependencies = new Set<string>() } = options;
+  const { origin, projectDir, dependencies = new Set<string>(), exists } = options;
   const out = new Set<string>();
   let mapped = 0;
   for (const chunk of chunks) {
@@ -287,7 +297,7 @@ export async function chunkFilesOf(
     if (map === undefined) {
       // A dev server's module with no map is its own source: its URL is its path (see moduleFileOf). A module with a map is named by
       // the map, which is the authority: a dev server may serve a directory under a prefix (Nuxt's /_nuxt/ for app/).
-      const module = origin === undefined ? undefined : moduleFileOf(chunk, origin, projectDir);
+      const module = origin === undefined ? undefined : moduleFileOf(chunk, origin, projectDir, exists);
       if (module !== undefined) out.add(module);
       continue;
     }

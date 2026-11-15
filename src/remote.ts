@@ -2,6 +2,7 @@
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Page, Response as BrowserResponse } from "playwright";
 import { launchChromium } from "./browser.js";
@@ -4349,8 +4350,10 @@ async function indexedOf(ctx: AnalysisContext, observations: ViewportObservation
     // Files are named from the app folder (projectDir, where the scan runs): the index writer joins the app folder's place in the repository.
     const origin = new URL(ctx.pageUrl).origin;
     const dir = ctx.projectDir;
-    const ownerFiles = await ownerFilesOf({ owners: [...owners.values()], files: [...files], chunks: [], elements: 0 }, loadMap, dir, origin);
-    const chunks = await chunkFilesOf([...chunkUrls], loadMap, { origin, projectDir: dir, dependencies: dir === undefined ? new Set() : await dependencyNamesOf(dir) });
+    // A module URL with no map is a project file only when it exists in the project folder (see moduleFileOf).
+    const exists = dir === undefined ? undefined : (rel: string) => existsSync(join(dir, rel));
+    const ownerFiles = await ownerFilesOf({ owners: [...owners.values()], files: [...files], chunks: [], elements: 0 }, loadMap, dir, origin, exists);
+    const chunks = await chunkFilesOf([...chunkUrls], loadMap, { origin, projectDir: dir, exists, dependencies: dir === undefined ? new Set() : await dependencyNamesOf(dir) });
     return {
       owners: ownerFiles,
       chunks: chunks.files,

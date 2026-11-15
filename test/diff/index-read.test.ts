@@ -153,6 +153,15 @@ describe("dev module URLs (Vite, Astro dev: no source map is served)", () => {
     expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/Button.tsx?t=1`, ORIGIN, "/home/x/repo/app")).toBe("../packages/ui/Button.tsx");
     expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/node_modules/a.tsx`, ORIGIN, "/home/x/repo/app")).toBeUndefined();
     expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/Button.tsx`, ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/app/.nuxt/nuxt-fonts-global.css`, ORIGIN, "/home/x/repo/app")).toBeUndefined();
+  });
+
+  it("a module URL without a map is looked for on disk: a /_nuxt/ path is an app/ file, a generated folder is not a source", () => {
+    const onDisk = new Set(["app/pages/blog/[slug].vue", "app/components/x.vue"]);
+    const exists = (rel: string) => onDisk.has(rel);
+    expect(moduleFileOf(`${ORIGIN}/_nuxt/pages/blog/[slug].vue`, ORIGIN, "/home/x/repo/app", exists)).toBe("app/pages/blog/[slug].vue");
+    expect(moduleFileOf(`${ORIGIN}/_nuxt/plugins/missing.ts`, ORIGIN, "/home/x/repo/app", exists)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/.nuxt/nuxt-fonts-global.css`, ORIGIN, "/home/x/repo/app", () => true)).toBeUndefined();
   });
 
   it("resolves a source named relative to its map's URL, the way Vite writes module maps", () => {
