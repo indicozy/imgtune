@@ -252,6 +252,7 @@ Options:
   --since <ref>                   diff check: scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
   --changed-files <file|->        diff check: the change as a unified diff or a path list, from a file or "-" (instead of --since)
   --base-scan <dir>               diff check: an earlier check or audit folder, the base of the comparison
+  --index <file|auto>             diff check: the dev-server index the pick reads (default auto: the base commit's, or its nearest ancestor's); a bare --index on a full run writes .imgtune/index/<commit>.json
   --base-url <url>                diff check: scan the same pages on this base origin, for the base
   --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
   --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
@@ -300,6 +301,7 @@ Options:
   --since <ref>                   diff check: scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
   --changed-files <file|->        diff check: the change as a unified diff or a path list, from a file or "-" (instead of --since)
   --base-scan <dir>               diff check: an earlier check or audit folder, the base of the comparison
+  --index <file|auto>             diff check: the dev-server index the pick reads (default auto: the base commit's, or its nearest ancestor's); a bare --index on a full run writes .imgtune/index/<commit>.json
   --base-url <url>                diff check: scan the same pages on this base origin, for the base
   --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
   --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
