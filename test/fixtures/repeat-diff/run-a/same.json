@@ -1,0 +1,19 @@
+{
+  "url": "http://h/same/",
+  "host": "h",
+  "status": "ok",
+  "imgtuneVersion": "0.4.0-fixture",
+  "scannedAt": "2026-11-15T00:00:00.000Z",
+  "metric": "ssimulacra2",
+  "delta": 4,
+  "viewports": ["desktop"],
+  "page": { "meanImageBytes": 1000, "exactPct": 10, "exactEstPct": 30, "fixablePct": 30, "sharpnessKB": 0, "aggressiveExactEstPct": 30 },
+  "images": [{"id":"1","page":"x","locator":{},"tunable":{"width":true,"quality":true},"current":{"src":"/hero.jpg","srcsetCandidates":[]}}],
+  "groups": [],
+  "counts": { "images": 1, "qualityNA": 0, "skipped": 0, "blockedRequests": 0, "byLoader": {} },
+  "nextjs": false,
+  "perViewport": {},
+  "videos": [{"id":"v1","page":"http://h/same/","src":"http://h/same/clip.mp4","bytes":{"perView":800,"perPlay":800,"perViewBasis":"full-file","browserDependent":false},"steps":{"audio":0,"resolution":400,"codec":0,"quality":0},"estimate":{}}],
+  "resources": [{"id":"font:1","kind":"font","url":"http://h/same/font.woff","bytes":5000,"savedBytes":250,"estimate":true,"title":"font","fix":[]}],
+  "complete": true
+}

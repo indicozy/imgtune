@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- A media search cut short by the time limit gives no quality result. When the deadline or a timeout ends a video or GIF
+  search, the asset now reports `notEncoded: "time-limit"` with the cheap hints, and never a partial best quality. Before, a
+  search cut short after a quality passed kept that quality, so one run could report a cheaper file than a run with more
+  time. Such a result is not cached, so a later run with more time searches again.
+- The result cache version is 4 (was 3), so entries written before are not read again. The `timeLimited` mark that a
+  partial search carried is removed from the results; the cache version bump is what keeps old entries that carry it out.
+- The per-asset cap of the media phase is 180 s (was 60 s). A video or GIF that needed more than a minute was cut short, so
+  repeated scans of the same page gave different results. With the longer cap they give the same one; the phase time limit
+  still caps the total.
+- A third-party resource that starts more than 2 s after the page's load event is a lead: its saving is shown but not
+  claimed in the totals. A first-party one keeps its claim and is marked `details.late`. The scan's network-idle wait is
+  not recorded, so the window is fixed.
+- A viewport's instances of a page follow document order. A repeated image URL is still measured at its widest element
+  (its slot sets the size advice), ties to the first in document order.
+- The page JSON has `imageUrlSetHash`: the sha256 of its sorted, unique image URLs (query included) over all viewports.
+  `repeat-diff` flags a page-variant by it when both runs have it.
+- `scripts/repeat-diff.mjs <runA> <runB> [--json]` compares two scan folders of the same URLs: the wasted total per page (image
+  exact + est., video saveable, resources) in each run, the differences, the pages whose image URLs differ (page-variant), and
+  the 90th percentile of the difference. It measures how repeatable a scan is.
+
 ## 0.3.0 (date TBD)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

@@ -34,7 +34,7 @@ import { IMGTUNE_VERSION } from "./version.js";
 /** The note printed once when ffmpeg is missing: what installing it adds. */
 export const MEDIA_NOTE = "install ffmpeg for verified video and GIF hints";
 /** Longest a single asset may take, in ms; the phase's own time limit caps it further. */
-const ASSET_CAP_MS = 60_000;
+const ASSET_CAP_MS = 180_000;
 /** Time allowed for the Range probe of a video URL, in ms. */
 const RANGE_TIMEOUT_MS = 15_000;
 /** Time allowed for ffprobe of one file, in ms. */
@@ -483,9 +483,8 @@ async function runJobs(
         signal: opts.signal,
       });
       // A search cut short by its deadline is not cached: a later run with more time may find a cheaper passing quality.
-      if (outcome.ok) {
-        if (outcome.best.timeLimited !== true) await opts.cache?.putJson(cacheKey, { ok: true, best: outcome.best } satisfies CachedOutcome);
-      } else if (outcome.reason === "no-passing-quality") await opts.cache?.putJson(cacheKey, { ok: false, reason: "no-passing-quality" } satisfies CachedOutcome);
+      if (outcome.ok) await opts.cache?.putJson(cacheKey, { ok: true, best: outcome.best } satisfies CachedOutcome);
+      else if (outcome.reason === "no-passing-quality") await opts.cache?.putJson(cacheKey, { ok: false, reason: "no-passing-quality" } satisfies CachedOutcome);
     }
     if (outcome.ok) candidates.push(outcome.best);
     else {

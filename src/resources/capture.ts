@@ -35,6 +35,7 @@ export function anyAnalyzerWants(record: ResourceRecord): boolean {
 export function resourceRecordOf(response: Response, pageUrl: string, viewport: string, contentType: string | undefined): ResourceRecord {
   const headers = response.headers();
   const declared = Number(headers["content-length"]);
+  const started = startedAtOf(response);
   return {
     url: response.url(),
     pageUrl,
@@ -45,7 +46,18 @@ export function resourceRecordOf(response: Response, pageUrl: string, viewport: 
     bytes: Number.isFinite(declared) && declared >= 0 ? declared : 0,
     status: response.status(),
     thirdParty: !isFirstParty(pageUrl, response.url()),
+    ...(started !== undefined ? { startedAt: started } : {}),
   };
+}
+
+/** The request's start in epoch ms from the browser's timing, or undefined when it gives none (a missing or zero start). */
+function startedAtOf(response: Response): number | undefined {
+  try {
+    const started = response.request().timing().startTime;
+    return Number.isFinite(started) && started > 0 ? started : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

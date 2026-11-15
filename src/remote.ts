@@ -23,6 +23,7 @@ import { sameSite } from "./site.js";
 import { confirmMatch, matchLocalQuality, type SizeAt } from "./calibrate.js";
 import { DEFAULT_THIRD_PARTY, isThirdPartyBlocked, parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import { DEFAULT_VIEWPORTS } from "./config.js";
+import { createHash } from "node:crypto";
 import { encode, encodedBytes, ENCODE_THREADS, ENCODER_ID, FAST_AVIF_EFFORT, type EncoderProfile } from "./encode.js";
 import { adapterFor, formatAutoOf, originalOf, type QualityParam } from "./loaders.js";
 import type { LayoutChainData, LayoutNode } from "./layout.js";
@@ -299,6 +300,16 @@ export function netSavings(served: number, rightBytes: number, ratio: number): {
   return { exact, est: Math.max(0, total - exact), total };
 }
 
+/**
+ * The sha256 (hex) of a page's image URLs, query included: the sorted, unique currentSrc of every image element of every
+ * viewport. Two runs that load the same images have the same hash, so a repeat comparison can flag a page whose images
+ * differ (a page variant) without reading the image list. An empty page hashes the empty string.
+ */
+export function imageUrlSetHashOf(observations: { images: { currentSrc: string }[] }[]): string {
+  const urls = [...new Set(observations.flatMap((o) => o.images.map((img) => img.currentSrc)).filter((url) => url !== ""))].sort();
+  return createHash("sha256").update(urls.join("\n")).digest("hex");
+}
+
 /** Representative order: the wider element, then one with a srcset (it alone has a right candidate), then the first. */
 function beats(a: { index: number; width: number; srcset: boolean }, b: { index: number; width: number; srcset: boolean }): boolean {
   if (a.width !== b.width) return a.width > b.width;
@@ -309,7 +320,8 @@ function beats(a: { index: number; width: number; srcset: boolean }, b: { index:
 /**
  * The elements of one viewport that repeat a URL already shown by another element (carousel clones, for one). Each URL
  * is downloaded once, so only one element per URL is measured: the one with the largest rendered width (its slot needs
- * the most), ties to the first in document order. Returns element index -> the index of the element measured instead.
+ * the most), ties to the first in document order. The order of `images` does not matter: the rule is a total order on
+ * the element index. Returns element index -> the index of the element measured instead.
  */
 export function duplicatesOf(
   images: { index: number; currentSrc: string; renderedWidth: number; srcset?: string }[],
@@ -1308,6 +1320,8 @@ export interface ViewportObservation {
   responses: Map<string, ResponseRecord>;
   /** Every other response of the page view (not media, not a light read): the resource analyzers' input (see resources/). */
   resources?: ResourceRecord[];
+  /** The page's load event in epoch ms, with the resources (see resources/phase.ts LATE_AFTER_LOAD_MS). Absent in a light read. */
+  loadedAt?: number;
   /** What the page shows, read once after the scroll (see resources/capture.ts). Absent in a light read. */
   pageContext?: PageContextData;
 }
@@ -2461,6 +2475,8 @@ async function readGroup(
       await cdp.send("Network.enable");
       const resizeState: { userAgent?: string } = { userAgent: first.userAgent };
       let loaded: { response: BrowserResponse | null; loadTimedOut: boolean } | undefined;
+      // The page's load event, in epoch ms: the resource records are late when they start well after it (see LATE_AFTER_LOAD_MS).
+      let loadedAt: number | undefined;
       for (const [step, viewport] of viewports.entries()) {
         const blockedBefore = blockedRequests;
         const thirdBefore = thirdPartyBlocked;
@@ -2469,6 +2485,7 @@ async function readGroup(
         try {
           if (step === 0) {
             loaded = await measure(`page load ${viewport.name}`, () => gotoParsed(page, pageUrl, loadCapMs));
+            loadedAt = Date.now();
           } else {
             await measure(`resize ${viewport.name}`, () => resizeTo(cdp as CDPSession, page, viewport, resizeState));
           }
@@ -2544,7 +2561,7 @@ async function readGroup(
               stylesheetsLoaded: loadedSheets.size,
               responses,
               ...(captureResources && !light
-                ? { resources: [...others.values()].map((record) => ({ ...record, viewport: viewport.name })), ...(pageContext !== undefined ? { pageContext } : {}) }
+                ? { resources: [...others.values()].map((record) => ({ ...record, viewport: viewport.name })), ...(pageContext !== undefined ? { pageContext } : {}), ...(loadedAt !== undefined ? { loadedAt } : {}) }
                 : {}),
             },
           });
@@ -3407,6 +3424,8 @@ export interface PageResult {
   locate?: LocateSummary;
   /** Requests to other sites the browser was stopped from making, over the page's viewports (0 unless --block-third-party). */
   thirdPartyBlocked?: number;
+  /** sha256 of the sorted, unique image URLs (query included) over all viewports (see imageUrlSetHashOf). */
+  imageUrlSetHash?: string;
 }
 
 /** What a page's output depends on: the scan options and the imgtune version. */
@@ -3647,7 +3666,8 @@ export async function analysePage(
   const instances: Instance[] = [];
   for (const obs of observations) {
     const duplicates = duplicatesOf(obs.images);
-    for (const img of obs.images) {
+    // The instances of a viewport follow document order, not the order the browser's reads listed them in.
+    for (const img of [...obs.images].sort((a, b) => a.index - b.index)) {
       const rep = duplicates.get(img.index);
       if (rep === undefined) {
         instances.push(await baseline(ctx, obs, img));
@@ -3815,6 +3835,7 @@ export async function analysePage(
     ...(revealCappedOf(input) > 0 ? { revealCapped: revealCappedOf(input) } : {}),
     ...(bgInstances.length > 0 ? { backgrounds: backgroundPage(bgInstances, observations.length, backgroundRecords) } : {}),
     ...(ctx.harness === true ? { harness: true as const } : {}),
+    imageUrlSetHash: imageUrlSetHashOf(observations),
   };
 }
 
@@ -4138,7 +4159,7 @@ async function resourcesOf(ctx: Omit<AnalysisContext, "store">, observations: Vi
   try {
     return await measure("resources", () =>
       analyzeResources(
-        observations.map((o) => ({ viewport: o.viewport, resources: o.resources, pageContext: o.pageContext })),
+        observations.map((o) => ({ viewport: o.viewport, resources: o.resources, pageContext: o.pageContext, loadedAt: o.loadedAt })),
         ctx.pageUrl,
         { cache: ctx.deps.cache, fetcher: ctx.fetcher, allowPrivate: ctx.allowPrivate, thirdParty: ctx.thirdParty, run: ctx.deps.resourceRun },
       ),

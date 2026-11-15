@@ -1,0 +1,18 @@
+{
+  "url": "http://h/variant/",
+  "host": "h",
+  "status": "ok",
+  "imgtuneVersion": "0.4.0-fixture",
+  "scannedAt": "2026-11-15T00:00:00.000Z",
+  "metric": "ssimulacra2",
+  "delta": 4,
+  "viewports": ["desktop"],
+  "page": { "meanImageBytes": 1000, "exactPct": 10, "exactEstPct": 40, "fixablePct": 30, "sharpnessKB": 0, "aggressiveExactEstPct": 40 },
+  "images": [{"id":"1","page":"x","locator":{},"tunable":{"width":true,"quality":true},"current":{"src":"/a.jpg","srcsetCandidates":[]}},{"id":"2","page":"x","locator":{},"tunable":{"width":true,"quality":true},"current":{"src":"/c.jpg","srcsetCandidates":[]}}],
+  "groups": [],
+  "counts": { "images": 1, "qualityNA": 0, "skipped": 0, "blockedRequests": 0, "byLoader": {} },
+  "nextjs": false,
+  "perViewport": {},
+  
+  "complete": true
+}

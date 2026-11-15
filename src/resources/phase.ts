@@ -23,23 +23,48 @@ const WEAK_KINDS: ReadonlySet<ResourceKind> = new Set<ResourceKind>(["svg", "lot
  * finding (the vendor fixes it), and a small saving of a weak-for-cost kind is a lead. The title gets the prefix, the
  * details the flags. Applied once per finding, when it enters the page's findings.
  */
-export function labelFinding(finding: ResourceFinding, pageUrl: string): ResourceFinding {
+export function labelFinding(finding: ResourceFinding, pageUrl: string, late = false): ResourceFinding {
   const thirdParty = finding.url !== "" && !isFirstParty(pageUrl, finding.url);
-  const lead = WEAK_KINDS.has(finding.kind) && finding.savedBytes > 0 && finding.savedBytes < LEAD_BYTES;
-  if (!thirdParty && !lead) return finding;
+  // A late third-party saving is a lead: the same tier and totals as a small weak-kind saving.
+  const lead = (WEAK_KINDS.has(finding.kind) && finding.savedBytes > 0 && finding.savedBytes < LEAD_BYTES) || (late && thirdParty && finding.savedBytes > 0);
+  const lateFirst = late && !thirdParty;
+  if (!thirdParty && !lead && !lateFirst) return finding;
   const prefix = `${thirdParty ? "third-party (ask the vendor): " : ""}${lead ? "lead: " : ""}`;
   return {
     ...finding,
     title: `${prefix}${finding.title}`,
-    details: { ...finding.details, ...(thirdParty ? { thirdParty: true } : {}), ...(lead ? { lead: true } : {}) },
+    details: { ...finding.details, ...(thirdParty ? { thirdParty: true } : {}), ...(lead ? { lead: true } : {}), ...(lateFirst ? { late: true } : {}) },
   };
 }
 
-/** One page view as the phase reads it: the viewport, the captured resources and the page context. */
+/** One page view as the phase reads it: the viewport, the captured resources, the page context and the page's load time. */
 export interface ResourceView {
   viewport: Viewport;
   resources?: ResourceRecord[];
   pageContext?: PageContextData;
+  /** The page's load event, in epoch ms (see ResourceRecord.startedAt). Absent: no response is late. */
+  loadedAt?: number;
+}
+
+/**
+ * A response that starts more than this many ms after the page's load event is late: the scan's network-idle wait is not
+ * recorded, so the window is fixed. A third-party late response is a lead (its saving is not claimed); a first-party one
+ * keeps its claim and is marked details.late. A URL is late when every timed response of it starts late.
+ */
+export const LATE_AFTER_LOAD_MS = 2000;
+
+/** The URLs whose every timed response, in every view, starts late (see LATE_AFTER_LOAD_MS). */
+export function lateUrlsOf(views: ResourceView[]): Set<string> {
+  const allLate = new Map<string, boolean>();
+  for (const view of views) {
+    if (view.loadedAt === undefined) continue;
+    for (const r of view.resources ?? []) {
+      if (r.startedAt === undefined) continue;
+      const late = r.startedAt - view.loadedAt > LATE_AFTER_LOAD_MS;
+      allLate.set(r.url, (allLate.get(r.url) ?? true) && late);
+    }
+  }
+  return new Set([...allLate].filter(([, late]) => late).map(([url]) => url));
 }
 
 /**
@@ -89,6 +114,7 @@ export function analyzeResources(views: ResourceView[], pageUrl: string, deps: R
 /** The phase over the given analyzers: the same merge for any list (the tests run one analyzer through it). */
 export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: ResourceView[], pageUrl: string, deps: ResourceDeps): Promise<ResourceFinding[]> {
   const run = deps.run ?? newResourceRun();
+  const late = lateUrlsOf(views);
   return withResourceScope(deps.cache, async () => {
     // Icons are fetched once per run (a favicon is shared by the pages of a site), and the fetches of a view run at once.
     const fetchIcon = (url: string): Promise<Buffer | undefined> => {
@@ -183,7 +209,7 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
         }
         for (const finding of found) {
           const prev = byId.get(finding.id);
-          if (prev === undefined || finding.bytes > prev.bytes) byId.set(finding.id, labelFinding(finding, pageUrl));
+          if (prev === undefined || finding.bytes > prev.bytes) byId.set(finding.id, labelFinding(finding, pageUrl, late.has(finding.url)));
           const seen = foundIn.get(finding.id) ?? new Set<string>();
           seen.add(view.viewport.name);
           foundIn.set(finding.id, seen);
