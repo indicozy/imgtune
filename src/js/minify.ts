@@ -1,0 +1,205 @@
+// Unminified JS and CSS: a cheap pre-filter (looksUnminified), a size estimate of the minified text (minifiedSize), and the
+// verdict that decides whether a file is reported (minifyVerdict). esbuild is not a dependency of this package and is not in
+// its lockfile, so the size is the built-in estimate: comments and whitespace are removed, and nothing is renamed or
+// dropped. That under-counts what a real minifier saves, so the estimate is a floor, and the finding is marked as one.
+// Pure apart from the async signature, which a measured minifier would need.
+
+/** A file smaller than this is never reported: the saving is too small to act on. */
+export const MINIFY_MIN_BYTES = 5 * 1024;
+/** A file is reported only when minifying saves at least this share of its bytes. */
+export const MINIFY_MIN_SAVING = 0.2;
+/** Thresholds of looksUnminified: a file under AVG_LINE characters per line, over WHITESPACE of whitespace, or over COMMENT
+ * of comments, is unminified. These are a pre-filter, not a verdict: the measured saving decides the finding. */
+export const UNMINIFIED = { averageLine: 100, whitespace: 0.2, comments: 0.02 } as const;
+
+const COMMENT = /\/\*[\s\S]*?\*\/|(?<![:"'\\\w])\/\/[^\n]*/g;
+
+/**
+ * Whether a file looks unminified: its average line is under UNMINIFIED.averageLine characters, or more than
+ * UNMINIFIED.whitespace of it is whitespace, or more than UNMINIFIED.comments of it is comment text. A minified bundle is one
+ * long line with little whitespace and no comments; a source file fails the first or second test. Comments are found with a
+ * pattern, so a comment-like text in a string may count too; that only ever makes the pre-filter run the measurement.
+ */
+export function looksUnminified(text: string): boolean {
+  if (text.length === 0) return false;
+  const lines = text.split("\n").length;
+  if (text.length / lines < UNMINIFIED.averageLine) return true;
+  let whitespace = 0;
+  for (let i = 0; i < text.length; i++) if (/\s/.test(text[i])) whitespace++;
+  if (whitespace / text.length > UNMINIFIED.whitespace) return true;
+  let comments = 0;
+  for (const match of text.matchAll(COMMENT)) comments += match[0].length;
+  return comments / text.length > UNMINIFIED.comments;
+}
+
+/** Identifiers after which a slash starts a regex literal, not a division. */
+const REGEX_AFTER = new Set(["return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw", "case", "do", "else", "yield", "await"]);
+const WORD_RUN = /[A-Za-z0-9_$\u0080-￿]+/y;
+
+/** The index just past a quoted string starting at `start`; an unterminated string ends at its line. */
+function stringEnd(text: string, start: number): number {
+  const quote = text[start];
+  for (let k = start + 1; k < text.length; k++) {
+    const c = text[k];
+    if (c === "\\") k++;
+    else if (c === quote) return k + 1;
+    else if (c === "\n") return k;
+  }
+  return text.length;
+}
+
+/**
+ * The index just past a template literal starting at `start`. A `${` expression is copied as it is, nested strings and
+ * templates included, so a comment inside it is kept (the estimate keeps bytes it is not sure of).
+ */
+function templateEnd(text: string, start: number): number {
+  for (let k = start + 1; k < text.length; k++) {
+    const c = text[k];
+    if (c === "\\") k++;
+    else if (c === "`") return k + 1;
+    else if (c === "$" && text[k + 1] === "{") {
+      k = expressionEnd(text, k + 2) - 1;
+    }
+  }
+  return text.length;
+}
+
+/** The index just past the `}` that closes a template expression, whose body starts at `start`. */
+function expressionEnd(text: string, start: number): number {
+  let depth = 1;
+  for (let k = start; k < text.length; k++) {
+    const c = text[k];
+    if (c === "'" || c === '"') k = stringEnd(text, k) - 1;
+    else if (c === "`") k = templateEnd(text, k) - 1;
+    else if (c === "{") depth++;
+    else if (c === "}") {
+      depth--;
+      if (depth === 0) return k + 1;
+    }
+  }
+  return text.length;
+}
+
+/**
+ * The end of a regex literal starting at `start` (a slash), or -1 when it does not close on its line (then the slash is a
+ * division after all). A slash inside a [class] does not close the literal.
+ */
+function regexEnd(text: string, start: number): number {
+  let inClass = false;
+  for (let k = start + 1; k < text.length; k++) {
+    const c = text[k];
+    if (c === "\n" || c === "\r") return -1;
+    if (c === "\\") k++;
+    else if (inClass) {
+      if (c === "]") inClass = false;
+    } else if (c === "[") inClass = true;
+    else if (c === "/") {
+      let end = k + 1;
+      while (end < text.length && /[A-Za-z]/.test(text[end])) end++;
+      return end;
+    }
+  }
+  return -1;
+}
+
+/**
+ * The text with comments removed (a /*! banner is kept) and each run of whitespace outside strings, template literals and regex
+ * literals reduced to one space; the ends are trimmed. A slash is read as a regex when the text before it does not end in a
+ * value: when unsure it is a regex, since a regex is copied whole and that keeps bytes. CSS has no // comments and no regexes.
+ */
+function stripCode(text: string, kind: "js" | "css"): string {
+  const out: string[] = [];
+  let space = false;
+  let prev = "";
+  let word = "";
+  const put = (chunk: string): void => {
+    if (space && out.length > 0) out.push(" ");
+    space = false;
+    out.push(chunk);
+    prev = chunk[chunk.length - 1];
+    const tail = /[A-Za-z0-9_$\u0080-￿]+$/.exec(chunk);
+    word = tail !== null && tail.index + tail[0].length === chunk.length ? tail[0] : "";
+  };
+  const regexAllowed = (): boolean => {
+    if (prev === "") return true;
+    if (word !== "") return REGEX_AFTER.has(word);
+    return prev !== ")" && prev !== "]";
+  };
+
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === " " || c === "\n" || c === "\t" || c === "\r" || c === "\f" || c === "\v") {
+      space = true;
+      i++;
+    } else if (kind === "js" && c === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i);
+      space = true;
+      i = end < 0 ? text.length : end;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end < 0) {
+        put(text.slice(i));
+        break;
+      }
+      if (text[i + 2] === "!") put(text.slice(i, end + 2));
+      else space = true;
+      i = end + 2;
+    } else if (kind === "js" && c === "/" && regexAllowed()) {
+      const end = regexEnd(text, i);
+      if (end > 0) {
+        put(text.slice(i, end));
+        i = end;
+      } else {
+        put(c);
+        i++;
+      }
+    } else if (c === "'" || c === '"') {
+      const end = stringEnd(text, i);
+      put(text.slice(i, end));
+      i = end;
+    } else if (kind === "js" && c === "`") {
+      const end = templateEnd(text, i);
+      put(text.slice(i, end));
+      i = end;
+    } else if (/[A-Za-z0-9_$\u0080-￿]/.test(c)) {
+      WORD_RUN.lastIndex = i;
+      const run = WORD_RUN.exec(text);
+      const end = run !== null ? i + run[0].length : i + 1;
+      put(text.slice(i, end));
+      i = end;
+    } else {
+      put(c);
+      i++;
+    }
+  }
+  return out.join("");
+}
+
+/**
+ * The size, in UTF-8 bytes, of the text once comments are removed and whitespace is collapsed (an estimate of a minified
+ * file; see the module comment). Undefined for an empty file. Async so a measured minifier can replace the estimate without a
+ * caller change.
+ */
+export async function minifiedSize(text: string, kind: "js" | "css"): Promise<number | undefined> {
+  if (text.length === 0) return undefined;
+  return Buffer.byteLength(stripCode(text, kind), "utf8");
+}
+
+/** Whether a file of `bytes` that minifies to `minifiedBytes` is worth reporting: at least 5 KB, and saving at least 20%. */
+export function minifyWorthReporting(bytes: number, minifiedBytes: number): boolean {
+  if (bytes < MINIFY_MIN_BYTES) return false;
+  return (bytes - minifiedBytes) / bytes >= MINIFY_MIN_SAVING;
+}
+
+/**
+ * The minify verdict for one file, or undefined when it is not reported: the file must look unminified (looksUnminified), be
+ * big enough and save enough (minifyWorthReporting). The saving is the estimate (see the module comment).
+ */
+export async function minifyVerdict(text: string, kind: "js" | "css"): Promise<{ bytes: number; minifiedBytes: number; savedShare: number } | undefined> {
+  const bytes = Buffer.byteLength(text, "utf8");
+  if (bytes < MINIFY_MIN_BYTES || !looksUnminified(text)) return undefined;
+  const minifiedBytes = await minifiedSize(text, kind);
+  if (minifiedBytes === undefined || !minifyWorthReporting(bytes, minifiedBytes)) return undefined;
+  return { bytes, minifiedBytes, savedShare: (bytes - minifiedBytes) / bytes };
+}
