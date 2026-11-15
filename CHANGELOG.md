@@ -6,6 +6,8 @@
   search, the asset now reports `notEncoded: "time-limit"` with the cheap hints, and never a partial best quality. Before, a
   search cut short after a quality passed kept that quality, so one run could report a cheaper file than a run with more
   time. Such a result is not cached, so a later run with more time searches again.
+- The result cache version is 4 (was 3), so entries written before are not read again. The `timeLimited` mark that a
+  partial search carried is removed from the results; the cache version bump is what keeps old entries that carry it out.
 - The per-asset cap of the media phase is 180 s (was 60 s). A video or GIF that needed more than a minute was cut short, so
   repeated scans of the same page gave different results. With the longer cap they give the same one; the phase time limit
   still caps the total.
