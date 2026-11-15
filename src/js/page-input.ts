@@ -9,7 +9,7 @@ import type { ResourceRecord } from "../resources/types.js";
 import { attributeUnused, type ModuleUnused } from "./attribute.js";
 import type { CoverageRead } from "./capture.js";
 import { coverageByFile } from "./coverage.js";
-import type { ChunkInput, PageJsCss } from "./findings.js";
+import { DEV_SERVER_URL, type ChunkInput, type PageJsCss } from "./findings.js";
 import { minifyVerdict } from "./minify.js";
 import { vendorOf } from "./vendors.js";
 
@@ -116,5 +116,7 @@ export async function pageJsCssInput(
     if (known === undefined || chunk.totalBytes > known.totalBytes) largest.set(key, chunk);
   }
   const kept = chunks.filter((chunk) => chunk.url === pageUrl || largest.get(`${chunk.kind}\n${chunk.url}`) === chunk);
-  return { pageUrl, afterScroll: true, chunks: kept, scripts };
+  // A dev server serves its own client scripts: the page is judged as one (see DEV_SERVER_URL in findings.ts).
+  const devServer = views.some((v) => (v.resources ?? []).some((r) => DEV_SERVER_URL.test(r.url)));
+  return { pageUrl, afterScroll: true, chunks: kept, scripts, devServer };
 }

@@ -105,6 +105,17 @@ describe("mergeResources", () => {
   });
 });
 
+describe("the dev-server flag of a page", () => {
+  const res = (url: string) => ({ url, pageUrl: `${SITE}/`, viewport: "d", resourceType: "script", contentType: "text/javascript", bytes: 10, status: 200, thirdParty: false });
+  it("is set when the page loads a dev-only client, and not otherwise", async () => {
+    const coverage: CoverageRead = { js: [], css: [] };
+    const dev = await pageJsCssInput(`${SITE}/`, [{ coverage, resources: [res("http://localhost:5173/@vite/client")] }], noMap, budgeted);
+    const prod = await pageJsCssInput(`${SITE}/`, [{ coverage, resources: [res(APP)] }], noMap, budgeted);
+    expect(dev?.devServer).toBe(true);
+    expect(prod?.devServer).toBe(false);
+  });
+});
+
 describe("runJsCssFindings", () => {
   const module = (total: number, unused: number) => ({ module: "pkg:chart.js", package: "chart.js", version: "4.4.0", totalBytes: total, unusedBytes: unused });
   const input = (pageUrl: string, unused: number): PageJsCssInput => ({

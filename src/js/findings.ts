@@ -53,7 +53,15 @@ export interface PageJsCss {
   chunks: ChunkInput[];
   /** Every script response of the page: its URL and its wire bytes (the largest over the viewports). The vendor lines sum these. */
   scripts?: { url: string; transferBytes: number }[];
+  /** The page was served by a dev server (its scripts include a dev-only client, see DEV_SERVER_URL). Build code is not judged there. */
+  devServer?: boolean;
 }
+
+/** A script URL only a dev server serves: the Vite client, React Refresh, the Next dev HMR and overlay. */
+export const DEV_SERVER_URL = /\/@vite\/client|\/@react-refresh|\/_next\/webpack-hmr|__nextjs_original-stack-frame|\/_next\/static\/development\//;
+/** A module path that is build or tooling code (the dev runtimes, HMR clients, the bundler runtimes): not shipped for the user. */
+export const BUILD_CODE_MODULE = /react-refresh|webpack-hmr|@vite\/client|webpack\/runtime|__webpack_require__|turbopack|__nextjs|next\/dist\/client\/dev|dev-overlay|react-dev-overlay/i;
+export const DEV_BUILD_NOTE = "dev-server build code not judged; scan a production build";
 
 export interface PageJsCssFindings {
   pageUrl: string;
@@ -170,6 +178,7 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
   for (const page of pages) {
     for (const [key, entry] of modulesOf(page)) if (entry.total > 0 && entry.unused < entry.total * (1 - NEVER_RUNS_MAX_USED)) ranSomewhere.add(key);
   }
+  let devNoted = false;
   for (const [routeType, indexes] of routes) {
     if (indexes.length < MIN_JUDGED_PAGES) {
       // One page is no basis for "never runs": one informational line for the route type, when it has JS to judge.
@@ -183,6 +192,24 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
       const entries = maps.map((map) => map.get(key));
       if (ranSomewhere.has(key)) continue;
       if (!entries.every((e) => e !== undefined && e.total > 0 && e.unused >= e.total * (1 - NEVER_RUNS_MAX_USED))) continue;
+      // Build or tooling code on a dev server is not what the user ships: no finding, and one note for the run.
+      if (indexes.every((i) => pages[i].devServer === true) && BUILD_CODE_MODULE.test(entries[0]!.module)) {
+        if (!devNoted) {
+          devNoted = true;
+          perPage[indexes[0]].push({
+            id: "js:dev-build-note",
+            kind: "js",
+            url: pages[indexes[0]].pageUrl,
+            bytes: 0,
+            savedBytes: 0,
+            estimate: false,
+            title: DEV_BUILD_NOTE,
+            fix: [],
+            details: { check: "dev-build-note" },
+          });
+        }
+        continue;
+      }
       indexes.forEach((pageIndex, j) => {
         const e = entries[j]!;
         // TODO(wiring): the file:line of the import comes from importersOf (src/diff/imports.ts) once the scan has the import

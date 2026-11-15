@@ -85,6 +85,26 @@ describe("loaded on every page: two pages of the run, across route types", () =>
   });
 });
 
+describe("build and tooling code on a dev server", () => {
+  const refresh = mod("node_modules/react-refresh/cjs/react-refresh-runtime.development.js", 500, 500, { package: "react-refresh", version: "0.14.0" });
+  const withRefresh = (value: ModuleUnused): ChunkInput => chunk({ modules: [value], hasMap: true, usedBytes: 500, totalBytes: 1000, transferBytes: 400 });
+
+  it("gives no never-runs finding for build code on a dev-server page, and one note for the run", async () => {
+    const devPage = (url: string) => ({ ...page(url, "product", [withRefresh(refresh)]), devServer: true });
+    const result = await jsCssFindings([devPage(`${SITE}/p/1`), devPage(`${SITE}/p/2`)]);
+    const all = result.flatMap((r) => r.findings);
+    expect(all.filter((f) => f.id.includes(":never:"))).toEqual([]);
+    const notes = all.filter((f) => f.title === "dev-server build code not judged; scan a production build");
+    expect(notes).toHaveLength(1);
+  });
+
+  it("keeps the never-runs finding for the same build code in a production build", async () => {
+    const prodPage = (url: string) => page(url, "product", [withRefresh(refresh)]);
+    const result = await jsCssFindings([prodPage(`${SITE}/p/1`), prodPage(`${SITE}/p/2`)]);
+    expect(result.flatMap((r) => r.findings).filter((f) => f.id.includes(":never:"))).toHaveLength(2);
+  });
+});
+
 describe("the basis of a file's bytes", () => {
   it("labels a file's size in the details as decoded (the captured text), and its saving as transfer", async () => {
     const css = chunk({ url: `${SITE}/site.css`, kind: "css", totalBytes: 20000, usedBytes: 10000, transferBytes: 9000 });
