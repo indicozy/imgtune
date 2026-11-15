@@ -37,7 +37,35 @@ export function withoutLoadingClaims(existing: ResourceFinding[], added: Resourc
  * JavaScript or CSS line never claims the bytes of an embed-no-embed finding (see withoutEmbedClaims).
  */
 export function mergeResources(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
-  return [...existing, ...withoutLoadingClaims(existing, added)].sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+  const merged = capClaimsPerFile([...existing, ...withoutLoadingClaims(existing, added)]);
+  return merged.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+}
+
+/** The priority of a claim on a file: a loading finding first, then the JavaScript and CSS lines, then the other kinds. */
+const claimRank = (f: ResourceFinding): number => (f.kind === "loading" ? 0 : isJsCss(f) ? 1 : f.kind === "font" ? 2 : f.kind === "compression" ? 4 : 3);
+
+/**
+ * One claim per byte across the kinds: the claims on one file add up to at most the file's bytes. They are taken in priority
+ * order (claimRank), each one capped at what the file has left; a claim cut to 0 keeps its finding with savedBytes 0.
+ */
+export function capClaimsPerFile(findings: ResourceFinding[]): ResourceFinding[] {
+  const byUrl = new Map<string, ResourceFinding[]>();
+  for (const f of findings) {
+    if (f.url === undefined || f.savedBytes <= 0) continue;
+    byUrl.set(f.url, [...(byUrl.get(f.url) ?? []), f]);
+  }
+  const capped = new Map<ResourceFinding, number>();
+  for (const claims of byUrl.values()) {
+    if (claims.length < 2) continue;
+    const size = Math.max(...claims.map((f) => f.bytes));
+    let left = size;
+    for (const f of [...claims].sort((a, b) => claimRank(a) - claimRank(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id))) {
+      const saved = Math.min(f.savedBytes, Math.max(0, left));
+      left -= saved;
+      if (saved < f.savedBytes) capped.set(f, saved);
+    }
+  }
+  return findings.map((f) => (capped.has(f) ? { ...f, savedBytes: capped.get(f) ?? 0 } : f));
 }
 
 /** The page inputs with their route types. The route type of a page is the run's grouping of its URL (routes.ts). */

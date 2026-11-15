@@ -80,7 +80,7 @@ describe("mergeResources", () => {
   const finding = (id: string, savedBytes: number, extra: Partial<ResourceFinding> = {}): ResourceFinding => ({
     id,
     kind: "js",
-    url: APP,
+    url: `${SITE}/${id}.js`,
     bytes: 0,
     savedBytes,
     estimate: false,
@@ -262,5 +262,18 @@ describe("the unused share is applied to the compressed size", () => {
     const input = await pageJsCssInput(`${SITE}/`, [{ coverage, resources: [{ url: APP, pageUrl: `${SITE}/`, viewport: "d", resourceType: "script", contentType: "text/javascript", bytes: served, transferBytes: served, status: 200, thirdParty: false }] }], noMap, budgeted);
     const chunk = input!.chunks[0];
     expect(chunk.transferBytes).toBeLessThan(served / 5);
+  });
+});
+
+describe("a file's claims across kinds never exceed its bytes", () => {
+  it("caps the lower-priority claims on a file at what the file has left", () => {
+    const file = `${SITE}/badge.svg`;
+    const preload: ResourceFinding = { id: "loading:preload:image:1", kind: "loading", url: file, bytes: 10804, savedBytes: 10804, estimate: false, title: "preload", fix: ["move"], details: { check: "media-preload" } };
+    const svg: ResourceFinding = { id: "svg:1", kind: "svg", url: file, bytes: 10804, savedBytes: 1673, estimate: false, title: "svgo", fix: ["minify"] };
+    const merged = mergeResources([preload], [svg]);
+    const total = merged.filter((f) => f.url === file).reduce((sum, f) => sum + f.savedBytes, 0);
+    expect(total).toBeLessThanOrEqual(10804);
+    expect(merged.find((f) => f.id === "loading:preload:image:1")?.savedBytes).toBe(10804);
+    expect(merged.find((f) => f.id === "svg:1")?.savedBytes).toBe(0);
   });
 });
