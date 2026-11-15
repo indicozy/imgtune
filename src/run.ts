@@ -208,6 +208,8 @@ interface PhaseRecord {
 
 /** A run directory's manifest (run.json). Paths are relative to the run directory; commands are relative to the cwd. */
 export interface RunManifest {
+  /** The diff check's result, when the run was a diff check (see diff/result.ts). */
+  diff?: import("./diff/result.js").DiffJson;
   tool: "imgtune";
   version: string;
   startedAt: string;

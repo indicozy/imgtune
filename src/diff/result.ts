@@ -75,6 +75,8 @@ function jsonItem(item: DiffItem): Omit<DiffItem, "detail"> {
 }
 
 /** The JSON object of a run (`diff` in run.json and in the output). */
+export type DiffJson = ReturnType<typeof diffJson>;
+
 export function diffJson(run: DiffRun): {
   base: string;
   head: string;
