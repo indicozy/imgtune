@@ -28,10 +28,14 @@ export interface TsconfigPaths {
   paths?: Record<string, string[]>;
 }
 
-/** The reverse of the import graph: for each file, the files that import it; and the imports that did not resolve. */
+/**
+ * The reverse of the import graph: for each file, the files that import it; the imports that did not resolve; and the file set
+ * the graph was built from (every file of it, scannable or not).
+ */
 export interface ReverseGraph {
   importers: Map<string, Set<string>>;
   unresolved: { file: string; ref: ImportRef }[];
+  files: string[];
 }
 
 /** Files whose imports are read. Anything else (images, data) is a target of an import, never a source. */
@@ -616,7 +620,7 @@ export async function buildReverseGraph(
       }
     }
   }
-  return { importers, unresolved };
+  return { importers, unresolved, files: [...files] };
 }
 
 /**
