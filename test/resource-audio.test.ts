@@ -3,6 +3,8 @@ import { parseAudioProbeJson, probeFfmpeg, resetFfmpegProbe, runFfmpeg } from ".
 import { analyzer, offAnalyzer } from "../src/resources/audio.js";
 import { analyzersFor } from "../src/resources/index.js";
 import { runPhaseWith } from "../src/resources/phase.js";
+import { anyAnalyzerWants, readResourceBody } from "../src/resources/capture.js";
+import type { Response } from "playwright";
 import type { Fetcher } from "../src/fetch.js";
 import type { PageContext, ResourceRecord } from "../src/resources/types.js";
 
@@ -259,5 +261,40 @@ describe("the audio check (--checks audio)", () => {
     const findings = await phase(undefined, [record("https://cdn.vendor.test/voice.mp3", undefined, "audio/mpeg", 8 * 1024)]);
     const audio = findings.find((f) => f.kind === "audio");
     expect(audio?.title).toBe("third-party (ask the vendor): audio voice.mp3: 8 KB loaded on page load (audio checks are off; --checks audio measures it)");
+  });
+});
+
+describe("body capture follows the enabled analyzers (--checks audio)", () => {
+  /** A response whose body the test can see being read. */
+  function responseOf(bodyReads: { count: number }): Response {
+    return {
+      finished: async () => null,
+      request: () => ({ sizes: async () => ({ responseBodySize: 20 * 1024 }) }),
+      headers: () => ({}),
+      body: async () => {
+        bodyReads.count++;
+        return Buffer.alloc(20 * 1024);
+      },
+    } as unknown as Response;
+  }
+
+  it("with the audio check off, no analyzer that is on wants the audio file's body", () => {
+    const mp3 = record("https://example.test/tone.mp3", undefined, "audio/mpeg", 20 * 1024);
+    expect(anyAnalyzerWants(mp3, analyzersFor(undefined))).toBe(false);
+    expect(anyAnalyzerWants(mp3, analyzersFor(new Set(["audio"])))).toBe(true);
+  });
+
+  it("with the audio check off, readResourceBody reads no body; with it on, it reads one", async () => {
+    const off = { count: 0 };
+    const offRecord = record("https://example.test/tone.mp3", undefined, "audio/mpeg", 0);
+    await readResourceBody(offRecord, responseOf(off), analyzersFor(undefined));
+    expect(off.count).toBe(0);
+    expect(offRecord.body).toBeUndefined();
+
+    const on = { count: 0 };
+    const onRecord = record("https://example.test/tone.mp3", undefined, "audio/mpeg", 0);
+    await readResourceBody(onRecord, responseOf(on), analyzersFor(new Set(["audio"])));
+    expect(on.count).toBe(1);
+    expect(onRecord.body).toBeDefined();
   });
 });

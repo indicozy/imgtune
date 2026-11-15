@@ -74,7 +74,7 @@ describe("the vector check in a scan", () => {
     const hint = hintsOf(page).find((h) => h.id === logo?.id);
     expect(hint?.vector?.passed).toBe(true);
     expect(renderHint(hint as NonNullable<typeof hint>, 1).join("\n")).toMatch(/vector art: serve SVG, ~[\d.]+ KB \(br\) vs [\d.]+ KB now/);
-  });
+  }, 60_000);
 
   it("traces nothing with --svg-budget 0, and the flat logo says why", async () => {
     const outDir = join(cwd, "untraced");

@@ -145,9 +145,9 @@ export const analyzer: ResourceAnalyzer = {
             ],
             details: {
               vendor,
-              count: list.length,
-              // A vendor finding's files are the URLs of all its files (a first-party finding's files is a count).
-              files: list.map((m) => m.url),
+              // One type per field, as in the first-party findings: files is the count, urls the list of the files.
+              files: list.length,
+              urls: list.map((m) => m.url),
               bytes,
               brotliBytes: brotli,
             },

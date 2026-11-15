@@ -35,8 +35,8 @@ describe("third-party compression findings", () => {
     expect(finding.title).toMatch(
       /^third-party \(ask the vendor\): vendor\.test serves 2 uncompressed file\(s\), 80 KB, brotli would save ~\d+ KB$/,
     );
-    expect(finding.details).toMatchObject({ thirdParty: true, vendor: "vendor.test", count: 2 });
-    expect(finding.details?.files).toEqual(["https://cdn.vendor.test/a.js", "https://static.vendor.test/b.css"]);
+    expect(finding.details).toMatchObject({ thirdParty: true, vendor: "vendor.test", files: 2 });
+    expect(finding.details?.urls).toEqual(["https://cdn.vendor.test/a.js", "https://static.vendor.test/b.css"]);
     expect(finding.savedBytes).toBeGreaterThan(0);
     expect(finding.fix[0]).toContain("ask vendor.test");
     expect(finding.fix.join(" ")).not.toContain("nginx");

@@ -72,6 +72,7 @@ import {
   type MediaResults,
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
+import { analyzersFor } from "./resources/index.js";
 import { replayHarPath } from "./replay.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
@@ -80,7 +81,7 @@ import { resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
 
 /** Resource findings listed in the PR-comment Markdown (the JSON and the text output have more). */
 const RESOURCE_MARKDOWN_ROWS = 5;
-import { readPageContext, readResourceBody, resourceRecordOf, type PageContextData } from "./resources/capture.js";
+import { readPageContext, readResourceBody, resourceRecordOf, type PageContextData, type ResourceCapture } from "./resources/capture.js";
 import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
 import { BROKEN_EXIT, withBroken, type BrokenInfo } from "./broken.js";
 import { EstimateRegistry, hashOf, withEstimates, type EstimateStore } from "./estimate-jobs.js";
@@ -2234,7 +2235,7 @@ async function readGroup(
   functionsWanted: ((img: ObservedImage) => boolean) | undefined,
   idleTimeoutMs: number,
   withVideos = false,
-  captureResources = false,
+  captureResources: ResourceCapture = false,
 ): Promise<{ outcomes: ViewportOutcome[]; fresh: Viewport[] }> {
   const first = viewports[0];
   const outcomes: ViewportOutcome[] = [];
@@ -2407,7 +2408,7 @@ async function readGroup(
         if (captureResources && !light) {
           const record = resourceRecordOf(response, pageUrl, "", contentType);
           others.set(response.url(), record);
-          resourceReads.push(readResourceBody(record, response).catch(() => {}));
+          resourceReads.push(readResourceBody(record, response, captureResources).catch(() => {}));
         }
         const isImage = response.request().resourceType() === "image" || (contentType ?? "").toLowerCase().startsWith("image/");
         if (!isImage) return;
@@ -2587,7 +2588,7 @@ export async function observeLoads(
   functionsWanted?: (img: ObservedImage) => boolean,
   idleTimeoutMs = NETWORK_IDLE_TIMEOUT_MS,
   withVideos = false,
-  captureResources = false,
+  captureResources: ResourceCapture = false,
 ): Promise<ViewportOutcome[]> {
   const { outcomes, fresh } = await readGroup(browser, pageUrl, viewports, guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources);
   for (const viewport of fresh) {
@@ -3996,7 +3997,7 @@ async function scanPage(
     /** The run's stage (see stage.ts and runScan): the measured pages are written here before their analysis. */
     stage?: { dir: string; options: ScanRecordOptions };
     /** Capture the resources of each page and run the resource phase (see resources/). */
-    resources: boolean;
+    resources: ResourceCapture;
     storageState?: StorageState;
     thirdParty: ThirdPartyPolicy;
     qualityFor?: (inst: Instance) => boolean;
@@ -4397,7 +4398,8 @@ async function withBrowser<T>(
       viewportConcurrency: opts.viewportConcurrency ?? VIEWPORT_CONCURRENCY,
       idleTimeoutMs: opts.idleTimeoutMs ?? NETWORK_IDLE_TIMEOUT_MS,
       sharedLoads: opts.sharedLoads === true,
-      resources: opts.resources !== false,
+      // The analyzers of the run's checks: a check that is off keeps no body for its files (see capture.ts).
+      resources: opts.resources !== false ? analyzersFor(opts.checks) : (false as const),
       estimates: opts.survey !== true,
       log: opts.log,
       gpu,
