@@ -1308,6 +1308,8 @@ export interface ViewportObservation {
   responses: Map<string, ResponseRecord>;
   /** Every other response of the page view (not media, not a light read): the resource analyzers' input (see resources/). */
   resources?: ResourceRecord[];
+  /** The page's load event in epoch ms, with the resources (see resources/phase.ts LATE_AFTER_LOAD_MS). Absent in a light read. */
+  loadedAt?: number;
   /** What the page shows, read once after the scroll (see resources/capture.ts). Absent in a light read. */
   pageContext?: PageContextData;
 }
@@ -2461,6 +2463,8 @@ async function readGroup(
       await cdp.send("Network.enable");
       const resizeState: { userAgent?: string } = { userAgent: first.userAgent };
       let loaded: { response: BrowserResponse | null; loadTimedOut: boolean } | undefined;
+      // The page's load event, in epoch ms: the resource records are late when they start well after it (see LATE_AFTER_LOAD_MS).
+      let loadedAt: number | undefined;
       for (const [step, viewport] of viewports.entries()) {
         const blockedBefore = blockedRequests;
         const thirdBefore = thirdPartyBlocked;
@@ -2469,6 +2473,7 @@ async function readGroup(
         try {
           if (step === 0) {
             loaded = await measure(`page load ${viewport.name}`, () => gotoParsed(page, pageUrl, loadCapMs));
+            loadedAt = Date.now();
           } else {
             await measure(`resize ${viewport.name}`, () => resizeTo(cdp as CDPSession, page, viewport, resizeState));
           }
@@ -2544,7 +2549,7 @@ async function readGroup(
               stylesheetsLoaded: loadedSheets.size,
               responses,
               ...(captureResources && !light
-                ? { resources: [...others.values()].map((record) => ({ ...record, viewport: viewport.name })), ...(pageContext !== undefined ? { pageContext } : {}) }
+                ? { resources: [...others.values()].map((record) => ({ ...record, viewport: viewport.name })), ...(pageContext !== undefined ? { pageContext } : {}), ...(loadedAt !== undefined ? { loadedAt } : {}) }
                 : {}),
             },
           });
@@ -4138,7 +4143,7 @@ async function resourcesOf(ctx: Omit<AnalysisContext, "store">, observations: Vi
   try {
     return await measure("resources", () =>
       analyzeResources(
-        observations.map((o) => ({ viewport: o.viewport, resources: o.resources, pageContext: o.pageContext })),
+        observations.map((o) => ({ viewport: o.viewport, resources: o.resources, pageContext: o.pageContext, loadedAt: o.loadedAt })),
         ctx.pageUrl,
         { cache: ctx.deps.cache, fetcher: ctx.fetcher, allowPrivate: ctx.allowPrivate, thirdParty: ctx.thirdParty, run: ctx.deps.resourceRun },
       ),

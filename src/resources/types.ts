@@ -14,6 +14,8 @@ export interface ResourceRecord {
   status: number;
   thirdParty: boolean;
   body?: Buffer;                 // present when an analyzer's wants() said so and the body is ≤ 20 MB
+  /** When the request started, in epoch ms (the browser's timing); absent when the browser gave none. See LATE_AFTER_LOAD_MS. */
+  startedAt?: number;
 }
 
 /** What the page shows, collected once per page view after scrolling. */

@@ -415,3 +415,65 @@ describe("third-party and lead findings", () => {
     expect(resourceTotalsLine([third])).toMatch(/^resources: no first-party saving; third-party 1 finding/);
   });
 });
+
+describe("responses that start late", () => {
+  // A stub analyzer: one font finding per record, saving 4 KB, so the tier and the lead rule are what the test reads.
+  const stub = {
+    kind: "font",
+    wants: () => true,
+    analyze: async (records: ResourceRecord[]): Promise<ResourceFinding[]> =>
+      records.map((r) => ({ id: `font:${r.url}`, kind: "font", url: r.url, bytes: r.bytes, savedBytes: 4096, estimate: false, title: `font ${r.url}`, fix: [] })),
+  } as unknown as ResourceAnalyzer;
+  const loadedAt = 1_000_000;
+  const desktop: Viewport = { name: "desktop", width: 1440, height: 900, dpr: 1, mobile: false };
+  const record = (url: string, startedAt: number | undefined): ResourceRecord => ({
+    url,
+    pageUrl: page,
+    viewport: "desktop",
+    resourceType: "font",
+    contentType: "font/woff2",
+    bytes: 9000,
+    status: 200,
+    thirdParty: !url.startsWith(page),
+    startedAt,
+  });
+  const byUrl = (findings: ResourceFinding[], url: string) => findings.find((f) => f.url === url)!;
+
+  it("makes a third-party response that starts after the 2 s window a lead, and keeps its saving", async () => {
+    const late = `https://cdn.other.example/late.woff2`;
+    const findings = await runPhaseWith([stub], [{ viewport: desktop, loadedAt, resources: [record(late, loadedAt + 2500)] }], page, { fetcher: noFetch, allowPrivate: false });
+    const f = byUrl(findings, late);
+    expect(f.details?.lead).toBe(true);
+    expect(f.savedBytes).toBe(4096);
+    expect(findingTier(f)).toBe(2);
+    expect(f.title).toContain("lead: ");
+  });
+
+  it("keeps the claim of a first-party response that starts late, with details.late", async () => {
+    const late = `${page}late.woff2`;
+    const findings = await runPhaseWith([stub], [{ viewport: desktop, loadedAt, resources: [record(late, loadedAt + 2500)] }], page, { fetcher: noFetch, allowPrivate: false });
+    const f = byUrl(findings, late);
+    expect(f.details?.late).toBe(true);
+    expect(f.details?.lead).toBeUndefined();
+    expect(findingTier(f)).toBe(0);
+    expect(f.savedBytes).toBe(4096);
+  });
+
+  it("leaves a response that starts within 2 s of the load, or has no timing, as it was", async () => {
+    const early = `https://cdn.other.example/early.woff2`;
+    const edge = `${page}edge.woff2`;
+    const untimed = `https://cdn.other.example/untimed.woff2`;
+    const findings = await runPhaseWith(
+      [stub],
+      [{ viewport: desktop, loadedAt, resources: [record(early, loadedAt + 300), record(edge, loadedAt + 2000), record(untimed, undefined)] }],
+      page,
+      { fetcher: noFetch, allowPrivate: false },
+    );
+    for (const url of [early, edge, untimed]) {
+      const f = byUrl(findings, url);
+      expect(f.details?.lead).toBeUndefined();
+      expect(f.details?.late).toBeUndefined();
+      expect(findingTier(f)).toBe(url === early || url === untimed ? 1 : 0);
+    }
+  });
+});
