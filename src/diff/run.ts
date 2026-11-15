@@ -1,0 +1,269 @@
+// The diff check's run (run.ts): finds the repo root and its tracked files, reads the change (git or a diff or path list from
+// a file or standard input), builds the import graph and the routes, reads the base side (a base scan or the base origin), picks
+// the pages (pick.ts), maps each scanned page to diff items (items.ts), classifies them (classify.ts) and returns the DiffRun
+// (result.ts). The scans themselves run in check.ts (scanCheckPages); this file only plans and reads. Pages that cannot be
+// measured are not classed: a failed head page goes in failedPages. Ignored, site-wide and unmapped files are listed, not silent.
+import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { promisify } from "node:util";
+import { routesFromFiles, type AppRoute } from "../app-routes.js";
+import { changedFromGit, parseChangedInput, type ChangedFile } from "./git-diff.js";
+import { buildReverseGraph, isScannable, type ReverseGraph } from "./imports.js";
+import { pickPages, type PickResult } from "./pick.js";
+import { classifyFindings, type DiffItem } from "./classify.js";
+import { diffItemsOf } from "./items.js";
+import { readBaseScan, refuseMismatchedOptions, withOrigin, type BaseScan } from "./base.js";
+import { agentReason, parseAgentUrlList, type AgentUrl, type DiffOptions } from "./flags.js";
+import { isSitemapText } from "../urls.js";
+import type { DiffRun } from "./result.js";
+import type { PageResult } from "../remote.js";
+import { safeText } from "../text.js";
+
+const execFileAsync = promisify(execFile);
+
+/** The default page cap of the pick (--max-pages), and the samples per dynamic route when --sample-per-pattern is not given. */
+export const DEFAULT_MAX_PAGES = 30;
+
+/** The repo root: the git top level of cwd. Without git, cwd itself. */
+export async function repoRootOf(cwd: string): Promise<{ root: string; git: boolean }> {
+  try {
+    const { stdout } = await execFileAsync("git", ["rev-parse", "--show-toplevel"], { cwd, env: { ...process.env, LC_ALL: "C" } });
+    return { root: stdout.trim(), git: true };
+  } catch {
+    return { root: cwd, git: false };
+  }
+}
+
+/** The tracked files of the repo, repo-relative. The import graph is built from them. */
+export async function trackedFiles(root: string): Promise<string[]> {
+  try {
+    const { stdout } = await execFileAsync("git", ["ls-files", "-z"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 256 * 1024 * 1024 });
+    return stdout.split("\0").filter((f) => f !== "");
+  } catch {
+    throw new Error("the diff check needs a git repository (its file list is git ls-files)");
+  }
+}
+
+/** Standard input, read to its end. */
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * The change of the run: --since (git, with the working tree's edits unless CI is set), or --changed-files (a file, or "-" for
+ * standard input, read as a unified diff or a path list). Paths are repo-relative.
+ */
+export async function readChange(options: DiffOptions, root: string, cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<{ changed: ChangedFile[]; since: string | null }> {
+  if (options.since !== undefined) {
+    const changed = await changedFromGit(root, options.since, { includeUncommitted: env.CI !== "true" });
+    return { changed, since: options.since };
+  }
+  const source = options.changedFiles ?? "";
+  const text = source === "-" ? await readStdin() : await readFile(resolve(cwd, source), "utf8");
+  return { changed: parseChangedInput(text), since: null };
+}
+
+/** The URL-path keys of a base scan's assets (images, videos, resources), each with the base pages that loaded it. */
+export function baseAssetsOf(pages: PageResult[]): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const add = (url: string | undefined, page: string) => {
+    if (url === undefined || url === "") return;
+    let path: string;
+    try {
+      path = new URL(url, page).pathname;
+    } catch {
+      return;
+    }
+    const set = out.get(path) ?? new Set<string>();
+    set.add(page);
+    out.set(path, set);
+  };
+  for (const result of pages) {
+    for (const image of result.images ?? []) add(image.current.src, result.url);
+    for (const video of result.videos ?? []) add(video.src, result.url);
+    for (const finding of result.resources ?? []) add(finding.url, result.url);
+  }
+  return out;
+}
+
+/** The bytes per view of each base page: the sum of its diff items' bytes per view (images, videos and resources). */
+export function baseBytesOf(pages: PageResult[], repoFiles: ReadonlySet<string>): Map<string, number> {
+  return new Map(pages.map((p) => [p.url, diffItemsOf(p, { page: p.url, repoFiles }).reduce((sum, i) => sum + i.bytesPerView, 0)] as const));
+}
+
+/** What the run planned before any page is scanned. */
+export interface DiffPlan {
+  root: string;
+  git: boolean;
+  since: string | null;
+  changed: ChangedFile[];
+  files: string[];
+  graph: ReverseGraph;
+  routes: AppRoute[];
+  pick: PickResult;
+  /** The pages a head scan measures: the picked pages and the agent's URLs, in pick order. Empty when the change is site-wide. */
+  scanUrls: string[];
+  /** The site-wide changes: when there are any, the run falls back to the sampled check of the whole list. */
+  siteWide: boolean;
+  /** The base scan, when --base-scan was given (read and version-checked). */
+  baseScan?: BaseScan;
+  /** The agent URLs (--urls-from with reasons), with their reasons. */
+  agent: AgentUrl[];
+  /** The repo's files as a set (for the public/ asset check). */
+  repoFiles: Set<string>;
+}
+
+/**
+ * Plans the diff: the change, the graph, the routes, the base scan and the pick. `urls` is the list the target gave (the full
+ * list), and `agent` the URLs an agent listed with reasons. Logs one line per page, unmapped file, capped page and site-wide file.
+ */
+export async function planDiff(input: {
+  cwd: string;
+  options: DiffOptions;
+  urls: string[];
+  agent: AgentUrl[];
+  samplePerPattern: number;
+  log: (message: string) => void;
+  env?: NodeJS.ProcessEnv;
+}): Promise<DiffPlan> {
+  const { cwd, options, urls, agent, log } = input;
+  const { root, git } = await repoRootOf(cwd);
+  const files = git ? await trackedFiles(root) : [];
+  const repoFiles = new Set(files);
+  const { changed, since } = await readChange(options, root, cwd, input.env);
+  const read = (path: string) => readFile(join(root, path), "utf8");
+  const graph = await buildReverseGraph(root, files, read);
+  const routes = routesFromFiles(files);
+  const baseScan = options.baseScan !== undefined ? await readBaseScan(options.baseScan, cwd) : undefined;
+  const baseList = baseScan !== undefined ? [...baseScan.pages.values()].filter((p) => p.status === "ok") : [];
+  const pick = await pickPages({
+    changed,
+    ignore: options.diffIgnore,
+    graph,
+    routes,
+    urls,
+    baseAssets: baseScan !== undefined ? baseAssetsOf(baseList) : undefined,
+    baseBytes: baseScan !== undefined ? baseBytesOf(baseList, repoFiles) : undefined,
+    readFile: read,
+    maxPages: options.maxPages ?? DEFAULT_MAX_PAGES,
+    samplePerPattern: input.samplePerPattern,
+  });
+  const siteWide = pick.siteWide.length > 0;
+  log(`diff: ${changed.length} changed file(s)${since !== null ? ` since ${safeText(since, 100)}` : ""}, ${pick.pages.length} page(s) picked`);
+  for (const s of pick.siteWide) log(`site-wide: ${safeText(s.file, 200)} (${safeText(s.reason, 200)})`);
+  if (siteWide) log("site-wide change: the sampled check runs over the whole list; no per-page diff");
+  const pages = siteWide ? [] : mergePages(pick.pages, agent);
+  for (const page of pages) log(`page ${safeText(page.url, 200)}: ${page.reasons.map((r) => safeText(r, 200)).join("; ")}`);
+  for (const u of pick.unmapped) log(`unmapped: ${safeText(u.file, 200)} (${u.why})`);
+  for (const c of pick.capped) log(`capped (over --max-pages): ${safeText(c.url, 200)}`);
+  return {
+    root,
+    git,
+    since,
+    changed,
+    files,
+    graph,
+    routes,
+    pick: { ...pick, pages },
+    scanUrls: pages.map((p) => p.url),
+    siteWide,
+    baseScan,
+    agent,
+    repoFiles,
+  };
+}
+
+/** The picked pages with the agent's URLs added (each agent URL once; its reasons are its own). */
+export function mergePages(picked: { url: string; reasons: string[] }[], agent: AgentUrl[]): { url: string; reasons: string[] }[] {
+  const out = new Map<string, { url: string; reasons: string[] }>(picked.map((p) => [p.url, { url: p.url, reasons: [...p.reasons] }]));
+  for (const entry of agent) {
+    const reason = agentReason(entry);
+    const hit = out.get(entry.url);
+    if (hit) {
+      if (!hit.reasons.includes(reason)) hit.reasons.push(reason);
+    } else {
+      out.set(entry.url, { url: entry.url, reasons: [reason] });
+    }
+  }
+  return [...out.values()];
+}
+
+/** The agent's URLs with their reasons, from a --urls-from list file (a sitemap or a remote list has none). */
+export async function agentUrlsOf(urlsFrom: string, cwd: string): Promise<AgentUrl[]> {
+  if (/^https?:\/\//i.test(urlsFrom)) return [];
+  const text = await readFile(resolve(cwd, urlsFrom), "utf8");
+  return isSitemapText(text) ? [] : parseAgentUrlList(text);
+}
+
+/** The base URL of each head URL, when the base is an origin (--base-url). */
+export function baseUrlsOf(headUrls: string[], baseOrigin: string): string[] {
+  return headUrls.map((url) => withOrigin(url, baseOrigin));
+}
+
+/**
+ * The DiffRun, from the planned pick and the scanned pages. `head` are the head's deep pages (one per scanned URL); `base` the
+ * base's pages by head URL (from --base-scan or --base-url), each checked against its settings first (refuseMismatchedOptions).
+ * A head page that did not measure is failed; a base page that did not measure is no base for its page.
+ */
+export function diffRunOf(input: {
+  plan: DiffPlan;
+  head: PageResult[];
+  base?: Map<string, PageResult>;
+  baseLabel: string;
+  headLabel: string;
+}): DiffRun {
+  const { plan } = input;
+  const failedPages = new Set(input.head.filter((p) => p.status !== "ok").map((p) => p.url));
+  if (plan.siteWide) {
+    return {
+      base: input.baseLabel,
+      head: input.headLabel,
+      since: plan.since,
+      pages: [],
+      findings: [],
+      unmapped: plan.pick.unmapped,
+      capped: [],
+      siteWide: plan.pick.siteWide,
+      noBase: input.base === undefined,
+    };
+  }
+  const headByUrl = new Map(input.head.map((p) => [p.url, p] as const));
+  const withBase: DiffItem[] = [];
+  const headWithBase: DiffItem[] = [];
+  const withoutBase: DiffItem[] = [];
+  for (const url of plan.scanUrls) {
+    const headPage = headByUrl.get(url);
+    if (headPage === undefined) continue;
+    const headItems = diffItemsOf(headPage, { page: url, repoFiles: plan.repoFiles });
+    const basePage = input.base?.get(url);
+    if (basePage !== undefined && basePage.status === "ok") {
+      withBase.push(...diffItemsOf(basePage, { page: url, repoFiles: plan.repoFiles }));
+      headWithBase.push(...headItems);
+    } else {
+      withoutBase.push(...headItems);
+    }
+  }
+  const classified = [
+    ...classifyFindings(withBase, headWithBase, plan.changed, { failedPages }),
+    ...classifyFindings(undefined, withoutBase, plan.changed, { failedPages }),
+  ];
+  return {
+    base: input.baseLabel,
+    head: input.headLabel,
+    since: plan.since,
+    pages: plan.pick.pages,
+    findings: classified,
+    unmapped: plan.pick.unmapped,
+    capped: plan.pick.capped,
+    siteWide: plan.pick.siteWide,
+    noBase: input.base === undefined,
+  };
+}
+
+/** Checks each head page against its base page's settings, and throws with the reason on a mismatch (--base-scan). */
+export function checkBaseSettings(baseScan: BaseScan, head: PageResult[]): void {
+  for (const page of head) if (page.status === "ok") refuseMismatchedOptions(baseScan, page);
+}

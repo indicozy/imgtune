@@ -23,6 +23,8 @@ export interface DiffItem {
   assetPath?: string;
   /** True when the page varies between runs; the report labels its added and grew items. Passed through unchanged here. */
   variant?: boolean;
+  /** The finding's rendered lines (its hint or resource text). For the report only; the JSON leaves it out. */
+  detail?: string[];
 }
 
 export interface ClassifyOptions {

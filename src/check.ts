@@ -12,6 +12,9 @@ import { parseQualities } from "./hints.js";
 import { BROKEN_EXIT, surveyStop, type SurveyStop } from "./broken.js";
 import { DEFAULT_THIRD_PARTY, parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
+import { checkDiffOptions, DIFF_FLAGS, newDiffOptions, setDiffFlag, type DiffOptions } from "./diff/flags.js";
+import { diffHintLines, diffJson, diffLines, overAddedLimit, summaryOf, type DiffRun } from "./diff/result.js";
+import { agentUrlsOf, baseUrlsOf, checkBaseSettings, diffRunOf, planDiff, type DiffPlan } from "./diff/run.js";
 import {
   MAX_IDLE_TIMEOUT_MS,
   MAX_PAGE_CONCURRENCY,
@@ -74,6 +77,8 @@ export interface CheckArgs extends CheckSettings {
   urlsFrom?: string;
   out?: string;
   storageState?: string;
+  /** The diff flags (--since, --changed-files, --base-scan, ...): undefined when none was given (see diff/flags.ts). */
+  diff?: DiffOptions;
 }
 
 const CHECK_USAGE =
@@ -87,6 +92,7 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
   const args: CheckArgs = { deep: DEFAULT_DEEP, noCache: false, ignoreRobots: false, thirdParty: DEFAULT_THIRD_PARTY };
   let blockThirdParty = false;
   let allowHosts: string[] | undefined;
+  let diff: DiffOptions | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--no-cache") args.noCache = true;
@@ -115,7 +121,8 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
       arg === "--svg-budget" ||
       arg === "--resource-time" ||
       arg === "--storage-state" ||
-      arg === "--allow-host"
+      arg === "--allow-host" ||
+      DIFF_FLAGS.includes(arg)
     ) {
       const value = valueOf(argv, i, arg);
       i++;
@@ -130,7 +137,10 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
       else if (arg === "--svg-budget") args.svgBudget = parseRange(arg, value, 0, MAX_SVG_BUDGET);
     else if (arg === "--resource-time") args.resourceTime = parseRange(arg, value, 0, MAX_RESOURCE_TIME);
       else if (arg === "--storage-state") args.storageState = value;
-      else allowHosts = parseAllowHosts(value);
+      else if (DIFF_FLAGS.includes(arg)) {
+        diff ??= newDiffOptions();
+        setDiffFlag(diff, arg, value);
+      } else allowHosts = parseAllowHosts(value);
     } else if (arg.startsWith("--")) {
       throw new Error(`Unknown option ${safeText(arg)} (${CHECK_USAGE})`);
     } else {
@@ -139,6 +149,8 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
     }
   }
   args.thirdParty = thirdPartyFromFlags(blockThirdParty, allowHosts);
+  if (diff !== undefined) checkDiffOptions(diff);
+  args.diff = diff;
   return args;
 }
 
@@ -258,11 +270,14 @@ export async function scanCheckPages(input: {
   routes: RouteGrouping;
   settings: CheckSettings;
   storageState?: StorageState;
+  /** A diff run: every URL is full-scanned as given (no survey, no route-type selection). */
+  deepAll?: boolean;
 }): Promise<CheckScans> {
   const { cwd, log, outRoot, urls, routes, settings } = input;
   const common = {
     cwd,
     log,
+    locateImports: true,
     storageState: input.storageState,
     cache: !settings.noCache,
     ignoreRobots: settings.ignoreRobots,
@@ -282,7 +297,7 @@ export async function scanCheckPages(input: {
 
   // 1. Survey: every URL given (or the sample), exact savings only.
   const surveyDir = join(outRoot, "survey");
-  commands.push({
+  if (input.deepAll !== true) commands.push({
     phase: "survey",
     command: [
       "imgtune scan",
@@ -301,7 +316,7 @@ export async function scanCheckPages(input: {
   });
   log(`survey: ${urls.length} URL(s), ${routes.types.length} route type(s)`);
   const surveyStart = performance.now();
-  const survey = await runScan(urls, {
+  const survey: PageResult[] = input.deepAll === true ? [] : await runScan(urls, {
     ...common,
     outDir: surveyDir,
     viewports: viewportsOf(surveyPlan.viewports),
@@ -314,14 +329,14 @@ export async function scanCheckPages(input: {
   for (const page of survey) if (page.status === "broken" && page.broken !== undefined) broken.push({ url: page.url, phase: "survey", kind: page.broken.kind, reason: page.broken.reason, fix: page.broken.fix });
 
   // 2. Deep: the heaviest page of each route type, full scan. Skipped when the survey is mostly broken or measured nothing.
-  const stop = surveyStop(survey);
+  const stop: SurveyStop = input.deepAll === true ? { stop: false } : surveyStop(survey);
   let selection: DeepSelection = { picks: [], leftOut: [] };
   let deep: PageResult[] = [];
   let retries: DeepRetry[] = [];
   let deepSeconds = 0;
   if (!stop.stop) {
     const deepDir = join(outRoot, "deep");
-    selection = selectDeepPages(survey, routes, settings.deep);
+    selection = input.deepAll === true ? { picks: urls.map((url) => ({ url, type: "diff", typePages: 0, kbPerView: 0, typeKbPerView: 0 })), leftOut: [] } : selectDeepPages(survey, routes, settings.deep);
     log(deepSelectionNote(selection.picks, selection.leftOut));
     const deepUrls = selection.picks.map((pick) => pick.url);
     const expected = new Map<string, number>();
@@ -410,6 +425,10 @@ export interface FinishInput {
   extraCommands?: RunManifest["commands"];
   /** Extra warnings for the manifest (audit: a located page that failed). */
   warnings?: string[];
+  /** The diff check's result, when the run was a diff check (see diff/result.ts). */
+  diff?: DiffRun;
+  /** --fail-on-added: exit 3 when the added and grew bytes per view are over this many KB. */
+  failOnAdded?: number;
   /** The qualities note for the report (audit: assumed or read from next.config). */
   qualitiesNote?: string;
   /** The dev origin of an audit (--dev). */
@@ -457,7 +476,9 @@ export async function finishCheck(input: FinishInput): Promise<{ output: string;
   await writeFileAtomic(join(outRoot, "report.md"), report, { root: outRoot });
   const reportSeconds = secondsSince(reportStart);
 
-  const exitCode = stop.stop ? (scans.survey.some((p) => p.status === "broken") ? BROKEN_EXIT : 1) : deepOk.length === 0 ? 1 : 0;
+  const baseExit = stop.stop ? (scans.survey.some((p) => p.status === "broken") ? BROKEN_EXIT : 1) : deepOk.length === 0 ? 1 : 0;
+  // The gate of --fail-on-added (exit 3) applies only to a run that otherwise succeeded.
+  const exitCode = baseExit === 0 && input.diff !== undefined && overAddedLimit(summaryOf(input.diff), input.failOnAdded) ? 3 : baseExit;
   const warnings: string[] = [...(input.warnings ?? [])];
   if (!stop.stop && deepOk.length === 0) warnings.push("no deep page was measured: see the deep/ JSON files for the status of each page");
   const manifest: RunManifest = {
@@ -494,6 +515,7 @@ export async function finishCheck(input: FinishInput): Promise<{ output: string;
       ...(stop.stop ? [] : [{ name: "deep" as const, seconds: deepSeconds, pages: scans.deep.length, ok: deepOk.length, broken: scans.deep.filter((p) => p.status === "broken").length, failed: deepFailed }]),
       ...(input.extraPhases ?? []),
     ],
+    ...(input.diff !== undefined ? { diff: diffJson(input.diff) } : {}),
     commands: [...scans.commands, ...(input.extraCommands ?? [])],
     files: [],
     broken: scans.broken,
@@ -502,6 +524,8 @@ export async function finishCheck(input: FinishInput): Promise<{ output: string;
     exitCode,
     report: "report.md",
   };
+  // The rendered hint lines of a diff, for `hints --diff` (the JSON leaves them out).
+  if (input.diff !== undefined) await writeFileAtomic(join(outRoot, "diff-hints.txt"), `${diffHintLines(input.diff).join("\n")}\n`, { root: outRoot });
   manifest.files = await filesOf(outRoot);
   await writeFileAtomic(join(outRoot, "run.json"), `${JSON.stringify(manifest, null, 2)}\n`, { root: outRoot });
 
@@ -512,7 +536,57 @@ export async function finishCheck(input: FinishInput): Promise<{ output: string;
     `run:    ${safeText(join(outRoot, "run.json"), 500)}`,
   ];
   if (stop.stop) lines.push(`stopped before the deep phase: ${safeText(stop.reason ?? "", 300)}`);
+  if (input.diff !== undefined) lines.push("", ...diffLines(input.diff, "text"));
   return { output: `${lines.join("\n")}\n`, exitCode, report };
+}
+
+/**
+ * The diff check's result for a run: the head's deep pages against the base (a base scan, the base origin's scan of the same
+ * pages, or none). A site-wide change has no per-page diff. The base origin's scan goes to base/ in the run folder.
+ */
+export async function diffResultOf(input: {
+  cwd: string;
+  log: (message: string) => void;
+  outRoot: string;
+  args: CheckArgs;
+  plan: DiffPlan;
+  scans: CheckScans;
+  routeMap: RouteMapRule[];
+  storageState?: StorageState;
+  headLabel: string;
+  extraCommands: RunManifest["commands"];
+}): Promise<DiffRun> {
+  const { plan, scans, args } = input;
+  if (plan.siteWide) return diffRunOf({ plan, head: [], baseLabel: "none", headLabel: input.headLabel });
+  if (plan.baseScan !== undefined) {
+    checkBaseSettings(plan.baseScan, scans.deep);
+    return diffRunOf({ plan, head: scans.deep, base: plan.baseScan.pages, baseLabel: `base-scan ${plan.baseScan.dir}`, headLabel: input.headLabel });
+  }
+  const origin = args.diff?.baseUrl;
+  if (origin !== undefined) {
+    const baseUrls = baseUrlsOf(plan.scanUrls, origin);
+    input.log(`base: ${baseUrls.length} page(s) scanned on ${safeText(origin)}`);
+    await mkdir(join(input.outRoot, "base"), { recursive: true });
+    const baseScans = await scanCheckPages({
+      cwd: input.cwd,
+      log: input.log,
+      outRoot: join(input.outRoot, "base"),
+      urls: baseUrls,
+      routes: groupRoutes(baseUrls, { routeMap: input.routeMap }),
+      settings: args,
+      storageState: input.storageState,
+      deepAll: true,
+    });
+    input.extraCommands.push(...baseScans.commands);
+    const byUrl = new Map(baseScans.deep.map((p) => [p.url, p] as const));
+    const base = new Map<string, PageResult>();
+    plan.scanUrls.forEach((url, i) => {
+      const page = byUrl.get(baseUrls[i]);
+      if (page !== undefined) base.set(url, page);
+    });
+    return diffRunOf({ plan, head: scans.deep, base, baseLabel: `base-url ${origin}`, headLabel: input.headLabel });
+  }
+  return diffRunOf({ plan, head: scans.deep, baseLabel: "none", headLabel: input.headLabel });
 }
 
 /** `imgtune check`: the arguments after `check`. Writes the run directory and returns the terminal text and the exit code. */
@@ -527,12 +601,39 @@ export async function checkCommand(argv: string[], cwd: string, log: (message: s
   const listed = source.urls.length;
   const urls = [...new Set(source.urls)];
   if (urls.length === 0) throw new Error("no URL to check");
-  const fullRoutes = groupRoutes(urls, { routeMap });
   const sample = args.samplePerPattern ?? DEFAULT_CHECK_SAMPLE;
-  const picked = sampleUrls(urls, fullRoutes, sample, log);
   const storageState: StorageState | undefined = args.storageState !== undefined ? await readStorageState(resolve(cwd, args.storageState)) : undefined;
 
-  const scans = await scanCheckPages({ cwd, log, outRoot, urls: picked.urls, routes: picked.routes, settings: args, storageState });
+  // A diff run scans the pages the pick chose (full scan, no survey); a site-wide change falls back to the sampled check.
+  const plan =
+    args.diff !== undefined
+      ? await planDiff({
+          cwd,
+          options: args.diff,
+          urls,
+          agent: args.urlsFrom !== undefined ? await agentUrlsOf(args.urlsFrom, cwd) : [],
+          samplePerPattern: sample,
+          log,
+        })
+      : undefined;
+  const diffRunning = plan !== undefined && !plan.siteWide;
+  let scanUrls: string[];
+  let routes: RouteGrouping;
+  if (plan !== undefined && diffRunning) {
+    scanUrls = plan.scanUrls;
+    routes = groupRoutes(scanUrls, { routeMap });
+  } else {
+    const picked = sampleUrls(urls, groupRoutes(urls, { routeMap }), sample, log);
+    scanUrls = picked.urls;
+    routes = picked.routes;
+  }
+
+  const scans = await scanCheckPages({ cwd, log, outRoot, urls: scanUrls, routes, settings: args, storageState, deepAll: diffRunning });
+  const extraCommands: RunManifest["commands"] = [];
+  const diff =
+    plan !== undefined
+      ? await diffResultOf({ cwd, log, outRoot, args, plan, scans, routeMap, storageState, headLabel: source.site, extraCommands })
+      : undefined;
   const finished = await finishCheck({
     mode: "check",
     title: "imgtune check",
@@ -541,11 +642,14 @@ export async function checkCommand(argv: string[], cwd: string, log: (message: s
     started,
     site: source.site,
     listed,
-    routes: picked.routes,
+    routes,
     settings: args,
     sample,
     scans,
     storageState: args.storageState !== undefined,
+    extraCommands,
+    diff,
+    failOnAdded: args.diff?.failOnAdded,
   });
   return { output: finished.output, exitCode: finished.exitCode };
 }

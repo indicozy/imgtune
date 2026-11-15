@@ -1,0 +1,55 @@
+// The run-level part of the JS and CSS weight check: "never runs" and the unused-everywhere check compare every page of the
+// run, so they run once after all pages (here), and their findings are merged into each page's resources. Also the text lines
+// of the JavaScript and CSS section, and the merge of a page's resource findings with these.
+
+import { findingTier, resourceTotalsLine } from "../resources/report.js";
+import type { ResourceFinding } from "../resources/types.js";
+import { jsCssFindings, JS_TEXT_ROWS, type PageJsCss } from "./findings.js";
+import type { PageJsCssInput } from "./page-input.js";
+
+/** Whether a finding is a JavaScript or CSS one (its own section in the text output). */
+export const isJsCss = (finding: ResourceFinding): boolean => finding.kind === "js" || finding.kind === "css";
+
+/** A page's resource findings with the JavaScript and CSS ones added, in the resource order (the tier, then the saving). */
+export function mergeResources(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
+  return [...existing, ...added].sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+}
+
+/** The page inputs with their route types. The route type of a page is the run's grouping of its URL (routes.ts). */
+export function withRouteTypes(inputs: PageJsCssInput[], routeTypeOf: (url: string) => string): PageJsCss[] {
+  return inputs.map((input) => ({ ...input, routeType: routeTypeOf(input.pageUrl) }));
+}
+
+/**
+ * The run-level pass: the findings of every page with a JS and CSS input, from all of the pages together. `locate` fills the
+ * import locators of the findings (see locate-imports.ts) when the run has a project root; it is optional.
+ */
+export async function runJsCssFindings(
+  inputs: PageJsCssInput[],
+  routeTypeOf: (url: string) => string,
+  locate?: (findings: ResourceFinding[]) => Promise<void>,
+): Promise<Map<string, ResourceFinding[]>> {
+  const pages = withRouteTypes(inputs, routeTypeOf);
+  const perPage = await jsCssFindings(pages);
+  const all = perPage.flatMap((p) => p.findings);
+  if (locate !== undefined && all.length > 0) await locate(all);
+  return new Map(perPage.map((p) => [p.pageUrl, p.findings]));
+}
+
+/**
+ * The JavaScript and CSS section of a page's text output: its heading, the totals, and the heaviest JS_TEXT_ROWS findings with
+ * their first fix line. The JSON has all of them. Empty when the page has none.
+ */
+export function jsCssLinesOf(findings: ResourceFinding[], text: (value: string) => string): string[] {
+  const rows = findings.filter(isJsCss);
+  if (rows.length === 0) return [];
+  const total = resourceTotalsLine(rows);
+  const lines = ["  JavaScript and CSS", ...(total !== undefined ? [`  ${total}`] : [])];
+  for (const finding of rows.slice(0, JS_TEXT_ROWS)) {
+    const saved = finding.savedBytes > 0 ? `  saves ${(finding.savedBytes / 1024).toFixed(0)} KB/view${finding.estimate ? " (est.)" : ""}` : "";
+    lines.push(`    ${finding.kind}: ${text(finding.title)}${saved}`);
+    if (finding.fix[0] !== undefined) lines.push(`      fix: ${text(finding.fix[0])}`);
+  }
+  if (rows.length > JS_TEXT_ROWS) lines.push(`    ... ${rows.length - JS_TEXT_ROWS} more in the JSON (resources)`);
+  return lines;
+}

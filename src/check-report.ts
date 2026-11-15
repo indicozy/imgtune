@@ -11,6 +11,7 @@ import type { RouteGrouping } from "./routes.js";
 import type { DeepRetry, DeepSelection, LeftOutType } from "./deep.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
 import { compareByRank, resourceTotalsLine } from "./resources/report.js";
+import { diffLines, type DiffRun } from "./diff/result.js";
 
 /** How many fixes, heavy pages, sharpness images and survey route types the report lists in full. */
 export const REPORT_FIXES = 15;
@@ -55,6 +56,8 @@ export interface CheckReportInput {
   qualitiesNote?: string;
   /** The route files each route type renders from (audit only): a route-file column in the route type table. */
   routeFiles?: Map<string, string[]>;
+  /** The diff check's result, when the run was a diff check: its section leads the report. */
+  diff?: DiffRun;
 }
 
 interface PageTotals {
@@ -256,6 +259,8 @@ export function buildCheckReport(input: CheckReportInput): string {
     `survey ${input.urls.surveyed} page(s): ${survey.length} ok, ${count(input.survey, "broken")} broken, ${count(input.survey, "failed")} failed, ${notMeasured(input.survey)} not measured · deep ${input.deep.length} page(s)${retried > 0 ? ` (${retried} retried)` : ""}: ${deepOk.length} ok, ${count(input.deep, "failed")} failed, ${notMeasured(input.deep)} not measured`,
   );
   out(`time: survey ${input.timings.survey.toFixed(1)} s, deep ${input.timings.deep.toFixed(1)} s, total ${(input.timings.survey + input.timings.deep).toFixed(1)} s`, "");
+
+  if (input.diff !== undefined) out(...diffLines(input.diff, "markdown"), "");
 
   // The media phase's note is printed once, at the top (the same note is on each page that has media).
   const media = [...input.survey, ...input.deep].find((p) => p.mediaNote !== undefined)?.mediaNote;

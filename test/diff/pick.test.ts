@@ -22,7 +22,7 @@ const nextTexts: Record<string, string> = {
   "components/card.tsx": 'import { format } from "../lib/format";\nimport s from "./card.module.css";\nimport { missing } from "../lib/missing";\nexport default () => <img src="/badge.svg" />;',
   "components/card.module.css": ".card { color: red; }",
   "app/about/page.test.tsx": 'const fixture = "/unused-test.svg";',
-  "components/hero.tsx": "export default () => null;",
+  "components/hero.tsx": 'import "./bg.png";\nexport default () => null;',
   "components/a.tsx": 'import { b } from "./b";\nexport const a = b;',
   "components/b.tsx": 'import { a } from "./a";\nexport const b = a;',
   "components/orphan.tsx": "export default () => null;",
@@ -30,6 +30,8 @@ const nextTexts: Record<string, string> = {
   "lib/money.ts": "export const money = 1;",
   "lib/orphan.ts": "export const x = 1;",
   "lib/actions.ts": '"use server";\nexport async function save() {}',
+  // A binary file imported by the home page's hero: its bytes happen to contain the logo's path, so it is not a referrer.
+  "components/bg.png": "/logo.svg",
 };
 const nextFiles = [...Object.keys(nextTexts), "public/hero.jpg", "public/logo.svg", "public/badge.svg", "public/unused.png", "public/unused-test.svg", "docs/guide.md", "package.json"];
 
@@ -117,6 +119,16 @@ describe("pickPages on a Next-style app", () => {
       { url: `${ORIGIN}/about`, reasons: ["references /badge.svg in components/card.tsx"] },
       { url: `${ORIGIN}/blog/a`, reasons: ["references /badge.svg in components/card.tsx"] },
       { url: `${ORIGIN}/blog/b`, reasons: ["references /badge.svg in components/card.tsx"] },
+    ]);
+  });
+
+  it("reads only text files for a reference: a binary file that contains the path is not a referrer", async () => {
+    const r = await runNext(["public/logo.svg"], { readFile: readNext });
+    expect(r.pages.map((p) => p.reasons)).toEqual([
+      ["references /logo.svg in app/layout.tsx"],
+      ["references /logo.svg in app/layout.tsx"],
+      ["references /logo.svg in app/layout.tsx"],
+      ["references /logo.svg in app/layout.tsx"],
     ]);
   });
 

@@ -192,11 +192,18 @@ export function minifyWorthReporting(bytes: number, minifiedBytes: number): bool
   return (bytes - minifiedBytes) / bytes >= MINIFY_MIN_SAVING;
 }
 
+/** A file's minify result: its size, the estimated minified size, and the share saved. */
+export interface MinifyVerdict {
+  bytes: number;
+  minifiedBytes: number;
+  savedShare: number;
+}
+
 /**
  * The minify verdict for one file, or undefined when it is not reported: the file must look unminified (looksUnminified), be
  * big enough and save enough (minifyWorthReporting). The saving is the estimate (see the module comment).
  */
-export async function minifyVerdict(text: string, kind: "js" | "css"): Promise<{ bytes: number; minifiedBytes: number; savedShare: number } | undefined> {
+export async function minifyVerdict(text: string, kind: "js" | "css"): Promise<MinifyVerdict | undefined> {
   const bytes = Buffer.byteLength(text, "utf8");
   if (bytes < MINIFY_MIN_BYTES || !looksUnminified(text)) return undefined;
   const minifiedBytes = await minifiedSize(text, kind);

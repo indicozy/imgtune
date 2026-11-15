@@ -95,6 +95,9 @@ export async function readResourceBody(record: ResourceRecord, response: Respons
   }
   const length = Number(response.headers()["content-length"]);
   record.bytes = encoded > 0 ? encoded : Number.isFinite(length) && length >= 0 ? length : 0;
+  // The wire size: the encoded body when the response is encoded; an unencoded one's body is its wire size.
+  if (record.contentEncoding !== undefined && encoded > 0) record.transferBytes = encoded;
+  else record.transferBytes = record.bytes;
   if (record.bytes > RESOURCE_BODY_MAX || !anyAnalyzerWants(record, analyzers)) return;
   const body = await response.body().catch(() => undefined);
   if (body === undefined) return;

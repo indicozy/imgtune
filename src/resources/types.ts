@@ -12,6 +12,8 @@ export interface ResourceRecord {
   contentType: string;           // lower-cased, without parameters
   contentEncoding?: string;      // response header, lower-cased: "br" | "gzip" | "zstd" | "deflate" | undefined
   bytes: number;                 // decoded body length (or the sum of range lengths for media)
+  /** The bytes on the wire: the encoded body when the response has a Content-Encoding, else the body length (see readResourceBody). */
+  transferBytes?: number;
   status: number;
   thirdParty: boolean;
   body?: Buffer;                 // present when an analyzer's wants() said so and the body is ≤ 20 MB

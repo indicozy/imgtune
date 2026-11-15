@@ -370,6 +370,28 @@ for an LCP-path finding, which is about when the image loads. Its `details` hold
 | `details.vendor` | for `embed-no-embed`: `x`, `instagram`, `tiktok` or `facebook`; the finding is also `thirdParty: true` |
 | `locator` | `selector`, and `file` and `line` when the element resolves |
 
+## JavaScript and CSS (0.4.0)
+
+JS and CSS findings are `resources` entries with `kind` `js` (a script, or a module or package in one) or `css` (a stylesheet).
+Each has `id`, `kind`, `url`, `bytes` (the transfer bytes of the file, per view), `savedBytes` (per view), `estimate`, `title`,
+`fix` (lines) and `details`. Ids are `<kind>:<hash>` for a file, and `<kind>:<tag>:<hash>` for the others, where the tag is
+`never`, `dup`, `polyfill`, `vendor`, `unused` or `minify`.
+
+| `details` field | in | meaning |
+| --- | --- | --- |
+| `unusedShare`, `totalBytes`, `usedBytes` | file (`js:` or `css:` with the file hash) | the unused share of the file on the page, its size and its used size, in code units |
+| `module`, `package`, `version`, `routeType`, `routePages` | never runs | the source module (`src/...` or `pkg:<name>`), its package and version, the route type, and the pages of that route type |
+| `kind`, `module`, `chunks`, `copies` | duplicates | `versions` (one package at two or more versions) or `chunks` (one module in two or more chunks) |
+| `polyfill`, `module` | polyfill | the polyfill's name, and its module when it is a module (absent for a whole file) |
+| `sourceBytes`, `minifiedBytes` | minify | the file's size and the estimated minified size (the saving is an estimate) |
+| `vendor`, `domain`, `pages`, `usedShare` | vendor | the vendor's name, its registrable domain, the pages it loads on, and its used share |
+| `pages`, `usedShare` | unused everywhere | the pages the file or vendor loads on (all of them), and its used share |
+| `thirdParty` | any | `true` when the file is on another registrable domain than the page (the title says "ask the vendor") |
+
+A never-runs finding gets `locator: { file, line }` in an `audit` or `check` run with a project root: the first static import of
+the module, or of the package, in the project. Other runs leave it out. The JSON has every JS and CSS finding of a page; the
+text output shows the 10 heaviest.
+
 ## Fonts (0.3.0)
 
 Font findings are the `resources` entries with `kind: "font"` (the same shape as every resource finding: `id`, `url`,
@@ -419,3 +441,31 @@ table, with each page's top groups and the method. The CI action posts that Mark
 An image record's `fix` may carry `noSaving`: the reason a proposed `sizes` was left out (its predicted outcome adds
 bytes, or changes no bytes). In that case `fix.sizes` is absent and `fix.bytes.sizes` is 0. The reason also appears in the
 record's `evidence.notes`.
+
+## Diff (0.4.0)
+
+A diff check (`check` or `audit` with `--since` or `--changed-files`) writes a `diff` object into `run.json`. It is absent from
+other runs.
+
+- `base`: `"base-scan <dir>"`, `"base-url <origin>"`, or `"none"` (touched and untouched only, no comparison).
+- `head`: the site or list the run checked, as given.
+- `since`: the git ref of `--since`, or `null` for `--changed-files`.
+- `pages[]`: each picked page: `url`, and `reasons` (why it was picked: `route file <file>`, `imports <changed> via <file>`,
+  `references <path> in <file>`, `asset <path> loaded by the base scan`, `agent: <why>`, or `agent`).
+- `findings[]`: every classified finding: `class` (`added`, `grew`, `fixed`, `touched`, `untouched` or `failed`), `delta`
+  (bytes per view, negative when fixed; for a grew finding the larger growth, for a fixed one the more negative change),
+  and `item`:
+  - `item.key`: the finding's key on the page: the image join key, `video:<url>`, or `<kind>:<url>` (with an id suffix when a
+    URL has several findings);
+  - `item.page`: the head page URL;
+  - `item.bytesPerView`, `item.saving`: the bytes per view and the saving per view, in bytes;
+  - `item.file`, `item.line`: the source location, when it resolved;
+  - `item.assetPath`: the `public/` file the finding loads, when the repo has it;
+  - `item.variant`: present when the page varies between runs.
+- `unmapped[]`: changed files that map to no page: `{ file, why }`, where `why` is `no page`, `not a page file`,
+  `dynamic route, no known URL` or `unresolved import`.
+- `capped[]`: picked pages over `--max-pages`: `{ url, reasons }`.
+- `siteWide[]`: site-wide changes: `{ file, reason }`. When any is present, the run was the sampled check and `pages` is empty.
+
+The rendered hint lines are not in the JSON. `hints --diff <run dir>` prints them from `diff-hints.txt`.
+
