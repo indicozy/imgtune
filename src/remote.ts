@@ -10,6 +10,7 @@ import { MAX_INPUT_PIXELS, openImage } from "./image-open.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
 import { hiddenPagesLine, hiddenVideoPagesLine, commentHints, hiddenSummaryLine, videoRowOf, videoTotalsLine } from "./hints.js";
 import { lcpLinesOf } from "./lcp.js";
+import { notInDocument } from "./loading.js";
 import { MAX_MAX_QUALITIES, MIN_MAX_QUALITIES, planQualityCap, qualitiesLine } from "./qualities-cap.js";
 import type { LocateSummary } from "./locate-join.js";
 export { mdCode, mdText, safeText };
@@ -1159,6 +1160,13 @@ export interface ObservedImage {
   inFirstViewport: boolean;
   /** The element asks for lazy loading (loading="lazy"). */
   lazy?: boolean;
+  /** The element's fetchpriority attribute, lower-cased, when it has one. */
+  fetchpriority?: string;
+  /**
+   * The file the element names is not in the page's response HTML (read once, after the fresh load; see loading.ts
+   * notInDocument): the page's script inserts it. Absent when it is in the HTML, and when the HTML was not read.
+   */
+  notInHtml?: true;
   /**
    * Set on a video's poster added as an image (see withPosterImages): the video's selector. The record then says it is a
    * poster, and its box is the video's.
@@ -1270,7 +1278,7 @@ export interface MediaRecord {
  * The page's largest contentful paint, as the page stood before its first scroll: an image (its index among the page's
  * <img> elements, the same index as ObservedImage.index), another element, or none (no LCP entry).
  */
-export type LcpObservation = { kind: "image"; index: number } | { kind: "other" } | { kind: "none" };
+export type LcpObservation = { kind: "image"; index: number } | { kind: "other"; url?: string } | { kind: "none" };
 
 /** The most owner components whose function location is read per image (nearest first). */
 export const MAX_FUNCTION_LOCATIONS = 8;
@@ -1691,6 +1699,7 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
           nextImage: img.hasAttribute("data-nimg"),
           inFirstViewport: rect.bottom > 0 && rect.top < window.innerHeight,
           lazy: img.loading === "lazy",
+          ...(img.getAttribute("fetchpriority") ? { fetchpriority: (img.getAttribute("fetchpriority") as string).toLowerCase() } : {}),
           ...(hidden !== undefined
             ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}) }
             : {}),
@@ -1969,7 +1978,8 @@ export async function installLcpObserver(context: BrowserContext): Promise<void>
  * The LCP as the page stands before its first scroll (settlePage's beforeScroll). The images in the viewport get a moment to
  * finish, since an image LCP is an entry only once it is painted; then two frames for the paint, and the buffered
  * largest-contentful-paint entries are read. An image LCP is its <img>'s index among the page's images (the ObservedImage
- * index); any other element is "other"; no entry is "none". Nothing is written to the page.
+ * index); any other element is "other", with the entry's URL when it has one (a CSS background image); no entry is "none".
+ * Nothing is written to the page.
  */
 export async function readLcp(page: Page): Promise<LcpObservation> {
   return page.evaluate(
@@ -1997,7 +2007,7 @@ export async function readLcp(page: Page): Promise<LcpObservation> {
       const started = performance.now();
       let seen = -1;
       let stableSince = started;
-      const lastEntry = (): (PerformanceEntry & { element?: Element | null }) | undefined => entries[entries.length - 1];
+      const lastEntry = (): (PerformanceEntry & { element?: Element | null; url?: string }) | undefined => entries[entries.length - 1];
       while (performance.now() - started < capMs) {
         await new Promise<void>((done) => setTimeout(done, 50));
         if (entries.length !== seen) {
@@ -2014,7 +2024,7 @@ export async function readLcp(page: Page): Promise<LcpObservation> {
         const index = Array.from(document.querySelectorAll("img")).indexOf(element);
         if (index >= 0) return { kind: "image", index };
       }
-      return { kind: "other" };
+      return typeof last.url === "string" && last.url !== "" ? { kind: "other", url: last.url } : { kind: "other" };
     },
     { capMs: LCP_READ_CAP_MS, keyName: LCP_KEY },
   );
@@ -2487,6 +2497,8 @@ async function readGroup(
       let loaded: { response: BrowserResponse | null; loadTimedOut: boolean } | undefined;
       // The page's load event, in epoch ms: the resource records are late when they start well after it (see LATE_AFTER_LOAD_MS).
       let loadedAt: number | undefined;
+      // The response HTML of the document (see the fresh load's read below).
+      let documentHtml: string | undefined;
       for (const [step, viewport] of viewports.entries()) {
         const blockedBefore = blockedRequests;
         const thirdBefore = thirdPartyBlocked;
@@ -2518,6 +2530,12 @@ async function readGroup(
           }
           // What the page shows, once it has settled (the resource analyzers read it; a light read takes none).
           const pageContext = captureResources && !light ? await measure("page context", () => readPageContext(page)) : undefined;
+          // The document's response HTML, read once per page at the fresh load: an image the markup does not name is inserted
+          // by script (loading.ts notInDocument). A light read takes none.
+          if (step === 0 && !light && loaded?.response) {
+            documentHtml = await measure("document html", () => (loaded?.response as BrowserResponse).text()).catch(() => undefined);
+          }
+          if (documentHtml !== undefined) for (const img of seen.images) if (notInDocument(img.currentSrc, documentHtml)) img.notInHtml = true;
           const status = loaded?.response?.status();
           if (debug !== undefined && functionsWanted !== undefined) {
             for (const img of seen.images) {
