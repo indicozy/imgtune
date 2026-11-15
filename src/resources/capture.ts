@@ -119,6 +119,11 @@ export async function readPageContext(page: Page, vendors: readonly EmbedVendor[
       const TEXT_MAX = 200_000;
       const MAX_TEXT_ELEMENTS = 6000;
       const unquote = (value: string): string => value.trim().replace(/^["']|["']$/g, "").toLowerCase();
+      // A face's weight as the CSSOM and the rule spell it: "normal" and "bold" are 400 and 700, a rule with none is 400.
+      const weightKey = (value: string): string => {
+        const w = value.trim().toLowerCase();
+        return w === "" || w === "normal" ? "400" : w === "bold" ? "700" : w;
+      };
       const selectorOf = (el: Element): string => {
         const id = /^[A-Za-z][\w-]*$/.test(el.id) ? `#${el.id}` : "";
         const cls = Array.from(el.classList).slice(0, 2).map((c) => `.${c}`).join("");
@@ -168,7 +173,7 @@ export async function readPageContext(page: Page, vendors: readonly EmbedVendor[
         for (const rule of Array.from(rules)) {
           if (!(rule instanceof CSSFontFaceRule)) continue;
           const family = unquote(rule.style.getPropertyValue("font-family"));
-          const weight = rule.style.getPropertyValue("font-weight") || "400";
+          const weight = weightKey(rule.style.getPropertyValue("font-weight"));
           const fontStyle = rule.style.getPropertyValue("font-style") || "normal";
           const src = rule.style.getPropertyValue("src");
           const match = /url\(\s*["']?([^"')]+)["']?\s*\)/.exec(src);
@@ -182,7 +187,7 @@ export async function readPageContext(page: Page, vendors: readonly EmbedVendor[
       const fontFaces: PageContextData["fontFaces"] = [];
       document.fonts.forEach((face) => {
         const family = unquote(face.family);
-        const info = faceRules.get(`${family}|${face.weight}|${face.style}`);
+        const info = faceRules.get(`${family}|${weightKey(String(face.weight))}|${face.style}`);
         fontFaces.push({
           family,
           weight: face.weight,
