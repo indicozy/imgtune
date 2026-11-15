@@ -37,6 +37,7 @@
 - "Loaded on all N pages" (first-party files and vendors) is judged only on a run with at least two scanned pages in all, across route types. A single-page run never says "all 1 pages".
 - JS "never runs" is now "did not run during load", a lead (out of the headline totals). A module any page ran (at more than 1%) is not claimed, whatever its route type. Load-time coverage cannot see code that runs on an interaction, so the hint says to check first that nothing needs it before interaction.
 - JS "never runs" is judged only when its route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding.
+- A preload whose response is 4xx or 5xx gets its own line, `preload of <file> fails (<status>): remove it`, with the error body's transfer bytes and no saving. It is never reported as an unused preload.
 - An unused preload is judged only when the served HTML or its `Link:` header names it. A preload that a script inserted at runtime is not judged, and the page gets one line, `N runtime preloads not judged`.
 - An LCP CSS background whose URL the served HTML names (an inline style, an <img>, or a preload) is found with the document, so it gets no "has no priority" finding from its request timing.
 - On a replay (`IMGTUNE_REPLAY_HAR`), a video preload finding says "bytes on load not measured on replay" and claims no bytes: a replayed range returns the whole recorded body.

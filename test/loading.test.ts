@@ -177,6 +177,21 @@ describe("lcpFindings: the LCP image has no priority", () => {
     expect(f.fix).toEqual([`preload it: <link rel=preload as=image href=${page}hero.jpg fetchpriority=high> (the LCP image body > img (hero.jpg) is inserted by script)`]);
   });
 
+  it("reports a preload whose response fails as a removal, never as an unused preload with a saving", () => {
+    const dead = `${page}dead.woff2`;
+    const failed = { url: dead, pageUrl: page, viewport: "desktop", resourceType: "font", contentType: "text/html", bytes: 512, transferBytes: 300, status: 404, thirdParty: false };
+    const views = [
+      viewWith("desktop", 1280, { preloads: [{ rel: "preload", href: dead, as: "font" }] }, { resources: [failed] }),
+    ];
+    const found = preloadFindings(input([], views));
+    const dead404 = found.filter((f) => f.url === dead);
+    expect(dead404).toHaveLength(1);
+    expect(dead404[0].title).toBe(`preload of dead.woff2 fails (404): remove it`);
+    expect(dead404[0].savedBytes).toBe(0);
+    expect(dead404[0].bytes).toBe(300);
+    expect(found.some((f) => f.id.startsWith("loading:preload:") && f.url === dead)).toBe(false);
+  });
+
   it("skips a preload that is not in the served HTML or its Link header, and counts the runtime ones once", () => {
     const served = { rel: "preload", href: `${page}served.woff2`, as: "font" };
     const runtime = { rel: "preload", href: `${page}runtime.png`, as: "image", runtime: true as const };
