@@ -43,6 +43,21 @@ body { font-family: Georgia, serif; margin: 0; }</style></head>
     await new Promise<void>((resolve) => server?.close(() => resolve()));
   });
 
+  it("gives no loading findings with resources off", async () => {
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const out = await mkdtemp(join(tmpdir(), "imgtune-loading-off-"));
+    const options: ScanOptions = { outDir: out, cwd: out, aggressive: false, quality: false, viewports: [desktop], log: () => undefined, resources: false };
+    try {
+      const [result] = await runScan([`${base}/page`], options);
+      expect(result.status).toBe("ok");
+      expect(result.resources).toBeUndefined();
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("reports the lazy LCP image and the unused font preload, each with its check and viewport", async () => {
     const { mkdtemp, rm } = await import("node:fs/promises");
     const { tmpdir } = await import("node:os");

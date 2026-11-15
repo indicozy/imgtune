@@ -3847,13 +3847,16 @@ export async function analysePage(
     [...images, ...backgroundRecords].flatMap((r) => (r.hidden !== undefined && r.hidden.shownIn.length === 0 ? [r.current.src] : [])).filter((src): src is string => src !== undefined && src !== ""),
   );
   const found = resourcesFound?.filter((finding) => finding.kind === "favicon" || !neverShown.has(finding.url));
-  // The loading findings (kind loading) of the page's own markup and observations: the same list, in the same order.
-  const loadingFound = loadingFindingsOf({
-    pageUrl: ctx.pageUrl,
-    images: [...images, ...backgroundRecords],
-    videos,
-    views: observations.map(loadingViewOf),
-  });
+  // The loading findings (kind loading) of the page's own markup and observations: the same list, in the same order. They are
+  // resource analysis, so --no-resources (no resource capture) gives none.
+  const loadingFound = observations.some((o) => o.resources !== undefined)
+    ? loadingFindingsOf({
+        pageUrl: ctx.pageUrl,
+        images: [...images, ...backgroundRecords],
+        videos,
+        views: observations.map(loadingViewOf),
+      })
+    : [];
   const resources = found !== undefined || loadingFound.length > 0 ? sortFindings([...(found ?? []), ...loadingFound]) : undefined;
   return {
     ...base,
