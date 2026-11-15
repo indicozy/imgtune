@@ -16,6 +16,7 @@ loop, scanning many pages, repo images, CI, how the numbers are made, and each t
 - [3D models](/guide/3d-models): glTF and GLB, meshopt and textures.
 - [Audio](/guide/audio): Opus re-encodes and lazy loading.
 - [Favicons](/guide/favicons): favicons and apple-touch-icons over their size.
+- [JavaScript and CSS](/guide/javascript-and-css): unused code per file and per module, never-run modules, duplicates, polyfills, unminified files and third-party vendors.
 - [Resources](/guide/resources): the overview of the non-image checks, their labels, the budget and the flags.
 
 ## The guides

@@ -1,0 +1,66 @@
+# JavaScript and CSS
+
+imgtune measures the scripts and stylesheets a page loads and does not run. It reports the bytes a visitor downloads for code
+the scan never used, names the source module the bytes came from when the build ships a source map, and gives the fix. It
+does not measure time spent running code (main-thread time, TBT or execution cost): Lighthouse and the performance guide
+cover that.
+
+## What is checked
+
+- **Unused code per file.** Chromium's coverage of each script and stylesheet, across every viewport and the scroll pass. A
+  byte counts as used if any viewport used it. A file with 30% or more unused is reported, with the saving at its compressed
+  size.
+- **Never runs.** A source module (a file of your project, or a package in `node_modules`) that is loaded on every page of a
+  route type and whose code runs on none of them. It needs a source map in the build; in a dev server they are always there.
+  The fix is to import it with `dynamic()` or `import()` where it is used.
+- **Duplicates.** A package at two versions on one page, or the same module in two chunks. The saving is every copy but the
+  largest.
+- **Legacy polyfills.** core-js, regenerator-runtime, `@babel/polyfill`, whatwg-fetch, promise-polyfill, Next's
+  `polyfills-*.js` chunk, and polyfill.io or cdnjs polyfill files. The hint is to raise the browserslist target: a modern
+  browser does not need them.
+- **Unminified files.** A JavaScript or CSS file of at least 5 KB that a minifier would shrink by at least 20%. The saving is
+  an estimate (see below).
+- **Third-party scripts by vendor.** The bytes per view of each vendor, the pages it loads on, and its used share. Named vendors
+  include Google Tag Manager, Google Analytics, Meta Pixel, Hotjar, Intercom, HubSpot, Segment, X widgets, YouTube, Vimeo,
+  Google Maps, Stripe, reCAPTCHA, Cloudflare Insights, TikTok and LinkedIn. The fix is to load the vendor on interaction, or
+  only on the pages that use it. Third-party findings are labelled "ask the vendor".
+- **Loaded everywhere, used on almost none.** A file or vendor that every scanned page loads, with under 5% of it used on each.
+  The fix is to remove it or load it only where it is used.
+
+## Reading the numbers
+
+- **Bytes are transfer bytes.** The unused share of a file is applied to what the page downloaded, so a file served
+  compressed is counted at its compressed size.
+- **Coverage is a lower bound on use.** Code that runs only after an interaction (a menu, a form, a modal) looks unused. So a
+  module is called "never runs" only when no page of its route type runs it, after the scroll pass, and the finding says
+  "loaded on page load and not run during the scan; check whether it is needed before interaction". A boundary byte of a
+  neighbouring line does not count as code that runs: a module with at most 1% of its bytes used still counts as never running.
+- **The unminified saving is an estimate.** imgtune removes comments and collapses whitespace to measure a minified size. A real
+  minifier also renames and drops code, so the real saving is larger. The finding is labelled "(est.)".
+- **Source maps.** Without a source map, a finding is per file ("no source map: attribution per file only"). Module names need
+  the map. A third-party script gets no source map: its findings are per vendor.
+
+## Where each finding points
+
+- A file finding names the file, with the percentage of it that the page uses. The fix is to split it or lazy-load the part
+  that is not used.
+- A never-runs module names its module and package, and in an `audit` or `check` run with a project root (`--root`, or a folder
+  with `package.json` or `.git` above the scan) it gets the `file:line` of its first static import. Scan and run do not
+  locate imports.
+- Duplicates and polyfills name the package, its versions, or the polyfill, with the fix line.
+
+## Flags and options
+
+- `--no-resources` turns this check off with the other resource checks.
+- `--resource-time` bounds the heavy work (attribution and the minify check) across the run, as for the other resource checks.
+- On browsers other than Chromium the coverage is not available, so the check is skipped.
+
+## Limits
+
+- Coverage runs on Chromium only.
+- The render-blocking CSS check (unused CSS at first paint, with the "inline the critical CSS" hint) is not in 0.4.
+- A page's coverage covers the viewports and the scroll pass of the scan. Code behind a login or a flow the scan does not walk
+  shows as unused.
+- Coverage is read in the same page loads as the rest of the scan: there are no extra navigations.
+
+See [Resources](/guide/resources) for the labels and the totals, and [Output JSON](/reference/output-json) for the fields.
