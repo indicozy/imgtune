@@ -35,6 +35,7 @@
 - Asset references: a public/ file a page loads is traced to the pages that load it, through the base scan or, without a base,
   through every text file that names its path (binary files are not read).
 - JS "never runs" and "loaded on all N pages" are judged only when the route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding. A page of a route type with one page is left out of "loaded on all N pages".
+- An LCP CSS background whose URL the served HTML names (an inline style, an <img>, or a preload) is found with the document, so it gets no "has no priority" finding from its request timing.
 - A vendor row sums the wire bytes of every script response of the vendor on each page, once per URL. Before, it summed only the scripts with captured coverage, so a vendor with a script that had no captured text was under-counted.
 - An embed loader's finding claims the transfer bytes (what crosses the wire) of the loader and its frames, not their decoded sizes. The X loader row claimed 411 KB for 131 KB on the wire.
 - A file's finding details label its size as `decodedBytes` (the captured text, decoded); the saving is its unused share of the transfer bytes. The key was `totalBytes`.

@@ -177,6 +177,17 @@ describe("lcpFindings: the LCP image has no priority", () => {
     expect(f.fix).toEqual([`preload it: <link rel=preload as=image href=${page}hero.jpg fetchpriority=high> (the LCP image body > img (hero.jpg) is inserted by script)`]);
   });
 
+  it("does not mark a CSS background late when its URL is in the served HTML (an inline style)", () => {
+    const bg: ImageRecord = {
+      ...imageRecord("bg", []),
+      kind: "css-background",
+      current: { src: `${page}bg.png`, srcsetCandidates: [] },
+      lcpViewports: undefined,
+    };
+    const views = [view("desktop", { lcp: { kind: "other", url: `${page}bg.png`, inHtml: true } })];
+    expect(lcpFindings(input([bg], views))).toEqual([]);
+  });
+
   it("asks for a preload of a CSS background that is the LCP, unless it is preloaded", () => {
     const bg: ImageRecord = {
       ...imageRecord("bg", []),

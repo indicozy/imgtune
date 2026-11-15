@@ -1297,7 +1297,11 @@ export interface MediaRecord {
  * The page's largest contentful paint, as the page stood before its first scroll: an image (its index among the page's
  * <img> elements, the same index as ObservedImage.index), another element, or none (no LCP entry).
  */
-export type LcpObservation = { kind: "image"; index: number } | { kind: "other"; url?: string } | { kind: "none" };
+export type LcpObservation =
+  | { kind: "image"; index: number }
+  /** `inHtml`: the URL is named in the served HTML (an inline style, an <img>, a preload), so it is found early. */
+  | { kind: "other"; url?: string; inHtml?: true }
+  | { kind: "none" };
 
 /** The most owner components whose function location is read per image (nearest first). */
 export const MAX_FUNCTION_LOCATIONS = 8;
@@ -2624,6 +2628,8 @@ async function readGroup(
           }
           const lcpImage = lcp?.kind === "image" ? seen.images.find((img) => img.index === lcp.index) : undefined;
           if (documentHtml !== undefined && lcpImage !== undefined && notInDocument(lcpImage.currentSrc, documentHtml)) lcpImage.notInHtml = true;
+          // A background LCP whose URL the served HTML names (an inline style) is discovered with the document, not late.
+          if (documentHtml !== undefined && lcp?.kind === "other" && lcp.url !== undefined && !notInDocument(lcp.url, documentHtml)) lcp.inHtml = true;
           const status = loaded?.response?.status();
           if (debug !== undefined && functionsWanted !== undefined) {
             for (const img of seen.images) {

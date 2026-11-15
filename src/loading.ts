@@ -174,7 +174,7 @@ export function lcpFindings(input: LoadingInput): ResourceFinding[] {
       const entry = imageLcp.get(record) ?? { viewports: [], view, img };
       entry.viewports.push(view.viewport);
       imageLcp.set(record, entry);
-    } else if (lcp.kind === "other" && lcp.url !== undefined) {
+    } else if (lcp.kind === "other" && lcp.url !== undefined && lcp.inHtml !== true) {
       const entry = backgroundLcp.get(lcp.url) ?? { viewports: [], view };
       entry.viewports.push(view.viewport);
       backgroundLcp.set(lcp.url, entry);
