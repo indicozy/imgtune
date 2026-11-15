@@ -2,6 +2,8 @@
 // --urls-from, and --since or --changed-files, with the other diff flags); --format text|json chooses the output. It shows the
 // pages with their reasons, the site-wide files, the unmapped files and the capped pages, and exits 0.
 import { DEFAULT_CHECK_SAMPLE, parseCheckArgs, resolveCheckUrls } from "../check.js";
+import { readFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { safeText } from "../text.js";
 import { agentUrlsOf, planDiff } from "./run.js";
 
@@ -61,4 +63,20 @@ export function textOf(result: PagesOutput, changedCount: number): string {
   for (const u of result.unmapped) lines.push(`unmapped: ${safeText(u.file, 200)} (${u.why})`);
   for (const c of result.capped) lines.push(`capped (over --max-pages): ${safeText(c.url, 300)}`);
   return `${lines.join("\n")}\n`;
+}
+
+/**
+ * `imgtune hints --diff <run dir>`: the added, grew and touched hints of a diff check (its diff-hints.txt). Prints the lines
+ * for an agent to apply; the other findings are in run.json.
+ */
+export async function hintsDiffCommand(argv: string[], cwd: string): Promise<{ output: string; exitCode: number }> {
+  const dir = argv.find((a) => !a.startsWith("--"));
+  if (dir === undefined) throw new Error("usage: imgtune hints --diff <check or audit run dir>");
+  let text: string;
+  try {
+    text = await readFile(join(resolve(cwd, dir), "diff-hints.txt"), "utf8");
+  } catch {
+    throw new Error(`${safeText(dir)} has no diff: run check with --since or --changed-files into it`);
+  }
+  return { output: text, exitCode: 0 };
 }

@@ -8,7 +8,7 @@ import { imageCommand } from "./image-file.js";
 import { compareCommand } from "./compare.js";
 import { reportCommand } from "./report.js";
 import { runCommand, DEFAULT_RUN_DIR, DEFAULT_DEEP } from "./run.js";
-import { pagesCommand } from "./diff/pages-command.js";
+import { hintsDiffCommand, pagesCommand } from "./diff/pages-command.js";
 import { checkCommand, DEFAULT_CHECK_DIR, DEFAULT_CHECK_SAMPLE } from "./check.js";
 import { auditCommand, DEFAULT_AUDIT_DIR, DEFAULT_MAX_LOCALES } from "./audit.js";
 import { ALLOW_THIRD_PARTY_NOTE } from "./third-party.js";
@@ -248,6 +248,13 @@ Options:
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
+  --since <ref>                   diff check: scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
+  --changed-files <file|->        diff check: the change as a unified diff or a path list, from a file or "-" (instead of --since)
+  --base-scan <dir>               diff check: an earlier check or audit folder, the base of the comparison
+  --base-url <url>                diff check: scan the same pages on this base origin, for the base
+  --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
+  --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
+  --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
   -h, --help                      show this help
 `;
 
@@ -289,6 +296,30 @@ Options:
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
+  --since <ref>                   diff check: scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
+  --changed-files <file|->        diff check: the change as a unified diff or a path list, from a file or "-" (instead of --since)
+  --base-scan <dir>               diff check: an earlier check or audit folder, the base of the comparison
+  --base-url <url>                diff check: scan the same pages on this base origin, for the base
+  --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
+  --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
+  --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
+  -h, --help                      show this help
+`;
+
+const PAGES_HELP = `Usage: imgtune pages <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> (--since <ref> | --changed-files <file|->) [options]
+
+The pages a change can affect, printed with the reason of each: the pages the change reaches through the imports, the
+routes it maps to, the public/ assets it loads. Also printed: the site-wide files (the whole list is then checked by sample),
+the changed files that map to no page, and the pages over --max-pages. Nothing is scanned. Exit 0.
+
+Options:
+  --since <ref>                   the change since <ref> (the working tree's edits too, unless CI=true)
+  --changed-files <file|->        the change as a unified diff or a path list, from a file or "-"
+  --urls-from <file|sitemap-url>  the URL list (a list line may carry "url  # why": the reason is "agent: why")
+  --base-scan <dir>               an earlier check or audit folder: its assets name the pages that load them
+  --max-pages <N>                 the most pages picked (1 to 500, default 30)
+  --diff-ignore <glob,...>        more paths to ignore, on top of the defaults
+  --format text|json              text (default), or the JSON object pages, siteWide, unmapped, capped
   -h, --help                      show this help
 `;
 
@@ -339,6 +370,10 @@ Options:
 `;
 
 const HINTS_HELP = `Usage: imgtune hints <scan.json> [<scan.json> ...] [options]
+       imgtune hints --diff <check or audit run dir>
+
+With --diff: the added, grew and touched hints of a diff check (written by check or audit with --since or --changed-files), for an
+agent to apply. The other findings and the untouched count are in the run's run.json.
 
 Prints a compact batch of the per-image fix hints of one or more scanned pages, sorted by the bytes a fix saves. Each hint
 names the image, its component and file:line when they resolved, the sizes and quality to use, and the two byte numbers.
@@ -479,6 +514,7 @@ async function main(): Promise<void> {
     else if (argv[0] === "run") process.stdout.write(RUN_HELP);
     else if (argv[0] === "check") process.stdout.write(CHECK_HELP);
     else if (argv[0] === "audit") process.stdout.write(AUDIT_HELP);
+    else if (argv[0] === "pages") process.stdout.write(PAGES_HELP);
     else if (argv[0] === "summary") process.stdout.write(SUMMARY_HELP);
     else process.stdout.write(argv.includes("scan") ? SCAN_HELP : USAGE);
     return;
@@ -497,6 +533,13 @@ async function main(): Promise<void> {
 
   if (argv[0] === "audit") {
     const outcome = await auditCommand(argv.slice(1), process.cwd(), progress);
+    process.stdout.write(outcome.output);
+    process.exitCode = outcome.exitCode;
+    return;
+  }
+
+  if (argv[0] === "hints" && argv.includes("--diff")) {
+    const outcome = await hintsDiffCommand(argv.slice(1).filter((a) => a !== "--diff"), process.cwd());
     process.stdout.write(outcome.output);
     process.exitCode = outcome.exitCode;
     return;

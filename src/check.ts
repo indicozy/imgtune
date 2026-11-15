@@ -13,7 +13,7 @@ import { BROKEN_EXIT, surveyStop, type SurveyStop } from "./broken.js";
 import { DEFAULT_THIRD_PARTY, parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
 import { checkDiffOptions, DIFF_FLAGS, newDiffOptions, setDiffFlag, type DiffOptions } from "./diff/flags.js";
-import { diffJson, diffLines, overAddedLimit, summaryOf, type DiffRun } from "./diff/result.js";
+import { diffHintLines, diffJson, diffLines, overAddedLimit, summaryOf, type DiffRun } from "./diff/result.js";
 import { agentUrlsOf, baseUrlsOf, checkBaseSettings, diffRunOf, planDiff, type DiffPlan } from "./diff/run.js";
 import {
   MAX_IDLE_TIMEOUT_MS,
@@ -523,6 +523,8 @@ export async function finishCheck(input: FinishInput): Promise<{ output: string;
     exitCode,
     report: "report.md",
   };
+  // The rendered hint lines of a diff, for `hints --diff` (the JSON leaves them out).
+  if (input.diff !== undefined) await writeFileAtomic(join(outRoot, "diff-hints.txt"), `${diffHintLines(input.diff).join("\n")}\n`, { root: outRoot });
   manifest.files = await filesOf(outRoot);
   await writeFileAtomic(join(outRoot, "run.json"), `${JSON.stringify(manifest, null, 2)}\n`, { root: outRoot });
 
