@@ -20,3 +20,164 @@ describe("notInDocument", () => {
     expect(notInDocument("https://shop.example/", html)).toBe(false);
   });
 });
+
+// ---- the LCP checks (loading.ts lcpFindings), built from synthetic records and views ----
+
+import type { ImageRecord, ImagePerViewport } from "../src/images.js";
+import type { ObservedImage } from "../src/remote.js";
+import type { PageContextData } from "../src/resources/capture.js";
+import { lcpFindings, startsLate, type LoadingInput, type LoadingView } from "../src/loading.js";
+import type { ResourceFinding } from "../src/resources/types.js";
+
+const page = "https://shop.example/";
+
+function observed(index: number, currentSrc: string, over: Partial<ObservedImage> = {}): ObservedImage {
+  return { index, currentSrc, renderedWidth: 300, renderedHeight: 300, srcset: "", classes: "", nextImage: false, inFirstViewport: true, ...over };
+}
+
+function row(viewport: string, over: Partial<ImagePerViewport> = {}): ImagePerViewport {
+  return { viewport, dpr: 2, renderedCssPx: 300, neededPx: 600, servedBytes: 400 * 1024, undersized: false, loaded: true, ...over };
+}
+
+/** An <img> record whose LCP viewports are given; its domIndex per viewport is `domIndex`. */
+function imageRecord(id: string, lcpAt: string[], over: { lazy?: boolean; fetchpriority?: string; notInHtml?: true; component?: string; file?: string; line?: number; src?: string; domIndex?: number } = {}): ImageRecord {
+  const src = over.src ?? `${page}hero.jpg`;
+  return {
+    id,
+    page,
+    locator: { component: over.component !== undefined ? [over.component] : ["Hero"], file: over.file, line: over.line, selector: "body > img", classes: "", loader: "plain-img" },
+    tunable: { width: true, quality: true },
+    current: { src, srcsetCandidates: [] },
+    ...(over.lazy !== undefined ? { lazy: over.lazy } : {}),
+    ...(over.fetchpriority !== undefined ? { fetchpriority: over.fetchpriority } : {}),
+    ...(over.notInHtml !== undefined ? { notInHtml: over.notInHtml } : {}),
+    lcpViewports: lcpAt,
+    perViewport: [row("iphone-15", { lcp: lcpAt.includes("iphone-15"), domIndex: over.domIndex ?? 0 }), row("desktop", { lcp: lcpAt.includes("desktop"), domIndex: over.domIndex ?? 0 })],
+    fix: { bytes: { saved: 0, addedForSharpness: 0, sizes: 0, quality: 0 } },
+    evidence: { rung: "measured-page", notes: [] },
+  };
+}
+
+function view(viewport: string, over: Partial<LoadingView> = {}): LoadingView {
+  return { viewport, width: viewport === "desktop" ? 1280 : 390, images: [], backgrounds: [], ...over };
+}
+
+function input(images: ImageRecord[], views: LoadingView[]): LoadingInput {
+  return { pageUrl: page, images, videos: [], views };
+}
+
+/** Timing of a page: two stylesheets that end at 300 and 400 ms, and an image that starts at `start`. */
+function timingWith(start: number, url = `${page}hero.jpg`): PageContextData {
+  return {
+    text: "",
+    usedFonts: [],
+    fontFaces: [],
+    icons: [],
+    audio: [],
+    lottie: [],
+    models: [],
+    requested: { scripts: [], stylesheets: [`${page}a.css`, `${page}b.css`] },
+    timing: [
+      { url: `${page}a.css`, initiator: "link", start: 10, end: 300 },
+      { url: `${page}b.css`, initiator: "link", start: 12, end: 400 },
+      { url, initiator: "img", start, end: start + 50 },
+    ],
+  };
+}
+
+describe("lcpFindings: the LCP image is lazy", () => {
+  it("names the element, the viewports, and the fix, with no bytes saved and the LCP path marked", () => {
+    const record = imageRecord("hero", ["iphone-15"], { lazy: true, file: "components/hero.tsx", line: 42 });
+    const views = [view("iphone-15", { lcp: { kind: "image", index: 0 }, images: [observed(0, `${page}hero.jpg`)] })];
+    const found = lcpFindings(input([record], views));
+    expect(found).toHaveLength(1);
+    const f = found[0] as ResourceFinding;
+    expect(f.kind).toBe("loading");
+    expect(f.savedBytes).toBe(0);
+    expect(f.details).toMatchObject({ check: "lcp-lazy", viewports: ["iphone-15"], lcpPath: true });
+    expect(f.locator).toEqual({ selector: "body > img", file: "components/hero.tsx", line: 42 });
+    expect(f.fix).toEqual(['remove loading="lazy" and add fetchpriority="high" on the LCP image components/hero.tsx:42']);
+  });
+
+  it("adds the first-viewport count when the element is one of a repeated list", () => {
+    const items = [0, 1, 2, 3].map((i) => imageRecord(`card-${i}`, i === 0 ? ["iphone-15"] : [], { lazy: true, component: "ProductCard", domIndex: i }));
+    const images = items.map((r, i) => ({ ...r, perViewport: [row("iphone-15", { lcp: i === 0, domIndex: i })] }));
+    const views = [
+      view("iphone-15", {
+        lcp: { kind: "image", index: 0 },
+        images: [0, 1, 2, 3].map((i) => observed(i, `${page}card-${i}.jpg`, { inFirstViewport: i < 2 })),
+      }),
+    ];
+    const [f] = lcpFindings(input(images, views));
+    expect(f.fix[0]).toBe('remove loading="lazy" and add fetchpriority="high" on the LCP image ProductCard (for the first 2 items of the list)');
+  });
+
+  it("is not reported as priority too: the lazy finding replaces the priority one", () => {
+    const record = imageRecord("hero", ["iphone-15"], { lazy: true, notInHtml: true });
+    const views = [view("iphone-15", { lcp: { kind: "image", index: 0 }, images: [observed(0, `${page}hero.jpg`)] })];
+    const found = lcpFindings(input([record], views));
+    expect(found.map((f) => f.details?.check)).toEqual(["lcp-lazy"]);
+  });
+});
+
+describe("lcpFindings: the LCP image has no priority", () => {
+  const lcpView = (start?: number): LoadingView =>
+    view("iphone-15", { lcp: { kind: "image", index: 0 }, images: [observed(0, `${page}hero.jpg`)], ...(start !== undefined ? { pageContext: timingWith(start) } : {}) });
+
+  it("asks for fetchpriority when the image is requested after the first two stylesheets have finished", () => {
+    const [f] = lcpFindings(input([imageRecord("hero", ["iphone-15"])], [lcpView(900)]));
+    expect(f.details).toMatchObject({ check: "lcp-priority", reason: "late", lcpPath: true });
+    expect(f.fix).toEqual(['add fetchpriority="high" to the LCP image Hero']);
+  });
+
+  it("says nothing when the image is requested before the first two stylesheets have finished", () => {
+    expect(lcpFindings(input([imageRecord("hero", ["iphone-15"])], [lcpView(200)]))).toEqual([]);
+  });
+
+  it("says nothing when the element already has fetchpriority=high, or the URL is preloaded", () => {
+    expect(lcpFindings(input([imageRecord("hero", ["iphone-15"], { fetchpriority: "high" })], [lcpView(900)]))).toEqual([]);
+    const preloaded = view("iphone-15", {
+      lcp: { kind: "image", index: 0 },
+      images: [observed(0, `${page}hero.jpg`)],
+      pageContext: { ...timingWith(900), preloads: [{ rel: "preload", href: `${page}hero.jpg`, as: "image" }] },
+    });
+    expect(lcpFindings(input([imageRecord("hero", ["iphone-15"])], [preloaded]))).toEqual([]);
+  });
+
+  it("asks for a preload when the markup does not name the image (inserted by script)", () => {
+    const [f] = lcpFindings(input([imageRecord("hero", ["iphone-15"], { notInHtml: true })], [lcpView()]));
+    expect(f.details).toMatchObject({ reason: "js-inserted" });
+    expect(f.fix).toEqual([`preload it: <link rel=preload as=image href=${page}hero.jpg fetchpriority=high> (the LCP image Hero is inserted by script)`]);
+  });
+
+  it("asks for a preload of a CSS background that is the LCP, unless it is preloaded", () => {
+    const bg: ImageRecord = {
+      ...imageRecord("bg", []),
+      kind: "css-background",
+      current: { src: `${page}bg.png`, srcsetCandidates: [] },
+      lcpViewports: undefined,
+    };
+    const views = [view("desktop", { lcp: { kind: "other", url: `${page}bg.png` } })];
+    const [f] = lcpFindings(input([bg], views));
+    expect(f.details).toMatchObject({ check: "lcp-priority", reason: "css-background", viewports: ["desktop"], lcpPath: true });
+    expect(f.fix).toEqual([`preload it: <link rel=preload as=image href=${page}bg.png fetchpriority=high>`]);
+    const preloaded = view("desktop", {
+      lcp: { kind: "other", url: `${page}bg.png` },
+      pageContext: { ...timingWith(0), preloads: [{ rel: "preload", href: `${page}bg.png`, as: "image" }] },
+    });
+    expect(lcpFindings(input([bg], [preloaded]))).toEqual([]);
+  });
+
+  it("says nothing for a text LCP (no URL)", () => {
+    expect(lcpFindings(input([], [view("desktop", { lcp: { kind: "other" } })]))).toEqual([]);
+  });
+});
+
+describe("startsLate", () => {
+  it("is late only after the second stylesheet or script has finished, and not for a URL the timing does not show", () => {
+    expect(startsLate(timingWith(500), `${page}hero.jpg`)).toBe(true);
+    expect(startsLate(timingWith(350), `${page}hero.jpg`)).toBe(false);
+    expect(startsLate(timingWith(900), `${page}other.jpg`)).toBe(false);
+    expect(startsLate(undefined, `${page}hero.jpg`)).toBe(false);
+  });
+});

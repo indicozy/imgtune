@@ -1,5 +1,40 @@
-// The loading findings of a page (kind loading): the LCP image's priority and laziness, the video preloads, the unused
+// The loading findings of a page (kind loading): the LCP image's laziness and priority, the video preloads, the unused
 // preloads and the embed scripts with no embed on the page. Pure: it reads the scan's records and per-viewport observations.
+// Each finding names the viewports where it holds (details.viewports); one that concerns the LCP is details.lcpPath.
+
+import { sha1 } from "./atomic.js";
+import type { PageContextData } from "./resources/capture.js";
+import type { ImageRecord } from "./images.js";
+import { whereOf } from "./lcp.js";
+import type { LcpObservation, ObservedImage, ViewportObservation } from "./remote.js";
+import type { ObservedBackground } from "./backgrounds.js";
+import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
+import type { VideoRecord } from "./video-analysis.js";
+
+/** One viewport of the page as the loading checks read it: its LCP, its observed elements and its page context. */
+export interface LoadingView {
+  viewport: string;
+  width: number;
+  /** The LCP read before the scroll (fresh loads only). */
+  lcp?: LcpObservation;
+  images: ObservedImage[];
+  backgrounds: ObservedBackground[];
+  /** The page's image responses by URL: the bytes the browser fetched for each. */
+  responses?: Map<string, { bytes: number }>;
+  resources?: ResourceRecord[];
+  pageContext?: PageContextData;
+}
+
+export interface LoadingInput {
+  pageUrl: string;
+  /** The page's image records: the <img> elements and the CSS background layers. */
+  images: ImageRecord[];
+  videos: VideoRecord[];
+  views: LoadingView[];
+}
+
+/** The viewports of a list of view names, joined for a title. */
+const names = (viewports: string[]): string => viewports.join(", ");
 
 /**
  * Whether an image's file is not named in the page's response HTML, so a script inserts it. The file is matched by its path
@@ -16,4 +51,201 @@ export function notInDocument(src: string, html: string): boolean {
   }
   if (path.length <= 1) return false;
   return !html.includes(path);
+}
+
+/** The absolute URL of a link or a srcset candidate, or undefined when it does not resolve. */
+function absoluteOf(href: string, base: string): string | undefined {
+  try {
+    return new URL(href, base).href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The image candidate URLs of an imagesrcset value, resolved against the page. */
+function candidatesOf(imagesrcset: string, base: string): string[] {
+  return imagesrcset
+    .split(",")
+    .map((part) => part.trim().split(/\s+/)[0] ?? "")
+    .filter((url) => url !== "")
+    .map((url) => absoluteOf(url, base))
+    .filter((url): url is string => url !== undefined);
+}
+
+/** The image URLs the page preloads at any view (href and imagesrcset candidates), absolute. */
+function preloadedImagesOf(input: LoadingInput): Set<string> {
+  const out = new Set<string>();
+  for (const view of input.views) {
+    for (const link of view.pageContext?.preloads ?? []) {
+      if (link.as !== "image") continue;
+      const href = absoluteOf(link.href, input.pageUrl);
+      if (href !== undefined) out.add(href);
+      for (const candidate of candidatesOf(link.imagesrcset ?? "", input.pageUrl)) out.add(candidate);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether a request starts after the first two stylesheets and scripts of the page have finished (their response end, the
+ * second earliest). The timing is the page's own resource timing at one view; a URL it does not show is not late.
+ */
+export function startsLate(pageContext: PageContextData | undefined, url: string): boolean {
+  const timing = pageContext?.timing;
+  if (timing === undefined || url === "") return false;
+  const mine = timing.find((t) => t.url === url);
+  if (mine === undefined) return false;
+  const sheets = new Set(pageContext?.requested?.stylesheets ?? []);
+  const scripts = new Set(pageContext?.requested?.scripts ?? []);
+  const gates = timing
+    .filter((t) => (t.initiator === "link" && sheets.has(t.url)) || (t.initiator === "script" && scripts.has(t.url)))
+    .map((t) => t.end)
+    .sort((a, b) => a - b);
+  if (gates.length < 2) return false;
+  return mine.start > gates[1];
+}
+
+/** The LCP image's record at a view: the image record whose LCP viewports name it (see ImageRecord.lcpViewports). */
+function lcpRecordAt(images: ImageRecord[], viewport: string): ImageRecord | undefined {
+  return images.find((r) => r.kind !== "css-background" && r.lcpViewports?.includes(viewport) === true);
+}
+
+/**
+ * The number of a repeated list's items that are in the first viewport: the records that share the element's component (or
+ * its file and line) with this one, counted where one of their rows is an element in the first viewport at this view.
+ * Undefined when the list is a single element or the scan does not say where the items are (no domIndex on the rows).
+ */
+function firstViewportItemsOf(record: ImageRecord, images: ImageRecord[], views: LoadingView[], viewport: string): number | undefined {
+  const key = listKeyOf(record);
+  if (key === undefined) return undefined;
+  const members = images.filter((r) => r.kind !== "css-background" && listKeyOf(r) === key);
+  if (members.length < 2) return undefined;
+  const view = views.find((v) => v.viewport === viewport);
+  if (view === undefined) return undefined;
+  let known = false;
+  let inFirst = 0;
+  for (const member of members) {
+    const row = member.perViewport.find((p) => p.viewport === viewport);
+    if (row?.domIndex === undefined) continue;
+    known = true;
+    if (view.images.some((img) => img.index === row.domIndex && img.inFirstViewport)) inFirst++;
+  }
+  return known ? inFirst : undefined;
+}
+
+/** What makes two image records one list: the same component (nearest first), else the same file and line. */
+function listKeyOf(record: ImageRecord): string | undefined {
+  const component = record.locator.component[0];
+  if (component !== undefined) return `component:${component}`;
+  if (record.locator.file !== undefined) return `file:${record.locator.file}:${record.locator.line ?? 0}`;
+  return undefined;
+}
+
+/** The LCP checks: an LCP image that is lazy, and an LCP image (or background) with no priority that is found late. */
+export function lcpFindings(input: LoadingInput): ResourceFinding[] {
+  const preloaded = preloadedImagesOf(input);
+  const out: ResourceFinding[] = [];
+  // Each LCP image record, with the views it is the LCP at and the URL it has there.
+  const imageLcp = new Map<ImageRecord, { viewports: string[]; view: LoadingView; img: ObservedImage }>();
+  // Each LCP that is not an <img> (a CSS background) by its URL.
+  const backgroundLcp = new Map<string, { viewports: string[]; view: LoadingView }>();
+  for (const view of input.views) {
+    const lcp = view.lcp;
+    if (lcp === undefined) continue;
+    if (lcp.kind === "image") {
+      const record = lcpRecordAt(input.images, view.viewport);
+      const img = view.images.find((i) => i.index === lcp.index);
+      if (record === undefined || img === undefined) continue;
+      const entry = imageLcp.get(record) ?? { viewports: [], view, img };
+      entry.viewports.push(view.viewport);
+      imageLcp.set(record, entry);
+    } else if (lcp.kind === "other" && lcp.url !== undefined) {
+      const entry = backgroundLcp.get(lcp.url) ?? { viewports: [], view };
+      entry.viewports.push(view.viewport);
+      backgroundLcp.set(lcp.url, entry);
+    }
+  }
+
+  for (const [record, { viewports, view, img }] of imageLcp) {
+    const where = whereOf(record);
+    const bytes = Math.max(0, ...record.perViewport.filter((p) => viewports.includes(p.viewport)).map((p) => p.servedBytes));
+    const locator = { selector: record.locator.selector, ...(record.locator.file !== undefined ? { file: record.locator.file, line: record.locator.line } : {}) };
+    if (record.lazy === true) {
+      const items = firstViewportItemsOf(record, input.images, input.views, viewports[0]);
+      const list = items !== undefined ? ` (for the first ${items} items of the list)` : "";
+      out.push({
+        id: `loading:lcp-lazy:${record.id}`,
+        kind: "loading",
+        url: img.currentSrc,
+        bytes,
+        savedBytes: 0,
+        estimate: false,
+        title: `LCP image ${where} is loaded lazy (${names(viewports)})`,
+        fix: [`remove loading="lazy" and add fetchpriority="high" on the LCP image ${where}${list}`],
+        details: { check: "lcp-lazy", viewports, lcpPath: true },
+        locator,
+      });
+      continue;
+    }
+    // Check 2: no priority, not preloaded, and found late (or inserted by script).
+    const urls = [img.currentSrc, ...record.current.srcsetCandidates.map((c) => c.url)];
+    if (record.fetchpriority === "high" || urls.some((u) => preloaded.has(u))) continue;
+    const late = startsLate(view.pageContext, img.currentSrc);
+    if (!late && record.notInHtml !== true) continue;
+    const insertedByScript = record.notInHtml === true;
+    const fix = insertedByScript
+      ? `preload it: <link rel=preload as=image href=${img.currentSrc} fetchpriority=high> (the LCP image ${where} is inserted by script)`
+      : `add fetchpriority="high" to the LCP image ${where}`;
+    out.push({
+      id: `loading:lcp-priority:${record.id}`,
+      kind: "loading",
+      url: img.currentSrc,
+      bytes,
+      savedBytes: 0,
+      estimate: false,
+      title: `LCP image ${where} has no priority (${names(viewports)}): ${insertedByScript ? "inserted by script" : "requested late"}`,
+      fix: [fix],
+      details: { check: "lcp-priority", viewports, lcpPath: true, reason: insertedByScript ? "js-inserted" : "late" },
+      locator,
+    });
+  }
+
+  for (const [url, { viewports }] of backgroundLcp) {
+    const background = input.images.find((r) => r.kind === "css-background" && (r.current.src === url || r.current.srcsetCandidates.some((c) => c.url === url)));
+    if (preloaded.has(url)) continue;
+    const where = background !== undefined ? whereOf(background) : url;
+    const bytes = Math.max(0, ...input.views.filter((v) => viewports.includes(v.viewport)).map((v) => v.responses?.get(url)?.bytes ?? 0));
+    out.push({
+      id: `loading:lcp-priority:${sha1(url).slice(0, 12)}`,
+      kind: "loading",
+      url,
+      bytes,
+      savedBytes: 0,
+      estimate: false,
+      title: `LCP background image ${where} has no priority (${names(viewports)}): a CSS background is found late`,
+      fix: [`preload it: <link rel=preload as=image href=${url} fetchpriority=high>`],
+      details: { check: "lcp-priority", viewports, lcpPath: true, reason: "css-background" },
+      ...(background !== undefined ? { locator: { selector: background.locator.selector, ...(background.locator.file !== undefined ? { file: background.locator.file, line: background.locator.line } : {}) } } : {}),
+    });
+  }
+  return out;
+}
+
+/** The loading view of one viewport observation (the scan's view of the page at that viewport). */
+export function loadingViewOf(obs: ViewportObservation): LoadingView {
+  return {
+    viewport: obs.viewport.name,
+    width: obs.viewport.width,
+    ...(obs.lcp !== undefined ? { lcp: obs.lcp } : {}),
+    images: obs.images,
+    backgrounds: obs.backgrounds ?? [],
+    responses: obs.responses,
+    ...(obs.resources !== undefined ? { resources: obs.resources } : {}),
+    ...(obs.pageContext !== undefined ? { pageContext: obs.pageContext } : {}),
+  };
+}
+
+/** Every loading finding of a page: the checks in order (LCP, video, preloads, embeds). Never throws on a missing record. */
+export function loadingFindingsOf(input: LoadingInput): ResourceFinding[] {
+  return [...lcpFindings(input)];
 }

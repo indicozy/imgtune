@@ -10,7 +10,7 @@ import { MAX_INPUT_PIXELS, openImage } from "./image-open.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
 import { hiddenPagesLine, hiddenVideoPagesLine, commentHints, hiddenSummaryLine, videoRowOf, videoTotalsLine } from "./hints.js";
 import { lcpLinesOf } from "./lcp.js";
-import { notInDocument } from "./loading.js";
+import { loadingFindingsOf, loadingViewOf, notInDocument } from "./loading.js";
 import { MAX_MAX_QUALITIES, MIN_MAX_QUALITIES, planQualityCap, qualitiesLine } from "./qualities-cap.js";
 import type { LocateSummary } from "./locate-join.js";
 export { mdCode, mdText, safeText };
@@ -80,6 +80,7 @@ import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, newResourceRun, type ResourceRun } from "./resources/cache.js";
 import { resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
+import { sortFindings } from "./resources/phase.js";
 
 /** Resource findings listed in the PR-comment Markdown (the JSON and the text output have more). */
 const RESOURCE_MARKDOWN_ROWS = 5;
@@ -3845,7 +3846,15 @@ export async function analysePage(
   const neverShown = new Set(
     [...images, ...backgroundRecords].flatMap((r) => (r.hidden !== undefined && r.hidden.shownIn.length === 0 ? [r.current.src] : [])).filter((src): src is string => src !== undefined && src !== ""),
   );
-  const resources = resourcesFound?.filter((finding) => finding.kind === "favicon" || !neverShown.has(finding.url));
+  const found = resourcesFound?.filter((finding) => finding.kind === "favicon" || !neverShown.has(finding.url));
+  // The loading findings (kind loading) of the page's own markup and observations: the same list, in the same order.
+  const loadingFound = loadingFindingsOf({
+    pageUrl: ctx.pageUrl,
+    images: [...images, ...backgroundRecords],
+    videos,
+    views: observations.map(loadingViewOf),
+  });
+  const resources = found !== undefined || loadingFound.length > 0 ? sortFindings([...(found ?? []), ...loadingFound]) : undefined;
   return {
     ...base,
     nextjs: observations.some((o) => o.nextjs),
