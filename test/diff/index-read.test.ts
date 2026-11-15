@@ -164,6 +164,12 @@ describe("dev module URLs (Vite, Astro dev: no source map is served)", () => {
     expect(sourceFileOf("../../node_modules/react/index.js", map, "/home/x/repo/app")).toBeUndefined();
   });
 
+  it("a module with a map is named by its map's sources, not by its URL (Nuxt serves app/ under /_nuxt/)", async () => {
+    const chunk = `${ORIGIN}/_nuxt/pages/admin/index.vue`;
+    const out = await chunkFilesOf([chunk], async () => ({ sources: ["../../../app/pages/admin/index.vue"], lines: [] }), { origin: ORIGIN, projectDir: "/home/x/repo/app" });
+    expect(out.files).toEqual(["app/pages/admin/index.vue"]);
+  });
+
   it("chunk files of a map with relative sources are the files those sources name", async () => {
     const chunk = `${ORIGIN}/@fs/home/x/repo/packages/ui/reactUtils.ts`;
     const out = await chunkFilesOf([chunk], async () => ({ sources: ["reactUtils.ts"], lines: [] }), { origin: ORIGIN, projectDir: "/home/x/repo/app" });

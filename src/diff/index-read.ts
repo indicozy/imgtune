@@ -283,11 +283,14 @@ export async function chunkFilesOf(
   const out = new Set<string>();
   let mapped = 0;
   for (const chunk of chunks) {
-    // A dev server's module is its own source (see moduleFileOf): it has no map to read.
-    const module = origin === undefined ? undefined : moduleFileOf(chunk, origin, projectDir);
-    if (module !== undefined) out.add(module);
     const map = await loadMap(chunk);
-    if (map === undefined) continue;
+    if (map === undefined) {
+      // A dev server's module with no map is its own source: its URL is its path (see moduleFileOf). A module with a map is named by
+      // the map, which is the authority: a dev server may serve a directory under a prefix (Nuxt's /_nuxt/ for app/).
+      const module = origin === undefined ? undefined : moduleFileOf(chunk, origin, projectDir);
+      if (module !== undefined) out.add(module);
+      continue;
+    }
     mapped++;
     for (const source of map.sources) {
       const namespace = WEBPACK_NAMESPACE.exec(source)?.[1];
