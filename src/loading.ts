@@ -492,11 +492,13 @@ export function embedFindings(input: LoadingInput, vendors: readonly EmbedVendor
       const embed = view.pageContext?.embeds?.find((e) => e.vendor === vendor.vendor);
       if (embed === undefined || embed.markup > 0 || embed.iframes > 0) continue;
       const frames = resources.filter((r) => r.resourceType === "document" && hostOfVendor(r.url, vendor));
-      const frameBytes = frames.reduce((sum, r) => sum + r.bytes, 0);
+      // The bytes on the wire (transferBytes), as the vendor lines count them; a record without them uses its body length.
+      const wireOf = (r: { bytes: number; transferBytes?: number }): number => r.transferBytes ?? r.bytes;
+      const frameBytes = frames.reduce((sum, r) => sum + wireOf(r), 0);
       for (const loader of resources.filter((r) => r.resourceType === "script" && embedVendorOf(r.url, [vendor]) !== undefined)) {
         const entry = loaders.get(loader.url) ?? { viewports: [], bytes: 0 };
         entry.viewports.push(view.viewport);
-        entry.bytes = Math.max(entry.bytes, loader.bytes + frameBytes);
+        entry.bytes = Math.max(entry.bytes, wireOf(loader) + frameBytes);
         loaders.set(loader.url, entry);
       }
     }

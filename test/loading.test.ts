@@ -434,6 +434,14 @@ describe("embedFindings: an embed loader on a page with no embed", () => {
     expect(f.savedBytes).toBe(130 * 1024);
   });
 
+  it("claims the transfer bytes of the loader and its frames, not their decoded sizes", () => {
+    // The X loader: 90 KB decoded is 28 KB on the wire; a frame of 320 KB decoded is 105 KB on the wire.
+    const loader = { ...scriptResource(WIDGETS, 90 * 1024), transferBytes: 28 * 1024 };
+    const frame = { url: "https://platform.twitter.com/embed/Tweet.html", pageUrl: page, viewport: "x", resourceType: "document", contentType: "text/html", bytes: 320 * 1024, transferBytes: 105 * 1024, status: 200, thirdParty: true };
+    const [f] = embedFindings(input([], [embedsView("desktop", 0, 0, [loader, frame])]));
+    expect(f.savedBytes).toBe(133 * 1024);
+  });
+
   it("says nothing on a page with the vendor's embed markup, or with a visible vendor iframe", () => {
     expect(embedFindings(input([], [embedsView("desktop", 1, 0)]))).toEqual([]);
     expect(embedFindings(input([], [embedsView("desktop", 0, 1)]))).toEqual([]);
