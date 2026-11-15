@@ -11,6 +11,13 @@
 - The per-asset cap of the media phase is 180 s (was 60 s). A video or GIF that needed more than a minute was cut short, so
   repeated scans of the same page gave different results. With the longer cap they give the same one; the phase time limit
   still caps the total.
+- A third-party resource that starts more than 2 s after the page's load event is a lead: its saving is shown but not
+  claimed in the totals. A first-party one keeps its claim and is marked `details.late`. The scan's network-idle wait is
+  not recorded, so the window is fixed.
+- A repeated image URL is measured at its first element in document order, not the widest one, which changed with load
+  timing. A viewport's instances follow document order.
+- The page JSON has `imageUrlSetHash`: the sha256 of its sorted, unique image URLs (query included) over all viewports.
+  `repeat-diff` flags a page-variant by it when both runs have it.
 - `scripts/repeat-diff.mjs <runA> <runB> [--json]` compares two scan folders of the same URLs: the wasted total per page (image
   exact + est., video saveable, resources) in each run, the differences, the pages whose image URLs differ (page-variant), and
   the 90th percentile of the difference. It measures how repeatable a scan is.
