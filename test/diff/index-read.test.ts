@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SourceMapData } from "../../src/locate.js";
-import { chunkFilesOf, dependencyNamesOf, ownerFilesOf, projectFileOf, type PageOwnerRead } from "../../src/diff/index-read.js";
+import { chunkFilesOf, dependencyNamesOf, moduleFileOf, ownerFilesOf, projectFileOf, type PageOwnerRead } from "../../src/diff/index-read.js";
 import { loadSourceMap } from "../../src/remote.js";
 
 const MAP: SourceMapData = { sources: ["file:///proj/components/Card.tsx"], lines: [] };
@@ -130,5 +130,44 @@ describe("loadSourceMap", () => {
     const ctx = { pageUrl: "https://shop.test/p", allowPrivate: false, fetcher: fetcher as never, sourceMaps: new Map(), sourceMapCap: 1 };
     await loadSourceMap(ctx, "https://shop.test/a.js");
     expect(await loadSourceMap(ctx, "https://shop.test/b.js")).toBeUndefined();
+  });
+});
+
+describe("dev module URLs (Vite, Astro dev: no source map is served)", () => {
+  const ORIGIN = "http://dev.test";
+
+  it("maps a same-origin module URL to the project file it serves, query and all", () => {
+    expect(moduleFileOf(`${ORIGIN}/src/components/Header.astro?astro&type=script&index=0&lang.ts`, ORIGIN)).toBe("src/components/Header.astro");
+    expect(moduleFileOf(`${ORIGIN}/src/assets/styles/tailwind.css`, ORIGIN)).toBe("src/assets/styles/tailwind.css");
+  });
+
+  it("refuses another origin, a virtual or dependency module, and a file that is not source", () => {
+    expect(moduleFileOf("http://other.test/src/a.tsx", ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/@id/astro/runtime/client.js`, ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/src/a.tsx`, ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/node_modules/react/index.js`, ORIGIN)).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/src/logo.png`, ORIGIN)).toBeUndefined();
+  });
+
+  it("chunk files take the module URLs of a page that has no source map", async () => {
+    const out = await chunkFilesOf(
+      [`${ORIGIN}/src/components/Header.astro?astro&type=script&index=0&lang.ts`, `${ORIGIN}/src/assets/styles/tailwind.css`],
+      async () => undefined,
+      new Set(),
+      ORIGIN,
+    );
+    expect(out.mapped).toBe(0);
+    expect(out.files.sort()).toEqual(["src/assets/styles/tailwind.css", "src/components/Header.astro"]);
+  });
+
+  it("an owner whose frames are dev module URLs resolves to that module's file", async () => {
+    const read: PageOwnerRead = {
+      owners: [{ name: "Card", frames: [{ url: `${ORIGIN}/src/components/Card.tsx?t=1`, line: 4, col: 2 }] }],
+      files: [],
+      chunks: [],
+      elements: 1,
+    };
+    expect(await ownerFilesOf(read, async () => undefined, "/proj", ORIGIN)).toEqual(["src/components/Card.tsx"]);
+    expect(await ownerFilesOf(read, async () => undefined, "/proj")).toEqual([]);
   });
 });

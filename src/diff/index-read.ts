@@ -117,9 +117,11 @@ export function readOwnerFilesInPage(caps: { elements: number; owners: number; c
   }
 
   // The scripts and styles the page loaded (every initiator: the bundle, its lazy chunks, the stylesheets).
+  // A dev server's module URL (src/Header.astro?astro&type=script) is a script whose name is no .js: its initiator says so.
   for (const entry of performance.getEntriesByType("resource")) {
     if (chunks.size >= caps.chunks) break;
-    if (/\.(?:m?js|css)(?:[?#]|$)/i.test(entry.name)) chunks.add(entry.name);
+    const initiator = (entry as PerformanceResourceTiming).initiatorType;
+    if (initiator === "script" || /\.(?:m?js|css)(?:[?#]|$)/i.test(entry.name)) chunks.add(entry.name);
   }
 
   return { owners, files: [...files], chunks: [...chunks], elements };
@@ -139,12 +141,55 @@ export function projectFileOf(raw: string, projectDir: string | undefined): stri
   return projectSourcePath(raw.startsWith("/") ? `file://${raw}` : raw);
 }
 
-/** Project files of one view's owners (through their frames and source maps) and of its framework file strings, distinct. */
-export async function ownerFilesOf(read: PageOwnerRead, loadMap: (chunk: string) => Promise<SourceMapData | undefined>, projectDir?: string): Promise<string[]> {
+/**
+ * The project file a dev server serves at a same-origin module URL: Vite (and Astro, Nuxt and SvelteKit dev on Vite) serve each
+ * module at its path from the project root, so `/src/Header.astro?astro&type=script` is `src/Header.astro`. There is no source
+ * map to read for these, so the URL itself is the source. Undefined for another origin, a virtual or dependency module, or a file
+ * that is not source.
+ */
+export function moduleFileOf(url: string, origin: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  if (parsed.origin !== origin) return undefined;
+  let path: string;
+  try {
+    path = decodeURIComponent(parsed.pathname);
+  } catch {
+    return undefined;
+  }
+  if (!path.startsWith("/") || /^\/(?:@|__|node_modules\/|_next\/|_astro\/)/.test(path)) return undefined;
+  return projectSourcePath(path.slice(1));
+}
+
+/**
+ * Project files of one view's owners (through their frames and source maps, or, for a dev server's module frames, through the
+ * module URL) and of its framework file strings, distinct.
+ */
+export async function ownerFilesOf(
+  read: PageOwnerRead,
+  loadMap: (chunk: string) => Promise<SourceMapData | undefined>,
+  projectDir?: string,
+  origin?: string,
+): Promise<string[]> {
   const out = new Set<string>();
   for (const owner of read.owners) {
     const found = await ownerSourceOf(owner, loadMap);
-    if (found) out.add(found.file);
+    if (found) {
+      out.add(found.file);
+      continue;
+    }
+    if (origin === undefined) continue;
+    for (const frame of owner.frames) {
+      const file = moduleFileOf(frame.url, origin);
+      if (file !== undefined) {
+        out.add(file);
+        break;
+      }
+    }
   }
   for (const raw of read.files) {
     const file = projectFileOf(raw, projectDir);
@@ -183,10 +228,14 @@ export async function chunkFilesOf(
   chunks: string[],
   loadMap: (chunk: string) => Promise<SourceMapData | undefined>,
   dependencies: ReadonlySet<string> = new Set(),
+  origin?: string,
 ): Promise<{ files: string[]; mapped: number }> {
   const out = new Set<string>();
   let mapped = 0;
   for (const chunk of chunks) {
+    // A dev server's module is its own source (see moduleFileOf): it has no map to read.
+    const module = origin === undefined ? undefined : moduleFileOf(chunk, origin);
+    if (module !== undefined) out.add(module);
     const map = await loadMap(chunk);
     if (map === undefined) continue;
     mapped++;

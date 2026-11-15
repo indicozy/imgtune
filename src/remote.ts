@@ -4346,8 +4346,9 @@ async function indexedOf(ctx: AnalysisContext, observations: ViewportObservation
     for (const digest of index.digests) digests.add(digest);
   }
   try {
-    const ownerFiles = await ownerFilesOf({ owners: [...owners.values()], files: [...files], chunks: [], elements: 0 }, loadMap, root);
-    const chunks = await chunkFilesOf([...chunkUrls], loadMap, root === undefined ? new Set() : await dependencyNamesOf(root));
+    const origin = new URL(ctx.pageUrl).origin;
+    const ownerFiles = await ownerFilesOf({ owners: [...owners.values()], files: [...files], chunks: [], elements: 0 }, loadMap, root, origin);
+    const chunks = await chunkFilesOf([...chunkUrls], loadMap, root === undefined ? new Set() : await dependencyNamesOf(root), origin);
     return {
       owners: ownerFiles,
       chunks: chunks.files,
