@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SourceMapData } from "../../src/locate.js";
-import { chunkFilesOf, dependencyNamesOf, moduleFileOf, ownerFilesOf, projectFileOf, type PageOwnerRead } from "../../src/diff/index-read.js";
+import { chunkFilesOf, dependencyNamesOf, moduleFileOf, ownerFilesOf, projectFileOf, sourceFileOf, type PageOwnerRead } from "../../src/diff/index-read.js";
 import { loadSourceMap } from "../../src/remote.js";
 
 const MAP: SourceMapData = { sources: ["file:///proj/components/Card.tsx"], lines: [] };
@@ -43,7 +43,7 @@ describe("chunkFilesOf and dependencyNamesOf", () => {
       "https://s.test/b.css": { sources: ["webpack://shop/./app/globals.css"], lines: [] },
     };
     const loadMap = async (chunk: string) => maps[chunk];
-    const out = await chunkFilesOf(["https://s.test/a.js", "https://s.test/b.css", "https://s.test/none.js"], loadMap, new Set(["next", "@scope/ui"]));
+    const out = await chunkFilesOf(["https://s.test/a.js", "https://s.test/b.css", "https://s.test/none.js"], loadMap, { dependencies: new Set(["next", "@scope/ui"]) });
     expect(out.mapped).toBe(2);
     expect(out.files.sort()).toEqual(["app/globals.css", "components/Card.tsx"]);
   });
@@ -149,13 +149,32 @@ describe("dev module URLs (Vite, Astro dev: no source map is served)", () => {
     expect(moduleFileOf(`${ORIGIN}/src/logo.png`, ORIGIN)).toBeUndefined();
   });
 
+  it("maps a /@fs/ module (a file outside the app folder) to its path from the app folder", () => {
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/Button.tsx?t=1`, ORIGIN, "/home/x/repo/app")).toBe("../packages/ui/Button.tsx");
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/node_modules/a.tsx`, ORIGIN, "/home/x/repo/app")).toBeUndefined();
+    expect(moduleFileOf(`${ORIGIN}/@fs/home/x/repo/packages/ui/Button.tsx`, ORIGIN)).toBeUndefined();
+  });
+
+  it("resolves a source named relative to its map's URL, the way Vite writes module maps", () => {
+    const map = `${ORIGIN}/@fs/home/x/repo/packages/ui/reactUtils.ts.map`;
+    expect(sourceFileOf("reactUtils.ts", map, "/home/x/repo/app")).toBe("../packages/ui/reactUtils.ts");
+    expect(sourceFileOf("App.tsx", `${ORIGIN}/App.tsx.map`, "/home/x/repo/app")).toBe("App.tsx");
+    expect(sourceFileOf("file:///home/x/repo/app/components/Card.tsx", map, "/home/x/repo/app")).toBe("components/Card.tsx");
+    expect(sourceFileOf("webpack://shop/./components/Hero.tsx", map, "/home/x/repo/app")).toBe("components/Hero.tsx");
+    expect(sourceFileOf("../../node_modules/react/index.js", map, "/home/x/repo/app")).toBeUndefined();
+  });
+
+  it("chunk files of a map with relative sources are the files those sources name", async () => {
+    const chunk = `${ORIGIN}/@fs/home/x/repo/packages/ui/reactUtils.ts`;
+    const out = await chunkFilesOf([chunk], async () => ({ sources: ["reactUtils.ts"], lines: [] }), { origin: ORIGIN, projectDir: "/home/x/repo/app" });
+    expect(out.mapped).toBe(1);
+    expect(out.files).toEqual(["../packages/ui/reactUtils.ts"]);
+  });
+
   it("chunk files take the module URLs of a page that has no source map", async () => {
-    const out = await chunkFilesOf(
-      [`${ORIGIN}/src/components/Header.astro?astro&type=script&index=0&lang.ts`, `${ORIGIN}/src/assets/styles/tailwind.css`],
-      async () => undefined,
-      new Set(),
-      ORIGIN,
-    );
+    const out = await chunkFilesOf([`${ORIGIN}/src/components/Header.astro?astro&type=script&index=0&lang.ts`, `${ORIGIN}/src/assets/styles/tailwind.css`], async () => undefined, {
+      origin: ORIGIN,
+    });
     expect(out.mapped).toBe(0);
     expect(out.files.sort()).toEqual(["src/assets/styles/tailwind.css", "src/components/Header.astro"]);
   });

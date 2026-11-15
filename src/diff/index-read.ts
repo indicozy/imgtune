@@ -6,8 +6,9 @@
 // (their frames through the source maps, the chunk maps of the page's scripts and styles) and returns the project files of one
 // page. The page script is self-contained: Playwright serialises the function, so it names no import.
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { readFile } from "node:fs/promises";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 import { ownerSourceOf, projectSourcePath, type OwnerTrace, type SourceMapData, type StackFrame } from "../locate.js";
 
 /** Elements with a box that the owner read visits per view (the cap of 6.3). */
@@ -147,7 +148,7 @@ export function projectFileOf(raw: string, projectDir: string | undefined): stri
  * map to read for these, so the URL itself is the source. Undefined for another origin, a virtual or dependency module, or a file
  * that is not source.
  */
-export function moduleFileOf(url: string, origin: string): string | undefined {
+export function moduleFileOf(url: string, origin: string, projectDir?: string): string | undefined {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -161,8 +162,57 @@ export function moduleFileOf(url: string, origin: string): string | undefined {
   } catch {
     return undefined;
   }
+  // A file outside the app folder is served at /@fs/<absolute path>: its path from the app folder (it may climb to the repository).
+  if (path.startsWith("/@fs/")) return projectDir === undefined ? undefined : fromAbsolute(path.slice("/@fs".length), projectDir);
   if (!path.startsWith("/") || /^\/(?:@|__|node_modules\/|_next\/|_astro\/)/.test(path)) return undefined;
   return projectSourcePath(path.slice(1));
+}
+
+/** A source file's name from an absolute path, relative to the app folder (it may start with "../" for a file beside it). */
+function fromAbsolute(absolute: string, projectDir: string): string | undefined {
+  if (!absolute.startsWith("/") || absolute.includes("/node_modules/") || !SOURCE_NAME.test(absolute)) return undefined;
+  const rel = posix.relative(projectDir, absolute);
+  return rel === "" || rel.includes("node_modules") ? undefined : rel;
+}
+
+/** The file names a bundle's map may name: scripts, styles and component formats. */
+const SOURCE_NAME = /\.(?:[cm]?[jt]sx?|mdx?|css|scss|sass|less|vue|svelte|astro)$/i;
+/** A source name with a scheme (webpack://, turbopack://, file:, ...). */
+const SCHEMED = /^[a-z][a-z0-9+.-]*:/i;
+
+/**
+ * The project file a map's source names, read the way a source map reads it: a source with a scheme is kept as the scheme's
+ * project path (webpack:// and file: names); any other source is relative to the map's own URL (Vite writes `reactUtils.ts` for a
+ * module served at /@fs/…/packages/ui/reactUtils.ts.map). Undefined for a file outside the origin of the map.
+ */
+export function sourceFileOf(source: string, mapUrl: string, projectDir?: string): string | undefined {
+  const schemed = SCHEMED.test(source);
+  let resolved: URL;
+  try {
+    resolved = schemed ? new URL(source) : new URL(source, mapUrl);
+  } catch {
+    return undefined;
+  }
+  if (resolved.protocol === "file:") return fileSourceOf(resolved.href, projectDir);
+  if (schemed && !/^https?:/i.test(source)) return projectSourcePath(source);
+  return moduleFileOf(resolved.href, new URL(mapUrl).origin, projectDir);
+}
+
+/**
+ * A file: source's project path: from the project folder when the file is under it (so the folder's own name is not read as an
+ * app folder), else by projectSourcePath's app-folder rule.
+ */
+function fileSourceOf(href: string, projectDir?: string): string | undefined {
+  if (projectDir !== undefined) {
+    let absolute: string;
+    try {
+      absolute = fileURLToPath(href);
+    } catch {
+      return undefined;
+    }
+    if (absolute.startsWith(`${projectDir}/`)) return projectSourcePath(posix.relative(projectDir, absolute));
+  }
+  return projectSourcePath(href);
 }
 
 /**
@@ -184,7 +234,7 @@ export async function ownerFilesOf(
     }
     if (origin === undefined) continue;
     for (const frame of owner.frames) {
-      const file = moduleFileOf(frame.url, origin);
+      const file = moduleFileOf(frame.url, origin, projectDir);
       if (file !== undefined) {
         out.add(file);
         break;
@@ -227,14 +277,14 @@ export async function dependencyNamesOf(root: string): Promise<Set<string>> {
 export async function chunkFilesOf(
   chunks: string[],
   loadMap: (chunk: string) => Promise<SourceMapData | undefined>,
-  dependencies: ReadonlySet<string> = new Set(),
-  origin?: string,
+  options: { origin?: string; projectDir?: string; dependencies?: ReadonlySet<string> } = {},
 ): Promise<{ files: string[]; mapped: number }> {
+  const { origin, projectDir, dependencies = new Set<string>() } = options;
   const out = new Set<string>();
   let mapped = 0;
   for (const chunk of chunks) {
     // A dev server's module is its own source (see moduleFileOf): it has no map to read.
-    const module = origin === undefined ? undefined : moduleFileOf(chunk, origin);
+    const module = origin === undefined ? undefined : moduleFileOf(chunk, origin, projectDir);
     if (module !== undefined) out.add(module);
     const map = await loadMap(chunk);
     if (map === undefined) continue;
@@ -242,7 +292,7 @@ export async function chunkFilesOf(
     for (const source of map.sources) {
       const namespace = WEBPACK_NAMESPACE.exec(source)?.[1];
       if (namespace !== undefined && dependencies.has(namespace)) continue;
-      const file = projectSourcePath(source);
+      const file = sourceFileOf(source, chunk, projectDir);
       if (file !== undefined) out.add(file);
     }
   }

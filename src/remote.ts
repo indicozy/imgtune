@@ -4346,9 +4346,11 @@ async function indexedOf(ctx: AnalysisContext, observations: ViewportObservation
     for (const digest of index.digests) digests.add(digest);
   }
   try {
+    // Files are named from the app folder (projectDir, where the scan runs): the index writer joins the app folder's place in the repository.
     const origin = new URL(ctx.pageUrl).origin;
-    const ownerFiles = await ownerFilesOf({ owners: [...owners.values()], files: [...files], chunks: [], elements: 0 }, loadMap, root, origin);
-    const chunks = await chunkFilesOf([...chunkUrls], loadMap, root === undefined ? new Set() : await dependencyNamesOf(root), origin);
+    const dir = ctx.projectDir;
+    const ownerFiles = await ownerFilesOf({ owners: [...owners.values()], files: [...files], chunks: [], elements: 0 }, loadMap, dir, origin);
+    const chunks = await chunkFilesOf([...chunkUrls], loadMap, { origin, projectDir: dir, dependencies: dir === undefined ? new Set() : await dependencyNamesOf(dir) });
     return {
       owners: ownerFiles,
       chunks: chunks.files,
