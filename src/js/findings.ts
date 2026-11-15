@@ -41,6 +41,9 @@ export interface ChunkInput {
   hasMap: boolean;
 }
 
+/** The fewest scanned pages of a route type that judge "never runs" and "loaded on all N pages" (fewer: not judged). */
+export const MIN_JUDGED_PAGES = 2;
+
 /** One scanned page: its route type (pages of one type are compared for "never runs"), its chunks, and whether its coverage
  * includes the scroll pass (a module is called "never runs" only when it does). */
 export interface PageJsCss {
@@ -155,6 +158,12 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
   const routes = new Map<string, number[]>();
   pages.forEach((page, i) => routes.set(page.routeType, [...(routes.get(page.routeType) ?? []), i]));
   for (const [routeType, indexes] of routes) {
+    if (indexes.length < MIN_JUDGED_PAGES) {
+      // One page is no basis for "never runs": one informational line for the route type, when it has JS to judge.
+      const first = indexes[0];
+      if (pages[first].chunks.length > 0) perPage[first].push(notJudgedFinding(routeType, indexes.length, pages[first].pageUrl));
+      continue;
+    }
     if (indexes.some((i) => !pages[i].afterScroll)) continue;
     const maps = indexes.map((i) => modulesOf(pages[i]));
     for (const key of maps[0].keys()) {
@@ -181,6 +190,22 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
       });
     }
   }
+}
+
+/** The line for a route type that has too few scanned pages to judge "never runs" or "loaded on all N pages". */
+function notJudgedFinding(routeType: string, pagesScanned: number, pageUrl: string): ResourceFinding {
+  return {
+    id: `js:not-judged:${hash(routeType)}`,
+    kind: "js",
+    // The page's own URL: a finding with no URL reads as third-party (see labelFinding).
+    url: pageUrl,
+    bytes: 0,
+    savedBytes: 0,
+    estimate: false,
+    title: `not judged: ${shown(routeType, 60)} has ${pagesScanned} scanned page${pagesScanned === 1 ? "" : "s"} (needs ${MIN_JUDGED_PAGES})`,
+    fix: [],
+    details: { check: "not-judged", routeType, routePages: pagesScanned },
+  };
 }
 
 /** The duplicate finding for a page: the saving is the transfer bytes of every copy but the largest. */
@@ -216,12 +241,18 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
   // Site-wide: the items of every page, and the ones flagged unused on every page. A flagged item claims all of its bytes
   // once (the everywhere line below), so its per-file line and its minify line claim nothing more.
   const itemsPerPage = pages.map((page) => itemsOf(page));
-  const everywhere = unusedEverywhere(pages.map((page, i) => ({ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) })));
+  // "Loaded on all N pages" counts the pages of the route types with MIN_JUDGED_PAGES or more; a route type with fewer is not judged.
+  const routePageCount = new Map<string, number>();
+  for (const page of pages) routePageCount.set(page.routeType, (routePageCount.get(page.routeType) ?? 0) + 1);
+  const judged = pages.map((page) => (routePageCount.get(page.routeType) ?? 0) >= MIN_JUDGED_PAGES);
+  const everywhere = unusedEverywhere(
+    pages.flatMap((page, i) => (judged[i] ? [{ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) }] : [])),
+  );
   const flaggedKeys = new Set(everywhere.map((f) => f.key));
   for (let i = 0; i < pages.length; i++) {
     const keyOf = new Map(itemsPerPage[i].map((item) => [item.url, item.key]));
     for (const c of pages[i].chunks) {
-      const flagged = flaggedKeys.has(keyOf.get(c.url) ?? c.url);
+      const flagged = judged[i] && flaggedKeys.has(keyOf.get(c.url) ?? c.url);
       // The share of the file's bytes already claimed by its file line (the minify line claims the rest).
       let claimedShare = flagged ? 1 : 0;
       if (c.totalBytes > 0 && !flagged) {
@@ -266,7 +297,7 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
       });
     }
 
-    for (const flagged of everywhere) {
+    for (const flagged of judged[i] ? everywhere : []) {
       const item = itemsPerPage[i].find((x) => x.key === flagged.key);
       if (item === undefined) continue;
       out.push({
