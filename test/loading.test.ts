@@ -181,3 +181,58 @@ describe("startsLate", () => {
     expect(startsLate(undefined, `${page}hero.jpg`)).toBe(false);
   });
 });
+
+// ---- the video preload check (loading.ts videoFindings) ----
+
+import type { VideoRecord } from "../src/video-analysis.js";
+import { videoFindings } from "../src/loading.js";
+
+function videoRecord(over: { autoplay?: boolean; preload?: string; poster?: string; bytes?: number[]; file?: string; line?: number } = {}): VideoRecord {
+  const bytes = over.bytes ?? [2_400 * 1024, 2_400 * 1024];
+  return {
+    id: "video:abc123",
+    page,
+    locator: { component: ["AboutVideo"], file: over.file ?? "components/about.tsx", line: over.line ?? 7, selector: "main > video", classes: "", loader: "plain-img" },
+    src: `${page}intro.mp4`,
+    sources: [{ src: `${page}intro.mp4` }],
+    attributes: { autoplay: over.autoplay ?? false, muted: true, loop: false, playsinline: true, preload: over.preload ?? "auto", ...(over.poster !== undefined ? { poster: over.poster } : {}) },
+    bytes: { perView: bytes[0], perPlay: bytes[0], perViewBasis: "observed", browserDependent: (over.preload ?? "auto") === "auto", fullBytesKnown: true },
+    perViewport: [
+      { viewport: "mobile", boxWidth: 390, dpr: 2, inFirstViewport: false, bytes: bytes[0] },
+      { viewport: "desktop", boxWidth: 1280, dpr: 1, inFirstViewport: false, bytes: bytes[1] },
+    ],
+    levers: { info: [] },
+  };
+}
+
+describe("videoFindings: a video that loads a large file before play", () => {
+  it("flags a preload=auto video of 500 KB or more, at each viewport, with its file:line and the bytes it loads", () => {
+    const [f] = videoFindings({ ...input([], []), videos: [videoRecord()] });
+    expect(f.kind).toBe("loading");
+    expect(f.savedBytes).toBe(2_400 * 1024);
+    expect(f.details).toMatchObject({ check: "video-preload", viewports: ["mobile", "desktop"], preload: "auto", poster: false });
+    expect(f.locator).toEqual({ selector: "main > video", file: "components/about.tsx", line: 7 });
+    expect(f.fix).toEqual(['set preload="none" and give the <video> a poster image (a still frame at its rendered width) components/about.tsx:7']);
+  });
+
+  it("does not flag a small video that has a poster", () => {
+    expect(videoFindings({ ...input([], []), videos: [videoRecord({ poster: "/still.webp", bytes: [300 * 1024, 300 * 1024] })] })).toEqual([]);
+  });
+
+  it("flags a small video with no poster, and one with an empty poster", () => {
+    expect(videoFindings({ ...input([], []), videos: [videoRecord({ bytes: [300 * 1024, 300 * 1024] })] })).toHaveLength(1);
+    expect(videoFindings({ ...input([], []), videos: [videoRecord({ poster: "", bytes: [300 * 1024, 300 * 1024] })] })).toHaveLength(1);
+  });
+
+  it("never flags an autoplay video, nor a video that fetches nothing on load (preload none)", () => {
+    expect(videoFindings({ ...input([], []), videos: [videoRecord({ autoplay: true })] })).toEqual([]);
+    expect(videoFindings({ ...input([], []), videos: [videoRecord({ preload: "none" })] })).toEqual([]);
+  });
+
+  it("names only the viewports where the video loads the large file", () => {
+    const v = videoRecord({ preload: "metadata", poster: "/still.webp", bytes: [900 * 1024, 40 * 1024] });
+    const [f] = videoFindings({ ...input([], []), videos: [v] });
+    expect(f.details?.viewports).toEqual(["mobile"]);
+    expect(f.savedBytes).toBe(900 * 1024);
+  });
+});

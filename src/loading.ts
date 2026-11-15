@@ -5,11 +5,11 @@
 import { sha1 } from "./atomic.js";
 import type { PageContextData } from "./resources/capture.js";
 import type { ImageRecord } from "./images.js";
-import { whereOf } from "./lcp.js";
+import { whereOf, whereOfLocator } from "./lcp.js";
 import type { LcpObservation, ObservedImage, ViewportObservation } from "./remote.js";
 import type { ObservedBackground } from "./backgrounds.js";
 import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
-import type { VideoRecord } from "./video-analysis.js";
+import { preloadKindOf, type VideoRecord } from "./video-analysis.js";
 
 /** One viewport of the page as the loading checks read it: its LCP, its observed elements and its page context. */
 export interface LoadingView {
@@ -247,5 +247,42 @@ export function loadingViewOf(obs: ViewportObservation): LoadingView {
 
 /** Every loading finding of a page: the checks in order (LCP, video, preloads, embeds). Never throws on a missing record. */
 export function loadingFindingsOf(input: LoadingInput): ResourceFinding[] {
-  return [...lcpFindings(input)];
+  return [...lcpFindings(input), ...videoFindings(input)];
+}
+
+/** A video that loads at least this many bytes before play is a large preload (the scan's bytes, see VideoRecord.perViewport). */
+export const LARGE_PRELOAD_BYTES = 500 * 1024;
+
+const kbOf = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
+
+/**
+ * The video preload check: a `<video>` whose preload fetches on load (auto, metadata or the default), where the scan saw at
+ * least LARGE_PRELOAD_BYTES fetched at a viewport, or that has no poster (or an empty one). Autoplay is not a case: its
+ * bytes are the video's own claim already. Its saving is the bytes fetched on load, at the viewports where it holds.
+ */
+export function videoFindings(input: LoadingInput): ResourceFinding[] {
+  const out: ResourceFinding[] = [];
+  for (const video of input.videos) {
+    const kind = preloadKindOf(video.attributes);
+    if (kind === "autoplay" || kind === "none") continue;
+    const noPoster = !video.attributes.poster;
+    const rows = video.perViewport.filter((row) => row.bytes > 0 && (row.bytes >= LARGE_PRELOAD_BYTES || noPoster));
+    if (rows.length === 0) continue;
+    const viewports = rows.map((row) => row.viewport);
+    const bytes = Math.max(...rows.map((row) => row.bytes));
+    const where = whereOfLocator(video.locator);
+    out.push({
+      id: `loading:video-preload:${video.id}`,
+      kind: "loading",
+      url: video.src,
+      bytes,
+      savedBytes: bytes,
+      estimate: video.bytes.browserDependent,
+      title: `video ${where}: preload=${kind} loads ${kbOf(bytes)} before play${noPoster ? ", no poster" : ""} (${names(viewports)})`,
+      fix: [`set preload="none" and give the <video> a poster image (a still frame at its rendered width) ${where}`],
+      details: { check: "video-preload", viewports, preload: kind, poster: !noPoster },
+      locator: { selector: video.locator.selector, ...(video.locator.file !== undefined ? { file: video.locator.file, line: video.locator.line } : {}) },
+    });
+  }
+  return out;
 }
