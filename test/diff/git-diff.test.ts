@@ -150,6 +150,13 @@ describe("parseChangedInput", () => {
       { path: "public/logo.svg", status: "modified", binary: false, ranges: [{ start: 1, end: Infinity }] },
     ]);
   });
+
+  it("keeps the binary flag on a renamed or deleted binary file", () => {
+    const renamed = ["diff --git a/a.png b/b.png", "similarity index 90%", "rename from a.png", "rename to b.png", "index 1..2 100644", "Binary files a/a.png and b/b.png differ"].join("\n");
+    expect(parseUnifiedDiff(renamed)).toEqual([{ path: "b.png", oldPath: "a.png", status: "renamed", binary: true, ranges: [] }]);
+    const deleted = ["diff --git a/x.webp b/x.webp", "deleted file mode 100644", "index 1..0", "Binary files a/x.webp and /dev/null differ"].join("\n");
+    expect(parseUnifiedDiff(deleted)).toEqual([{ path: "x.webp", status: "deleted", binary: true, ranges: [] }]);
+  });
 });
 
 describe("changedFromGit", () => {

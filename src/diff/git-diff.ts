@@ -110,9 +110,9 @@ function finish(draft: Draft, header: { oldPath: string; newPath: string }): Cha
   const oldName = draft.oldPath ?? header.oldPath;
   const newName = draft.newPath ?? header.newPath;
   if (draft.status === "renamed") {
-    return { path: draft.renameTo ?? newName, oldPath: draft.renameFrom ?? oldName, status: "renamed", binary: false, ranges: rangesOf(draft.added) };
+    return { path: draft.renameTo ?? newName, oldPath: draft.renameFrom ?? oldName, status: "renamed", binary: draft.binary, ranges: rangesOf(draft.added) };
   }
-  if (draft.status === "deleted") return { path: oldName, status: "deleted", binary: false, ranges: [] };
+  if (draft.status === "deleted") return { path: oldName, status: "deleted", binary: draft.binary, ranges: [] };
   if (draft.binary) return { path: newName, status: draft.status, binary: true, ranges: [] };
   return { path: newName, status: draft.status, binary: false, ranges: rangesOf(draft.added) };
 }

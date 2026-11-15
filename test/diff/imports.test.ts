@@ -265,6 +265,20 @@ describe("readTsconfig", () => {
     expect(await readTsconfig(join(dir, "js"))).toEqual({ baseUrl: ".", paths: undefined });
     expect(await readTsconfig(join(dir, "configs"))).toBeUndefined();
   });
+
+  it("keeps baseUrl unset for a paths-only config and rewrites its targets from the folder of the config that set them", async () => {
+    const pathsRoot = join(dir, "paths-only");
+    await mkdir(join(pathsRoot, "configs"), { recursive: true });
+    await writeFile(join(pathsRoot, "tsconfig.json"), '{"extends": "./configs/base.json"}');
+    await writeFile(join(pathsRoot, "configs", "base.json"), '{"compilerOptions": {"paths": {"@/*": ["./src/*"]}}}');
+    const loaded = await readTsconfig(pathsRoot);
+    expect(loaded).toEqual({ paths: { "@/*": ["configs/src/*"] } });
+    expect(loaded?.baseUrl).toBeUndefined();
+    const files = new Set(["configs/src/lib/db.ts", "config.ts"]);
+    const resolver = makeResolver(pathsRoot, files, loaded);
+    expect(resolver.resolve("@/lib/db", "app/page.tsx")).toBe("configs/src/lib/db.ts");
+    expect(resolver.resolve("config", "app/page.tsx")).toBeUndefined();
+  });
 });
 
 describe("buildReverseGraph and importersOf", () => {
@@ -306,5 +320,15 @@ describe("buildReverseGraph and importersOf", () => {
       "src/components/card.tsx",
       "src/util.ts",
     ]);
+  });
+
+  it("resolves a CSS @import written without ./ against the importing file, and ignores package names quietly", async () => {
+    const src: Record<string, string> = {
+      "src/app/site.css": '@import "theme.css";\n@import \'tailwindcss\';',
+      "src/app/theme.css": "",
+    };
+    const graph = await buildReverseGraph("/no-such-root-for-imgtune", Object.keys(src), async (p) => src[p]);
+    expect([...(graph.importers.get("src/app/theme.css") ?? [])]).toEqual(["src/app/site.css"]);
+    expect(graph.unresolved).toEqual([]);
   });
 });

@@ -3,7 +3,7 @@
 // noise floor), fixed (gone, or smaller past the floor, and reported so a good change gets credit), touched (not grown, and
 // its file:line sits in a changed line range, or its asset file changed) or untouched (everything else). A finding that a
 // failed page would have fixed is "failed" instead: a page that fails in the head has no reliable head findings. Without a
-// base only touched and untouched apply. The noise floor is the larger of 2 KB and 1% of the base value. Pure functions.
+// base only touched and untouched apply. The noise floor is the larger of 2 KB and 1% of the base bytes per view. Pure functions.
 import type { ChangedFile } from "./git-diff.js";
 
 /** The class of one finding in the diff. */
@@ -37,43 +37,50 @@ export interface ClassifyOptions {
 export interface Classified {
   item: DiffItem;
   class: DiffClass;
-  /** The change in bytes (or saving, whichever changed more in size): head minus base, negative when fixed. 0 without a base. */
+  /**
+ * The change in bytes per view or saving: for grew, the larger growth; for fixed and failed, the more negative change; for the
+ * others, the metric that moved more. Added is its size, gone is its negative size. 0 without a base.
+ */
   delta: number;
 }
 
 const DEFAULT_FLOOR_BYTES = 2048;
 const DEFAULT_FLOOR_SHARE = 0.01;
-const NOTHING: DiffItem = { key: "", page: "", bytesPerView: 0, saving: 0 };
 
 /** The pairing key of a finding: the same key on another page is another finding. */
 function pairKey(item: DiffItem): string {
   return `${item.page}\u0000${item.key}`;
 }
 
-/** The larger of the two changes (bytes per view, saving), by size; the sign is kept. */
+/** The change in each metric, head minus base (a missing base is zero). */
+function deltasOf(head: DiffItem, base: DiffItem): { bytes: number; saving: number } {
+  return { bytes: head.bytesPerView - base.bytesPerView, saving: head.saving - base.saving };
+}
+
+/** The change of a paired finding that is neither grew nor fixed: the metric that moved more, with its sign. */
 function change(head: DiffItem, base: DiffItem): number {
-  const dBytes = head.bytesPerView - base.bytesPerView;
-  const dSaving = head.saving - base.saving;
-  return Math.abs(dBytes) >= Math.abs(dSaving) ? dBytes : dSaving;
+  const { bytes, saving } = deltasOf(head, base);
+  return Math.abs(bytes) >= Math.abs(saving) ? bytes : saving;
 }
 
 /**
- * Whether one metric moved past the noise floor in one direction (sign 1 for growth, -1 for a shrink). The floor is the larger
- * of the byte floor and the share of the base value, and a difference exactly at it counts.
+ * Whether one change moved past the noise floor, in the direction of its sign. The floor is the larger of the byte floor and
+ * 1% of the base bytes per view (for both metrics, as the spec says), and a difference exactly at it counts.
  */
-function past(head: number, base: number, sign: 1 | -1, floorBytes: number, floorShare: number): boolean {
-  const moved = sign * (head - base);
-  return moved > 0 && moved >= Math.max(floorBytes, floorShare * base);
+function past(moved: number, baseBytes: number, floorBytes: number, floorShare: number): boolean {
+  return moved > 0 && moved >= Math.max(floorBytes, floorShare * baseBytes);
 }
 
-/** Whether a head finding grew past the floor on either metric. */
+/** Whether a paired finding grew past the floor on either metric. */
 function grew(head: DiffItem, base: DiffItem, floorBytes: number, floorShare: number): boolean {
-  return past(head.bytesPerView, base.bytesPerView, 1, floorBytes, floorShare) || past(head.saving, base.saving, 1, floorBytes, floorShare);
+  const { bytes, saving } = deltasOf(head, base);
+  return past(bytes, base.bytesPerView, floorBytes, floorShare) || past(saving, base.bytesPerView, floorBytes, floorShare);
 }
 
-/** Whether a head finding shrank past the floor on either metric. */
+/** Whether a paired finding shrank past the floor on either metric. */
 function shrank(head: DiffItem, base: DiffItem, floorBytes: number, floorShare: number): boolean {
-  return past(head.bytesPerView, base.bytesPerView, -1, floorBytes, floorShare) || past(head.saving, base.saving, -1, floorBytes, floorShare);
+  const { bytes, saving } = deltasOf(head, base);
+  return past(-bytes, base.bytesPerView, floorBytes, floorShare) || past(-saving, base.bytesPerView, floorBytes, floorShare);
 }
 
 /**
@@ -110,19 +117,24 @@ export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[],
     const key = pairKey(h);
     const b = baseByKey.get(key);
     if (b === undefined) {
-      out.push({ item: h, class: "added", delta: change(h, NOTHING) });
+      out.push({ item: h, class: "added", delta: Math.max(h.bytesPerView, h.saving) });
       continue;
     }
     paired.add(key);
-    const delta = change(h, b);
-    if (grew(h, b, floorBytes, floorShare)) out.push({ item: h, class: "grew", delta });
-    else if (shrank(h, b, floorBytes, floorShare)) out.push({ item: h, class: failed.has(h.page) ? "failed" : "fixed", delta });
-    else out.push({ item: h, class: touchedBy(h, changed) ? "touched" : "untouched", delta });
+    if (grew(h, b, floorBytes, floorShare)) {
+      const { bytes, saving } = deltasOf(h, b);
+      out.push({ item: h, class: "grew", delta: Math.max(bytes, saving) });
+    } else if (shrank(h, b, floorBytes, floorShare)) {
+      const { bytes, saving } = deltasOf(h, b);
+      out.push({ item: h, class: failed.has(h.page) ? "failed" : "fixed", delta: Math.min(bytes, saving) });
+    } else {
+      out.push({ item: h, class: touchedBy(h, changed) ? "touched" : "untouched", delta: change(h, b) });
+    }
   }
 
   for (const [key, b] of baseByKey) {
     if (paired.has(key)) continue;
-    out.push({ item: b, class: failed.has(b.page) ? "failed" : "fixed", delta: change(NOTHING, b) });
+    out.push({ item: b, class: failed.has(b.page) ? "failed" : "fixed", delta: Math.min(-b.bytesPerView, -b.saving) });
   }
   return out;
 }

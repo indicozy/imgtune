@@ -563,17 +563,19 @@ async function loadConfig(root: string, rel: string, followExtends: boolean): Pr
 
 /**
  * The baseUrl and paths of the repo's tsconfig.json (or jsconfig.json when there is no tsconfig), with comments and trailing
- * commas tolerated and one level of a relative `extends`. baseUrl is repo-relative. Undefined when neither file exists or
- * can be read.
+ * commas tolerated and one level of a relative `extends`. baseUrl is repo-relative and is left unset when the config has none;
+ * paths targets are then repo-relative too. Undefined when neither file exists or can be read.
  */
 export async function readTsconfig(root: string): Promise<TsconfigPaths | undefined> {
   for (const name of ["tsconfig.json", "jsconfig.json"]) {
     const loaded = await loadConfig(root, name, true);
     if (!loaded) continue;
-    return {
-      baseUrl: loaded.baseUrl ?? (loaded.paths ? loaded.pathsDir : undefined),
-      paths: loaded.paths,
-    };
+    if (loaded.baseUrl !== undefined || loaded.paths === undefined) return { baseUrl: loaded.baseUrl, paths: loaded.paths };
+    // Without a baseUrl, paths are relative to the folder of the config that set them: rewrite the targets to be repo-relative,
+    // and leave baseUrl unset, so bare names are not probed against the repo root.
+    const dir = loaded.pathsDir ?? ".";
+    const paths = Object.fromEntries(Object.entries(loaded.paths).map(([pattern, targets]) => [pattern, targets.map((t) => posix.normalize(posix.join(dir, t)))]));
+    return { paths };
   }
   return undefined;
 }
@@ -600,7 +602,7 @@ export async function buildReverseGraph(
     const scanned = await Promise.all(chunk.map(async (file) => ({ file, refs: scanImports(file, await read(file)) })));
     for (const { file, refs } of scanned) {
       for (const ref of refs) {
-        const target = ref.resolvable ? resolver.resolve(ref.specifier, file) : undefined;
+        const target = resolveRef(resolver, ref, file);
         if (target === undefined) {
           if (isLocalLooking(ref)) unresolved.push({ file, ref });
           continue;
@@ -615,6 +617,20 @@ export async function buildReverseGraph(
     }
   }
   return { importers, unresolved };
+}
+
+/**
+ * The repo file an import names. A CSS @import is resolved against the importing file first (CSS reads it that way), then as
+ * any other specifier, so a package name such as "tailwindcss" still resolves to nothing.
+ */
+function resolveRef(resolver: Resolver, ref: ImportRef, file: string): string | undefined {
+  if (!ref.resolvable) return undefined;
+  const bare = !/^\.{1,2}(\/|$)/.test(ref.specifier) && !ref.specifier.startsWith("/");
+  if (ref.kind === "css" && bare) {
+    const beside = resolver.resolve(`./${ref.specifier}`, file);
+    if (beside !== undefined) return beside;
+  }
+  return resolver.resolve(ref.specifier, file);
 }
 
 /** An import that is meant to be a repo file: relative, an "@/" or "~/" alias, or a path that cannot be read statically. */

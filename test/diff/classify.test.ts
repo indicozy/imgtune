@@ -142,6 +142,16 @@ describe("page failure", () => {
       ["n", "added"],
     ]);
   });
+
+  it("takes a grew finding's delta as its larger growth, even when the other metric shrank", () => {
+    const rows = classifyFindings([item("/", "a", 10000, 9000)], [item("/", "a", 13000, 2000)], []);
+    expect(rows[0]).toMatchObject({ class: "grew", delta: 3000 });
+  });
+
+  it("takes the 1% floor from the base bytes per view for the saving too", () => {
+    const rows = classifyFindings([item("/", "a", 500000, 100000)], [item("/", "a", 500000, 103000)], []);
+    expect(rows[0].class).toBe("untouched");
+  });
 });
 
 describe("classifyFindings without a base", () => {
