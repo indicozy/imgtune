@@ -10,7 +10,7 @@ const ORIGIN = "https://shop.example";
 const URLS = [`${ORIGIN}/`, `${ORIGIN}/about`, `${ORIGIN}/blog/a`, `${ORIGIN}/blog/b`, `${ORIGIN}/legacy`];
 
 const nextTexts: Record<string, string> = {
-  "app/layout.tsx": 'import "./globals.css";\nexport default function L({ children }) { return <html>{children}</html>; }',
+  "app/layout.tsx": 'import "./globals.css";\nexport default function L({ children }) { return <html><img src="/logo.svg" />{children}</html>; }',
   "app/globals.css": "body { margin: 0; }",
   "app/page.tsx": 'import Hero from "../components/hero";\nexport default () => <img src="/hero.jpg" />;',
   "app/about/page.tsx": 'import Card from "../../components/card";\nimport "../../components/b";\nexport default () => <Card />;',
@@ -19,8 +19,9 @@ const nextTexts: Record<string, string> = {
   "app/products/[id]/page.tsx": "export default () => null;",
   "app/api/hello/route.ts": "export const GET = () => new Response('x');",
   "pages/legacy.tsx": "export default () => null;",
-  "components/card.tsx": 'import { format } from "../lib/format";\nimport s from "./card.module.css";\nimport { missing } from "../lib/missing";\nexport default () => format();',
+  "components/card.tsx": 'import { format } from "../lib/format";\nimport s from "./card.module.css";\nimport { missing } from "../lib/missing";\nexport default () => <img src="/badge.svg" />;',
   "components/card.module.css": ".card { color: red; }",
+  "app/about/page.test.tsx": 'const fixture = "/unused-test.svg";',
   "components/hero.tsx": "export default () => null;",
   "components/a.tsx": 'import { b } from "./b";\nexport const a = b;',
   "components/b.tsx": 'import { a } from "./a";\nexport const b = a;',
@@ -30,7 +31,7 @@ const nextTexts: Record<string, string> = {
   "lib/orphan.ts": "export const x = 1;",
   "lib/actions.ts": '"use server";\nexport async function save() {}',
 };
-const nextFiles = [...Object.keys(nextTexts), "public/hero.jpg", "app/about/page.test.tsx", "docs/guide.md", "package.json"];
+const nextFiles = [...Object.keys(nextTexts), "public/hero.jpg", "public/logo.svg", "public/badge.svg", "public/unused.png", "public/unused-test.svg", "docs/guide.md", "package.json"];
 
 let nextGraph: ReverseGraph;
 const routes = routesFromFiles(nextFiles);
@@ -98,9 +99,33 @@ describe("pickPages on a Next-style app", () => {
     expect(r.pages).toEqual([{ url: `${ORIGIN}/`, reasons: ["asset /hero.jpg loaded by the base scan"] }]);
   });
 
-  it("maps a public asset without a base to the route files whose source names it", async () => {
+  it("maps a public asset without a base to the files that reference it, and walks from each one", async () => {
     const r = await runNext(["public/hero.jpg"], { readFile: readNext });
-    expect(r.pages).toEqual([{ url: `${ORIGIN}/`, reasons: ["asset /hero.jpg used by route file app/page.tsx"] }]);
+    expect(r.pages).toEqual([{ url: `${ORIGIN}/`, reasons: ["references /hero.jpg in app/page.tsx"] }]);
+  });
+
+  it("finds a logo referenced in a layout and a badge referenced in a component, and walks from each", async () => {
+    const logo = await runNext(["public/logo.svg"], { readFile: readNext });
+    expect(logo.pages).toEqual([
+      { url: `${ORIGIN}/`, reasons: ["references /logo.svg in app/layout.tsx"] },
+      { url: `${ORIGIN}/about`, reasons: ["references /logo.svg in app/layout.tsx"] },
+      { url: `${ORIGIN}/blog/a`, reasons: ["references /logo.svg in app/layout.tsx"] },
+      { url: `${ORIGIN}/blog/b`, reasons: ["references /logo.svg in app/layout.tsx"] },
+    ]);
+    const badge = await runNext(["public/badge.svg"], { readFile: readNext });
+    expect(badge.pages).toEqual([
+      { url: `${ORIGIN}/about`, reasons: ["references /badge.svg in components/card.tsx"] },
+      { url: `${ORIGIN}/blog/a`, reasons: ["references /badge.svg in components/card.tsx"] },
+      { url: `${ORIGIN}/blog/b`, reasons: ["references /badge.svg in components/card.tsx"] },
+    ]);
+  });
+
+  it("ignores a reference in an ignored file, and lists an asset nothing references as no page", async () => {
+    const onlyTest = await runNext(["public/unused-test.svg"], { readFile: readNext });
+    expect(onlyTest.pages).toEqual([]);
+    expect(onlyTest.unmapped).toEqual([{ file: "public/unused-test.svg", why: "no page" }]);
+    const unused = await runNext(["public/unused.png"], { readFile: readNext });
+    expect(unused.unmapped).toEqual([{ file: "public/unused.png", why: "no page" }]);
   });
 
   it("lists a public asset as no page when neither a base nor a source reader can find it", async () => {
@@ -194,7 +219,7 @@ describe("pickPages on a Vite-style app with an index and no routes", () => {
   const viteUrls = [`${ORIGIN}/`, `${ORIGIN}/about`];
   const pages = (n: number) => Array.from({ length: n }, (_, i) => `${ORIGIN}/p${i}`);
 
-  it("maps indexed files, walks to indexed importers, and makes a file in every indexed page site-wide", async () => {
+  it("maps indexed files, walks to indexed importers, and does not make a file site-wide below 10 indexed pages", async () => {
     const index = new Map<string, Set<string>>([
       ["src/main.tsx", new Set([`${ORIGIN}/`, `${ORIGIN}/about`])],
       ["src/pages/Home.tsx", new Set([`${ORIGIN}/`])],
@@ -212,10 +237,19 @@ describe("pickPages on a Vite-style app with an index and no routes", () => {
     expect(fmt.pages).toEqual([{ url: `${ORIGIN}/`, reasons: ["imports src/lib/fmt.ts via src/components/Hero.tsx"] }]);
 
     const main = await run(["src/main.tsx"]);
-    expect(main.siteWide).toEqual([{ file: "src/main.tsx", reason: "in 100% of indexed pages" }]);
+    expect(main.siteWide).toEqual([]);
+    expect(main.pages.map((p) => p.url)).toEqual([`${ORIGIN}/`, `${ORIGIN}/about`]);
 
     const orphan = await run(["src/lib/orphan.ts"]);
     expect(orphan.unmapped).toEqual([{ file: "src/lib/orphan.ts", why: "not a page file" }]);
+  });
+
+  it("never applies the 90% rule to fewer than 10 indexed pages, even a file in every one of them", async () => {
+    const index = new Map<string, Set<string>>([["src/shell.tsx", new Set(pages(9))]]);
+    const graph = await buildReverseGraph("/fake-vite", viteFiles, async () => "", {});
+    const r = await pickPages({ changed: changedOf(["src/shell.tsx"]), ignore: [], graph, routes: [], urls: pages(9), index, samplePerPattern: 2, maxPages: 30 });
+    expect(r.siteWide).toEqual([]);
+    expect(r.pages.map((p) => p.url)).toEqual(pages(9));
   });
 
   it("applies the 90% rule at the boundary: nine of ten pages is site-wide, eight is not", async () => {

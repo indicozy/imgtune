@@ -44,9 +44,10 @@ export interface PickResult {
 }
 
 const DEFAULT_MAX_PAGES = 30;
-/** A file in at least this share of the indexed pages (9 of 10) is site-wide. */
+/** A file in at least this share of the indexed pages (9 of 10) is site-wide, when the index has at least SITE_WIDE_MIN_PAGES. */
 const SITE_WIDE_SHARE_NUMERATOR = 9;
 const SITE_WIDE_SHARE_DENOMINATOR = 10;
+const SITE_WIDE_MIN_PAGES = 10;
 /** Dynamic-route seed values to learn from the URL list. */
 const SEED_VALUES = 5;
 
@@ -145,17 +146,36 @@ function assetUrlPath(path: string): string {
   return `/${path.slice("public/".length)}`;
 }
 
-/** The mapping of a changed public/ file: the base scan's pages for its URL path, else the route sources that name it. */
-async function mapAsset(path: string, ctx: Context, baseAssets: Map<string, Set<string>> | undefined, readFile: ((p: string) => Promise<string>) | undefined): Promise<Mapped> {
+/** What a public/ file's mapping needs: the base scan, the file reader, the file set, the ignore globs and the per-file mapping. */
+interface AssetSources {
+  baseAssets: Map<string, Set<string>> | undefined;
+  readFile: ((p: string) => Promise<string>) | undefined;
+  files: string[];
+  ignore: string[];
+  mapOne: (file: string) => Mapped;
+}
+
+/**
+ * The mapping of a changed public/ file. With a base scan, its URL path maps to the pages that loaded it. Without one, every
+ * file of the set whose source contains the URL path is a referrer: it is mapped like a changed file, and its pages carry the
+ * reason "references <path> in <file>". A site-wide referrer (a global stylesheet) makes the asset site-wide.
+ */
+async function mapAsset(path: string, src: AssetSources): Promise<Mapped> {
   const out: Mapped = { hits: [], dynamic: false };
   const urlPath = assetUrlPath(path);
-  if (baseAssets) {
-    for (const url of baseAssets.get(urlPath) ?? []) out.hits.push({ url, reason: `asset ${urlPath} loaded by the base scan` });
+  if (src.baseAssets) {
+    for (const url of src.baseAssets.get(urlPath) ?? []) out.hits.push({ url, reason: `asset ${urlPath} loaded by the base scan` });
     return out;
   }
-  for (const route of ctx.routes) {
-    const text = await readOrUndefined(readFile, route.file);
-    if (text?.includes(urlPath)) hitsOfRoute(route, `asset ${urlPath} used by route file ${route.file}`, ctx, out);
+  for (const file of src.files) {
+    if (file === path || isIgnored(file, src.ignore)) continue;
+    const text = await readOrUndefined(src.readFile, file);
+    if (!text?.includes(urlPath)) continue;
+    const reason = `references ${urlPath} in ${file}`;
+    const mapped = src.mapOne(file);
+    for (const hit of mapped.hits) out.hits.push({ url: hit.url, reason });
+    if (mapped.dynamic) out.dynamic = true;
+    if (mapped.siteWide !== undefined) out.siteWide = out.siteWide ?? reason;
   }
   return out;
 }
@@ -271,13 +291,19 @@ export async function pickPages(input: PickInput): Promise<PickResult> {
       continue;
     }
     const indexed = index?.get(path);
-    if (index && indexed && indexTotal > 0 && indexed.size * SITE_WIDE_SHARE_DENOMINATOR >= indexTotal * SITE_WIDE_SHARE_NUMERATOR) {
+    if (index && indexed && indexTotal >= SITE_WIDE_MIN_PAGES && indexed.size * SITE_WIDE_SHARE_DENOMINATOR >= indexTotal * SITE_WIDE_SHARE_NUMERATOR) {
       siteWide.push({ file: path, reason: `in ${Math.round((100 * indexed.size) / indexTotal)}% of indexed pages` });
       continue;
     }
 
     const mapped = path.startsWith("public/")
-      ? await mapAsset(path, ctx, baseAssets, readFile)
+      ? await mapAsset(path, {
+          baseAssets,
+          readFile,
+          files: graph.files,
+          ignore,
+          mapOne: (file) => mapFile(file, ctx, graph, index, routeFiles),
+        })
       : mapFile(path, ctx, graph, index, routeFiles);
     if (mapped.siteWide !== undefined) {
       siteWide.push({ file: path, reason: mapped.siteWide });
