@@ -77,6 +77,7 @@ import { analyzersFor } from "./resources/index.js";
 import { replayHarPath } from "./replay.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
+import { startCoverage, stopCoverage, type CoverageRead } from "./js/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, newResourceRun, type ResourceRun } from "./resources/cache.js";
 import { resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
 
@@ -1334,6 +1335,8 @@ export interface ViewportObservation {
   loadedAt?: number;
   /** What the page shows, read once after the scroll (see resources/capture.ts). Absent in a light read. */
   pageContext?: PageContextData;
+  /** The JS and CSS coverage of the load group, read after its last viewport (see js/capture.ts). On the last read of the group. */
+  coverage?: CoverageRead;
 }
 
 /**
@@ -2487,6 +2490,9 @@ async function readGroup(
       let loaded: { response: BrowserResponse | null; loadTimedOut: boolean } | undefined;
       // The page's load event, in epoch ms: the resource records are late when they start well after it (see LATE_AFTER_LOAD_MS).
       let loadedAt: number | undefined;
+      // Chromium's JS and CSS coverage of this load group (see js/capture.ts): started before the first navigation, stopped
+      // after the last viewport's read (the scroll pass included).
+      const coverageOn = captureResources && !light ? await measure("coverage start", () => startCoverage(page)) : false;
       for (const [step, viewport] of viewports.entries()) {
         const blockedBefore = blockedRequests;
         const thirdBefore = thirdPartyBlocked;
@@ -2580,6 +2586,11 @@ async function readGroup(
           for (let later = step + 1; later < viewports.length; later++) outcomes.push({ ok: false, error });
           break;
         }
+      }
+      if (coverageOn) {
+        const coverage = await measure("coverage stop", () => stopCoverage(page, pageUrl));
+        const last = [...outcomes].reverse().find((o) => o.ok);
+        if (last?.ok && coverage !== undefined) last.value.coverage = coverage;
       }
     } finally {
       await context.close();
