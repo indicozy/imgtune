@@ -85,6 +85,7 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
       line: finding.locator?.line,
       assetPath: assetPathOf(finding.url, result.url, ctx.repoFiles),
       detail: [finding.title, ...finding.fix],
+      alt: `${finding.kind}:${finding.title}`,
     });
   }
   return items;

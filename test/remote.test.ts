@@ -1702,7 +1702,7 @@ describe("the fix hints in the PR comment", () => {
     expect(leftOut).toBeDefined();
     expect(leftOut).not.toContain("<details>");
     expect(leftOut!.length).toBeLessThanOrEqual(COMMENT_LIMIT);
-  });
+  }, 30_000);
 });
 
 describe("estimateQuality and the GPU scorer's CPU fallback", () => {

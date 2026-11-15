@@ -25,6 +25,11 @@ export interface DiffItem {
   variant?: boolean;
   /** The finding's rendered lines (its hint or resource text). For the report only; the JSON leaves it out. */
   detail?: string[];
+  /**
+   * The finding's content: its kind and title. When the key changed (a rebuilt chunk has another URL) but the content did not,
+   * the head and base findings with the same content, on the same page, are paired (see classifyFindings).
+   */
+  alt?: string;
 }
 
 export interface ClassifyOptions {
@@ -99,6 +104,9 @@ function touchedBy(item: DiffItem, changed: ChangedFile[]): boolean {
 /**
  * Classifies the findings of the head scan against the base scan, and the base findings the head no longer has. Head findings
  * come first, in head order; the gone base findings follow, in base order. A duplicate base key keeps its first occurrence.
+ *
+ * Pairing is by key first (page and key). A head finding with no base key pairs with the one unpaired base finding of the same
+ * page and content (alt), when there is exactly one such on each side: a rebuilt resource has another URL and the same content.
  */
 export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[], changed: ChangedFile[], opts: ClassifyOptions = {}): Classified[] {
   const floorBytes = opts.floorBytes ?? DEFAULT_FLOOR_BYTES;
@@ -114,15 +122,31 @@ export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[],
   const baseByKey = new Map<string, DiffItem>();
   for (const b of base) if (!baseByKey.has(pairKey(b))) baseByKey.set(pairKey(b), b);
 
-  const paired = new Set<string>();
+  // The base item each head item pairs with: by key, then by content for the rest.
+  const pairOf = new Map<DiffItem, DiffItem>();
   for (const h of head) {
-    const key = pairKey(h);
-    const b = baseByKey.get(key);
+    const b = baseByKey.get(pairKey(h));
+    if (b !== undefined) pairOf.set(h, b);
+  }
+  const pairedBase = new Set<DiffItem>(pairOf.values());
+  const contentKey = (i: DiffItem) => `${i.page}\u0000${i.alt}`;
+  const freeBase = [...baseByKey.values()].filter((b) => !pairedBase.has(b) && b.alt !== undefined);
+  const freeHead = head.filter((h) => !pairOf.has(h) && h.alt !== undefined);
+  for (const h of freeHead) {
+    const candidates = freeBase.filter((b) => contentKey(b) === contentKey(h));
+    const heads = freeHead.filter((x) => contentKey(x) === contentKey(h));
+    if (candidates.length === 1 && heads.length === 1) {
+      pairOf.set(h, candidates[0]);
+      pairedBase.add(candidates[0]);
+    }
+  }
+
+  for (const h of head) {
+    const b = pairOf.get(h);
     if (b === undefined) {
       out.push({ item: h, class: "added", delta: Math.max(h.bytesPerView, h.saving) });
       continue;
     }
-    paired.add(key);
     if (grew(h, b, floorBytes, floorShare)) {
       const { bytes, saving } = deltasOf(h, b);
       out.push({ item: h, class: "grew", delta: Math.max(bytes, saving) });
@@ -134,8 +158,8 @@ export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[],
     }
   }
 
-  for (const [key, b] of baseByKey) {
-    if (paired.has(key)) continue;
+  for (const b of baseByKey.values()) {
+    if (pairedBase.has(b)) continue;
     out.push({ item: b, class: failed.has(b.page) ? "failed" : "fixed", delta: Math.min(-b.bytesPerView, -b.saving) });
   }
   return out;

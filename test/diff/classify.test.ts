@@ -181,3 +181,27 @@ describe("classifyFindings options and shape", () => {
     expect(classifyFindings(undefined, [], [])).toEqual([]);
   });
 });
+
+describe("pairing by content when the URL changed (a rebuilt chunk)", () => {
+  const js = (key: string, alt: string | undefined, bytes = 90_000, page = "/") => item(page, key, bytes, 0, alt === undefined ? {} : { alt });
+
+  it("pairs a resource whose URL changed with the one base resource of the same kind, page and content", () => {
+    const base = [js("js:chunk-a.js", "js:pkg next in 7 chunks")];
+    const head = [js("js:chunk-b.js", "js:pkg next in 7 chunks")];
+    const rows = classifyFindings(base, head, []);
+    expect(rows.map((r) => r.class)).toEqual(["untouched"]);
+    expect(rows[0].item.key).toBe("js:chunk-b.js");
+  });
+
+  it("does not pair when two base resources share the content, or when the page differs", () => {
+    const twice = classifyFindings([js("js:a.js", "js:same"), js("js:b.js", "js:same")], [js("js:c.js", "js:same")], []);
+    expect(twice.map((r) => r.class).sort()).toEqual(["added", "fixed", "fixed"]);
+    const otherPage = classifyFindings([js("js:a.js", "js:same", 90_000, "/a")], [js("js:b.js", "js:same", 90_000, "/b")], []);
+    expect(otherPage.map((r) => r.class).sort()).toEqual(["added", "fixed"]);
+  });
+
+  it("still pairs a changed-URL resource by its content when its bytes changed past the floor", () => {
+    const rows = classifyFindings([js("js:a.js", "js:x", 90_000)], [js("js:b.js", "js:x", 120_000)], []);
+    expect(rows[0]).toMatchObject({ class: "grew", delta: 30_000 });
+  });
+});

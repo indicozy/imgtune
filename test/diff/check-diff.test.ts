@@ -115,6 +115,14 @@ describe("imgtune check with a diff, end to end (browser stubbed)", () => {
     expect(manifest.diff.siteWide).toEqual([{ file: "package.json", reason: "package.json" }]);
   });
 
+  it("writes the diff's Markdown to --markdown, with the headline first", async () => {
+    await writeFile(join(repo, "changed.txt"), "components/card.tsx\n");
+    await checkCommand(["--urls-from", "sitemap.xml", "--changed-files", "changed.txt", "--out", join(repo, "out-md"), "--markdown", join(repo, "md", "comment.md")], repo, () => {});
+    const md = await readFile(join(repo, "md", "comment.md"), "utf8");
+    expect(md.startsWith("## This change: +0.0 KB per view on 3 pages")).toBe(true);
+    expect(md).toContain("base: none");
+  });
+
   it("writes the diff's hint lines into the run folder, for hints --diff", async () => {
     const { hintsDiffCommand } = await import("../../src/diff/pages-command.js");
     const out = await hintsDiffCommand(["--diff", join(repo, "out-1")], repo);

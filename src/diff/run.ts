@@ -35,11 +35,21 @@ export async function repoRootOf(cwd: string): Promise<{ root: string; git: bool
   }
 }
 
-/** The tracked files of the repo, repo-relative. The import graph is built from them. */
-export async function trackedFiles(root: string): Promise<string[]> {
-  try {
-    const { stdout } = await execFileAsync("git", ["ls-files", "-z"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 256 * 1024 * 1024 });
+/**
+ * The files of the repo, repo-relative: the tracked ones, and with includeUntracked the untracked ones that git does not ignore
+ * (a local run's new files, before they are committed). The import graph is built from them.
+ */
+export async function trackedFiles(root: string, includeUntracked = false): Promise<string[]> {
+  const env = { ...process.env, LC_ALL: "C" };
+  const list = async (args: string[]) => {
+    const { stdout } = await execFileAsync("git", ["ls-files", "-z", ...args], { cwd: root, env, maxBuffer: 256 * 1024 * 1024 });
     return stdout.split("\0").filter((f) => f !== "");
+  };
+  try {
+    const tracked = await list([]);
+    if (!includeUntracked) return tracked;
+    const untracked = await list(["--others", "--exclude-standard"]);
+    return [...new Set([...tracked, ...untracked])];
   } catch {
     throw new Error("the diff check needs a git repository (its file list is git ls-files)");
   }
@@ -131,7 +141,9 @@ export async function planDiff(input: {
 }): Promise<DiffPlan> {
   const { cwd, options, urls, agent, log } = input;
   const { root, git } = await repoRootOf(cwd);
-  const files = git ? await trackedFiles(root) : [];
+  // A local run includes the untracked files (new, not ignored); a CI checkout has none to add.
+  const includeUntracked = (input.env ?? process.env).CI !== "true";
+  const files = git ? await trackedFiles(root, includeUntracked) : [];
   const repoFiles = new Set(files);
   const { changed, since } = await readChange(options, root, cwd, input.env);
   const read = (path: string) => readFile(join(root, path), "utf8");
