@@ -77,7 +77,11 @@ import { analyzersFor } from "./resources/index.js";
 import { replayHarPath } from "./replay.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
-import { DEFAULT_RESOURCE_BUDGET_MS, newResourceRun, type ResourceRun } from "./resources/cache.js";
+import { startCoverage, stopCoverage, type CoverageRead } from "./js/capture.js";
+import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
+import { pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
+import { isJsCss, jsCssLinesOf, mergeResources, runJsCssFindings } from "./js/run-level.js";
+import { locateImports } from "./js/locate-imports.js";
 import { resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
 
 /** Resource findings listed in the PR-comment Markdown (the JSON and the text output have more). */
@@ -86,7 +90,7 @@ import { readPageContext, readResourceBody, resourceRecordOf, type PageContextDa
 import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
 import { BROKEN_EXIT, withBroken, type BrokenInfo } from "./broken.js";
 import { EstimateRegistry, hashOf, withEstimates, type EstimateStore } from "./estimate-jobs.js";
-import { isFolder, sourceRootOf, unreadSourceNote } from "./source-root.js";
+import { isFolder, projectRootFor, sourceRootOf, unreadSourceNote } from "./source-root.js";
 
 import { MAX_WIDTH, parseSrcset, type Candidate } from "./srcset-parse.js";
 import { deriveSizes, type SizePoint } from "./sizes.js";
@@ -937,6 +941,8 @@ export interface QualityDeps {
   checks?: ReadonlySet<OptInCheck>;
   /** The resource analyzers' run state: the memo of their heavy steps and the --resource-time budget (see resources/cache.ts). */
   resourceRun?: ResourceRun;
+  /** Each page's JS and CSS input, by page URL, for the run-level pass (see js/run-level.ts). Undefined: the pages are not kept. */
+  jsCss?: Map<string, PageJsCssInput>;
   score: Scorer;
   /** The result cache of this run (see result-cache.ts); undefined: nothing is read from or written to disk. */
   cache?: ResultCache;
@@ -1334,6 +1340,8 @@ export interface ViewportObservation {
   loadedAt?: number;
   /** What the page shows, read once after the scroll (see resources/capture.ts). Absent in a light read. */
   pageContext?: PageContextData;
+  /** The JS and CSS coverage of the load group, read after its last viewport (see js/capture.ts). On the last read of the group. */
+  coverage?: CoverageRead;
 }
 
 /**
@@ -2487,6 +2495,9 @@ async function readGroup(
       let loaded: { response: BrowserResponse | null; loadTimedOut: boolean } | undefined;
       // The page's load event, in epoch ms: the resource records are late when they start well after it (see LATE_AFTER_LOAD_MS).
       let loadedAt: number | undefined;
+      // Chromium's JS and CSS coverage of this load group (see js/capture.ts): started before the first navigation, stopped
+      // after the last viewport's read (the scroll pass included).
+      const coverageOn = captureResources && !light ? await measure("coverage start", () => startCoverage(page)) : false;
       for (const [step, viewport] of viewports.entries()) {
         const blockedBefore = blockedRequests;
         const thirdBefore = thirdPartyBlocked;
@@ -2580,6 +2591,11 @@ async function readGroup(
           for (let later = step + 1; later < viewports.length; later++) outcomes.push({ ok: false, error });
           break;
         }
+      }
+      if (coverageOn) {
+        const coverage = await measure("coverage stop", () => stopCoverage(page, pageUrl));
+        const last = [...outcomes].reverse().find((o) => o.ok);
+        if (last?.ok && coverage !== undefined) last.value.coverage = coverage;
       }
     } finally {
       await context.close();
@@ -2728,7 +2744,7 @@ export const MAX_MAPS_PER_SCAN = 64;
  * The source map of a bundled chunk (`<chunk>.map`), read once per scan. Only a chunk on the page's own origin is read,
  * and at most MAX_MAPS_PER_SCAN maps are read in all. Undefined when it is refused, absent or unreadable.
  */
-export function loadSourceMap(ctx: AnalysisContext, chunk: string): Promise<SourceMapData | undefined> {
+export function loadSourceMap(ctx: Pick<AnalysisContext, "sourceMaps" | "fetcher" | "allowPrivate" | "pageUrl">, chunk: string): Promise<SourceMapData | undefined> {
   const cache = (ctx.sourceMaps ??= new Map());
   let pending = cache.get(chunk);
   if (pending) return pending;
@@ -3887,6 +3903,10 @@ export function surveyLabelOf(results: PageResult[]): string | undefined {
 }
 
 export interface ScanOptions {
+  /** audit and check: the never-runs findings get their import file:line when the run has a project root (js/locate-imports.ts). */
+  locateImports?: boolean;
+  /** The route type of a page URL, for the JS and CSS "never runs" rule (every page of a route type). Undefined: groupRoutes over the run's URLs. */
+  routeTypeOf?: (url: string) => string;
   /** A browser the caller started and closes (several scans share it). Without it, the scan starts and closes its own. */
   browser?: Browser;
   outDir: string;
@@ -4174,15 +4194,42 @@ async function scanPage(
 async function resourcesOf(ctx: Omit<AnalysisContext, "store">, observations: ViewportObservation[]): Promise<ResourceFinding[] | undefined> {
   if (!observations.some((o) => o.resources !== undefined)) return undefined;
   try {
-    return await measure("resources", () =>
+    const found = await measure("resources", () =>
       analyzeResources(
         observations.map((o) => ({ viewport: o.viewport, resources: o.resources, pageContext: o.pageContext, loadedAt: o.loadedAt })),
         ctx.pageUrl,
         { cache: ctx.deps.cache, fetcher: ctx.fetcher, allowPrivate: ctx.allowPrivate, thirdParty: ctx.thirdParty, run: ctx.deps.resourceRun, checks: ctx.deps.checks },
       ),
     );
+    await measure("js css input", () => jsInputOf(ctx, observations));
+    return found;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The page's JS and CSS input for the run-level pass (see js/page-input.ts): its coverage, transfer bytes, module attribution
+ * and minify verdicts, inside the --resource-time budget. Stored on the run's deps; never throws.
+ */
+async function jsInputOf(ctx: Omit<AnalysisContext, "store">, observations: ViewportObservation[]): Promise<void> {
+  const jsCss = ctx.deps.jsCss;
+  if (jsCss === undefined || !observations.some((o) => o.coverage !== undefined)) return;
+  try {
+    const input = await withResourceScope(
+      ctx.deps.cache,
+      () =>
+        pageJsCssInput(
+          ctx.pageUrl,
+          observations.map((o) => ({ coverage: o.coverage, resources: o.resources })),
+          (chunk) => loadSourceMap(ctx, chunk),
+          (key, compute) => heavyValue(key, compute),
+        ),
+      ctx.deps.resourceRun,
+    );
+    if (input !== undefined) jsCss.set(ctx.pageUrl, input);
+  } catch {
+    // The page keeps its resource findings without the JS and CSS ones.
   }
 }
 
@@ -4392,6 +4439,7 @@ async function withBrowser<T>(
       score: makeScorer("ssimulacra2", { projectDir: opts.cwd, gpu }),
       cache,
       resourceRun: newResourceRun((opts.resourceTime ?? DEFAULT_RESOURCE_TIME_S) * 1000),
+      jsCss: new Map(),
       checks: opts.checks,
       scorerId: gpu !== undefined ? `gpu:${gpu.deviceName}` : "cpu",
       cpuScored: gpu !== undefined ? () => gpu.cpuScores : undefined,
@@ -4675,6 +4723,23 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
         },
       );
       for (const entry of analysedPages) entry.analysed = applyVector(entry.analysed, vector);
+      // The JavaScript and CSS weight, once over every page (never runs and unused-everywhere compare pages); the findings join
+      // each page's resources, before the page is written again.
+      const routeTypeOf = opts.routeTypeOf ?? groupRoutes(urls).typeOf;
+      const jsInputs = [...(run.deps.jsCss?.values() ?? [])].filter((input) => analysedPages.some((p) => p.url === input.pageUrl));
+      if (jsInputs.length > 0) {
+        const locate = opts.locateImports === true
+          ? async (findings: ResourceFinding[]): Promise<void> => {
+              const root = await projectRootFor(opts.cwd, opts.root);
+              if (root !== undefined) await locateImports(findings, root);
+            }
+          : undefined;
+        const jsFindings = await withResourceScope(run.deps.cache, () => runJsCssFindings(jsInputs, routeTypeOf, locate), run.deps.resourceRun);
+        for (const entry of analysedPages) {
+          const added = jsFindings.get(entry.url);
+          if (added !== undefined && added.length > 0) entry.analysed = { ...entry.analysed, resources: mergeResources(entry.analysed.resources ?? [], added) };
+        }
+      }
       // The media phase runs once for every page's assets (see runMediaFor); each page is then written again, complete.
       const media = await runMediaFor(mediaAssets, run, opts, urls);
       for (const { index, url, page, analysed, fallbacks } of analysedPages) {
@@ -4880,8 +4945,9 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
     lines.push(`  ${totals}`);
     for (const video of videos) lines.push(`    ${videoRowOf(video, (text) => JSON.stringify(safeText(text)))}`);
   }
-  // The Resources section: the page's non-image findings, ranked by saving (see resources/).
-  lines.push(...resourceLinesOf(result.resources ?? [], (text) => safeText(text)));
+  // The Resources section: the page's non-image findings, ranked by saving (see resources/); the JavaScript and CSS ones follow in their own section.
+  lines.push(...resourceLinesOf((result.resources ?? []).filter((finding) => !isJsCss(finding)), (text) => safeText(text)));
+  lines.push(...jsCssLinesOf(result.resources ?? [], (text) => safeText(text)));
   return lines;
 }
 

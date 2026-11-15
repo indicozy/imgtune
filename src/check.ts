@@ -263,6 +263,7 @@ export async function scanCheckPages(input: {
   const common = {
     cwd,
     log,
+    locateImports: true,
     storageState: input.storageState,
     cache: !settings.noCache,
     ignoreRobots: settings.ignoreRobots,

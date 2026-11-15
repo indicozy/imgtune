@@ -1,0 +1,163 @@
+import { describe, expect, it } from "vitest";
+import { pageJsCssInput, type PageJsCssInput } from "../../src/js/page-input.js";
+import { isJsCss, jsCssLinesOf, mergeResources, runJsCssFindings } from "../../src/js/run-level.js";
+import { sourceMap } from "./support.js";
+import type { ResourceFinding } from "../../src/resources/types.js";
+import type { CoverageRead } from "../../src/js/capture.js";
+
+const SITE = "https://www.site.test";
+const APP = `${SITE}/_next/static/chunks/app.js`;
+const budgeted = <T>(_key: string, compute: () => Promise<T>): Promise<T | undefined> => compute();
+const noMap = async (): Promise<undefined> => undefined;
+
+/** A minified-looking bundle of `n` characters, one line, no whitespace. */
+const bundle = (n: number): string => "a".repeat(n);
+const fn = (count: number, end: number) => ({ functionName: "", isBlockCoverage: false, ranges: [{ startOffset: 0, endOffset: end, count }] });
+
+describe("pageJsCssInput", () => {
+  it("is undefined without any coverage", async () => {
+    expect(await pageJsCssInput(`${SITE}/`, [{ resources: [] }], noMap, budgeted)).toBeUndefined();
+  });
+
+  it("merges the viewports, takes the encoded transfer size, and keeps no file text", async () => {
+    const text = bundle(6000);
+    const coverage = (ranges: number): CoverageRead => ({ js: [{ url: APP, text, functions: [fn(1, ranges)] }], css: [] });
+    const input = await pageJsCssInput(
+      `${SITE}/`,
+      [
+        { coverage: coverage(1000), resources: [{ url: APP, pageUrl: `${SITE}/`, viewport: "d", resourceType: "script", contentType: "text/javascript", bytes: 6000, transferBytes: 2100, status: 200, thirdParty: false }] },
+        { coverage: coverage(3000), resources: [] },
+      ],
+      noMap,
+      budgeted,
+    );
+    const chunk = input!.chunks[0];
+    expect(chunk.url).toBe(APP);
+    expect(chunk.transferBytes).toBe(2100);
+    expect(chunk.usedBytes).toBe(3000);
+    expect(chunk).not.toHaveProperty("text");
+  });
+
+  it("attributes a first-party script through its source map, and skips the map for a third-party one", async () => {
+    const text = bundle(6000);
+    const asked: string[] = [];
+    const map = sourceMap(["src/chart.ts"], [[[0, 0, 0, 0]]]);
+    const input = await pageJsCssInput(
+      `${SITE}/`,
+      [
+        {
+          coverage: {
+            js: [
+              { url: APP, text, functions: [fn(0, 6000)] },
+              { url: "https://static.hotjar.com/c/hotjar.js", text, functions: [fn(0, 6000)] },
+            ],
+            css: [],
+          },
+          resources: [],
+        },
+      ],
+      async (chunk) => {
+        asked.push(chunk);
+        return map;
+      },
+      budgeted,
+    );
+    expect(asked).toEqual([APP]);
+    const first = input!.chunks.find((c) => c.url === APP)!;
+    expect(first.hasMap).toBe(true);
+    expect(first.modules).toEqual([{ module: "src/chart.ts", totalBytes: 6000, unusedBytes: 6000 }]);
+    expect(input!.chunks.find((c) => c.url.includes("hotjar"))!.hasMap).toBe(false);
+  });
+
+  it("gives a minify verdict to an unminified file of 5 KB or more", async () => {
+    const pretty = Array.from({ length: 300 }, (_, i) => `    const value${i} = compute(${i}) + offset; // step ${i}`).join("\n");
+    const input = await pageJsCssInput(`${SITE}/`, [{ coverage: { js: [{ url: APP, text: pretty, functions: [fn(1, pretty.length)] }], css: [] }, resources: [] }], noMap, budgeted);
+    expect(input!.chunks[0].minify?.savedShare).toBeGreaterThanOrEqual(0.2);
+  });
+});
+
+describe("mergeResources", () => {
+  const finding = (id: string, savedBytes: number, extra: Partial<ResourceFinding> = {}): ResourceFinding => ({
+    id,
+    kind: "js",
+    url: APP,
+    bytes: 0,
+    savedBytes,
+    estimate: false,
+    title: id,
+    fix: [],
+    ...extra,
+  });
+
+  it("keeps the resource order: first-party savings first, third-party after, by the saving", () => {
+    const merged = mergeResources(
+      [finding("font", 500, { kind: "font" })],
+      [finding("js-small", 100), finding("js-big", 900), finding("js-third", 5000, { details: { thirdParty: true } })],
+    );
+    // Both first-party savings are tier 0 and sort by the saving (900, 500, 100); the third-party one is tier 1.
+    expect(merged.map((f) => f.id)).toEqual(["js-big", "font", "js-small", "js-third"]);
+  });
+
+  it("recognises js and css findings", () => {
+    expect(isJsCss(finding("a", 1))).toBe(true);
+    expect(isJsCss(finding("b", 1, { kind: "css" }))).toBe(true);
+    expect(isJsCss(finding("c", 1, { kind: "font" }))).toBe(false);
+  });
+});
+
+describe("runJsCssFindings", () => {
+  const module = (total: number, unused: number) => ({ module: "pkg:chart.js", package: "chart.js", version: "4.4.0", totalBytes: total, unusedBytes: unused });
+  const input = (pageUrl: string, unused: number): PageJsCssInput => ({
+    pageUrl,
+    afterScroll: true,
+    chunks: [{ url: APP, kind: "js", totalBytes: 1000, usedBytes: 1000 - unused, transferBytes: 400, modules: [module(500, unused)], hasMap: true }],
+  });
+
+  it("reports a module that every page of its route type never runs, keyed by page URL", async () => {
+    const result = await runJsCssFindings(
+      [input(`${SITE}/p/1`, 500), input(`${SITE}/p/2`, 500), input(`${SITE}/`, 0)],
+      (url) => (url.includes("/p/") ? "product" : "home"),
+    );
+    expect([...result.keys()].sort()).toEqual([`${SITE}/`, `${SITE}/p/1`, `${SITE}/p/2`].sort());
+    expect(result.get(`${SITE}/p/1`)!.some((f) => f.id.includes(":never:"))).toBe(true);
+    expect(result.get(`${SITE}/`)!.some((f) => f.id.includes(":never:"))).toBe(false);
+  });
+
+  it("does not report a module a page of the same route type runs", async () => {
+    const result = await runJsCssFindings([input(`${SITE}/p/1`, 500), input(`${SITE}/p/2`, 0)], () => "product");
+    expect(result.get(`${SITE}/p/1`)!.some((f) => f.id.includes(":never:"))).toBe(false);
+  });
+
+  it("calls the locator with the findings of the run, when one is given", async () => {
+    let seen = 0;
+    await runJsCssFindings([input(`${SITE}/p/1`, 500)], () => "product", async (findings) => {
+      seen = findings.length;
+    });
+    expect(seen).toBeGreaterThan(0);
+  });
+});
+
+describe("jsCssLinesOf", () => {
+  const rows = (n: number): ResourceFinding[] =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `js:${i}`,
+      kind: "js" as const,
+      url: APP,
+      bytes: 1000,
+      savedBytes: 1000 * (i + 1),
+      estimate: true,
+      title: `row ${i}`,
+      fix: [`fix ${i}`],
+    }));
+
+  it("is empty without JavaScript or CSS findings", () => {
+    expect(jsCssLinesOf([], (t) => t)).toEqual([]);
+  });
+
+  it("prints the heading and the heaviest ten, then how many more are in the JSON", () => {
+    const lines = jsCssLinesOf(rows(12), (t) => t);
+    expect(lines[0]).toBe("  JavaScript and CSS");
+    expect(lines.filter((l) => l.startsWith("    js: ")).length).toBe(10);
+    expect(lines[lines.length - 1]).toBe("    ... 2 more in the JSON (resources)");
+  });
+});

@@ -66,6 +66,7 @@ export default defineConfig({
             { text: "Resources", link: "/guide/resources" },
             { text: "Compression", link: "/guide/compression" },
             { text: "Favicons", link: "/guide/favicons" },
+            { text: "JavaScript and CSS", link: "/guide/javascript-and-css" },
 
             { text: "Image loaders and CDNs", link: "/guide/loaders-and-cdns" },
             { text: "Limitations and FAQ", link: "/guide/limitations-and-faq" },

@@ -31,6 +31,17 @@
 - `scripts/repeat-diff.mjs <runA> <runB> [--json]` compares two scan folders of the same URLs: the wasted total per page (image
   exact + est., video saveable, resources) in each run, the differences, the pages whose image URLs differ (page-variant), and
   the 90th percentile of the difference. It measures how repeatable a scan is.
+- Known limit: the render-blocking CSS check (unused CSS at first paint, with the "inline the critical CSS" hint) is not in 0.4.
+  It needs a first-paint coverage snapshot, which the scan does not take yet.
+- JavaScript and CSS weight. The scan reads Chromium's JS and CSS coverage of each page (every viewport and the scroll
+  pass) and reports the bytes the page downloads and never uses: unused code per file (at 30% or more unused), never-run
+  modules (every page of a route type, with the import's `file:line` in audit and check runs with a project root), duplicate
+  packages and modules, legacy polyfills, unminified files (at least 5 KB and 20% smaller, an estimate), third-party vendors
+  (bytes per view and used share, one line per vendor), and files every page loads and almost none of it uses. The text output
+  has a JavaScript and CSS section (the top 10 per page); the JSON has all of them. Guide: `/guide/javascript-and-css`.
+- Source maps for the JS findings are read once per chunk URL per run, through the scan's egress and third-party policy, and
+  only for first-party scripts.
+
 
 ### Upgrading from 0.3
 

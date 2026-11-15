@@ -239,6 +239,7 @@ async function preflight(
   const pages = await runScan([`${prod}/`], {
     cwd,
     log,
+    locateImports: true,
     storageState,
     cache: !settings.noCache,
     ignoreRobots: settings.ignoreRobots,
