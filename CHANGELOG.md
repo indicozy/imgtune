@@ -14,8 +14,8 @@
 - A third-party resource that starts more than 2 s after the page's load event is a lead: its saving is shown but not
   claimed in the totals. A first-party one keeps its claim and is marked `details.late`. The scan's network-idle wait is
   not recorded, so the window is fixed.
-- A repeated image URL is measured at its first element in document order, not the widest one, which changed with load
-  timing. A viewport's instances follow document order.
+- A viewport's instances of a page follow document order. A repeated image URL is still measured at its widest element
+  (its slot sets the size advice), ties to the first in document order.
 - The page JSON has `imageUrlSetHash`: the sha256 of its sorted, unique image URLs (query included) over all viewports.
   `repeat-diff` flags a page-variant by it when both runs have it.
 - `scripts/repeat-diff.mjs <runA> <runB> [--json]` compares two scan folders of the same URLs: the wasted total per page (image
