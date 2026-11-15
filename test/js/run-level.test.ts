@@ -161,3 +161,41 @@ describe("jsCssLinesOf", () => {
     expect(lines[lines.length - 1]).toBe("    ... 2 more in the JSON (resources)");
   });
 });
+
+describe("an embed-no-embed claim is counted once", () => {
+  const finding = (over: Partial<ResourceFinding>): ResourceFinding => ({
+    id: "x",
+    kind: "js",
+    url: "https://app.example/app.js",
+    bytes: 1000,
+    savedBytes: 1000,
+    estimate: false,
+    title: "t",
+    fix: ["f"],
+    ...over,
+  });
+
+  it("zeroes the JS lines on the loader's host and keeps the others", () => {
+    const embed = finding({
+      id: "loading:embed:x:1",
+      kind: "loading",
+      url: "https://platform.twitter.com/widgets.js",
+      bytes: 1500,
+      savedBytes: 1500,
+      details: { check: "embed-no-embed", vendor: "x" },
+    });
+    const merged = mergeResources(
+      [embed],
+      [
+        finding({ id: "js:vendor:1", url: "https://platform.twitter.com/widgets.js", bytes: 1000, savedBytes: 800 }),
+        finding({ id: "js:2", url: "https://platform.twitter.com/widget_iframe.html", bytes: 500, savedBytes: 400 }),
+        finding({ id: "js:3", url: "https://app.example/app.js", bytes: 1000, savedBytes: 300 }),
+      ],
+    );
+    const byId = new Map(merged.map((f) => [f.id, f]));
+    expect(byId.get("js:vendor:1")?.savedBytes).toBe(0);
+    expect(byId.get("js:2")?.savedBytes).toBe(0);
+    expect(byId.get("js:3")?.savedBytes).toBe(300);
+    expect(byId.get("loading:embed:x:1")?.savedBytes).toBe(1500);
+  });
+});

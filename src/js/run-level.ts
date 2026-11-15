@@ -2,6 +2,7 @@
 // run, so they run once after all pages (here), and their findings are merged into each page's resources. Also the text lines
 // of the JavaScript and CSS section, and the merge of a page's resource findings with these.
 
+import { EMBED_VENDORS, hostOfVendor } from "../embeds.js";
 import { findingTier, resourceTotalsLine } from "../resources/report.js";
 import type { ResourceFinding } from "../resources/types.js";
 import { jsCssFindings, JS_TEXT_ROWS, type PageJsCss } from "./findings.js";
@@ -10,9 +11,30 @@ import type { PageJsCssInput } from "./page-input.js";
 /** Whether a finding is a JavaScript or CSS one (its own section in the text output). */
 export const isJsCss = (finding: ResourceFinding): boolean => finding.kind === "js" || finding.kind === "css";
 
-/** A page's resource findings with the JavaScript and CSS ones added, in the resource order (the tier, then the saving). */
+/**
+ * The JavaScript and CSS lines that an embed-no-embed finding of the page already claims: the loader and the vendor's frames
+ * (the embed line counts the loader's bytes and its frames' bytes, see loading.ts). Those lines claim nothing more.
+ */
+export function withoutEmbedClaims(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
+  const embeds = existing.filter((f) => f.details?.check === "embed-no-embed");
+  if (embeds.length === 0) return added;
+  return added.map((f) => {
+    if (f.savedBytes === 0 || !isJsCss(f)) return f;
+    const embed = embeds.find((e) => {
+      if (e.url === f.url) return true;
+      const vendor = EMBED_VENDORS.find((v) => v.vendor === e.details?.vendor);
+      return vendor !== undefined && hostOfVendor(f.url, vendor);
+    });
+    return embed === undefined ? f : { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "embed" } };
+  });
+}
+
+/**
+ * A page's resource findings with the JavaScript and CSS ones added, in the resource order (the tier, then the saving). A
+ * JavaScript or CSS line never claims the bytes of an embed-no-embed finding (see withoutEmbedClaims).
+ */
 export function mergeResources(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
-  return [...existing, ...added].sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+  return [...existing, ...withoutEmbedClaims(existing, added)].sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
 }
 
 /** The page inputs with their route types. The route type of a page is the run's grouping of its URL (routes.ts). */
