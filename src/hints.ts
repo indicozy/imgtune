@@ -1339,7 +1339,10 @@ function resourceRowsOf(results: PageResult[]): { page: string; kind: string; ur
 function renderResourceHints(results: PageResult[]): string {
   const pages = results.filter((r) => (r.resources ?? []).length > 0);
   if (pages.length === 0) return "";
-  const body = pages.flatMap((r) => [`${pathOf(r.url)} (resources)`, ...resourceLinesOf(r.resources ?? [], (text) => safeText(text))]);
+  const body = pages.flatMap((r) => [
+    `${pathOf(r.url)} (resources)`,
+    ...resourceLinesOf(r.resources ?? [], (text) => safeText(text), { srcsetHints: (r.images ?? []).some((i) => i.fix.srcset !== undefined) }),
+  ]);
   return `${body.join("\n")}\n`;
 }
 

@@ -2,7 +2,7 @@
 // fix saves on it. The LCP is read before the page is scrolled (remote.ts), so lazy images that load on scroll cannot take
 // it. Pure: it reads the scan's records and per-viewport figures.
 
-import type { ImageRecord } from "./images.js";
+import type { ImageLocator, ImageRecord } from "./images.js";
 import { safeText } from "./text.js";
 import type { PageResult } from "./remote.js";
 
@@ -24,7 +24,12 @@ const kb = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
 
 /** Where a record's element is, as a short name. */
 export function whereOf(record: ImageRecord): string {
-  const { file, line, component, selector } = record.locator;
+  return whereOfLocator(record.locator);
+}
+
+/** Where an element is, as a short name: its file:line when located, else its component, else its DOM path. */
+export function whereOfLocator(locator: Pick<ImageLocator, "file" | "line" | "component" | "selector">): string {
+  const { file, line, component, selector } = locator;
   if (file !== undefined) return `${file}:${line ?? 0}`;
   return component[0] ?? selector;
 }

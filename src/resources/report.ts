@@ -43,16 +43,41 @@ export function resourceTotalsLine(findings: ResourceFinding[]): string | undefi
   return `${head}${thirdPart}${leadPart}${info}, not in the image totals`;
 }
 
-/** Text lines for a page's resource findings: the totals, then one row per finding and its first fix line. */
-export function resourceLinesOf(findings: ResourceFinding[], text: (value: string) => string): string[] {
+/** The one line the Loading group links the no-srcset hints with (see resourceLinesOf). */
+export const LOADING_SEE_ALSO = "see also: missing srcset on small slots";
+
+/**
+ * The rank of findings in a list that is cut to a few rows: LCP-path findings first (they save no bytes, but they are the
+ * loading headline), then by bytes saved, then by id. Every list that is cut (the text, the PR comment, the summary) uses it.
+ */
+export function compareByRank(a: ResourceFinding, b: ResourceFinding): number {
+  const lcp = (f: ResourceFinding): number => (f.details?.lcpPath === true ? 1 : 0);
+  return lcp(b) - lcp(a) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id);
+}
+
+/**
+ * Text lines for a page's resource findings: the totals, then one row per finding and its first fix line. The loading
+ * findings (kind loading) follow under a Loading heading, LCP-path first. `srcsetHints`: the page has plain images with a
+ * no-srcset hint, which the Loading group links with one line.
+ */
+export function resourceLinesOf(findings: ResourceFinding[], text: (value: string) => string, options: { srcsetHints?: boolean } = {}): string[] {
   const total = resourceTotalsLine(findings);
   if (total === undefined) return [];
   const lines = [`  ${total}`];
-  for (const finding of findings.slice(0, RESOURCE_TEXT_ROWS)) {
+  const rows = findings.filter((f) => f.kind !== "loading");
+  const loadingRows = findings.filter((f) => f.kind === "loading").sort(compareByRank);
+  const rowLines = (finding: ResourceFinding, indent: string): void => {
     const saved = finding.savedBytes > 0 ? `  saves ${kb(finding.savedBytes)}/view${finding.estimate ? " (est.)" : ""}` : "";
-    lines.push(`    ${finding.kind}: ${text(finding.title)}${saved}`);
-    if (finding.fix[0] !== undefined) lines.push(`      fix: ${text(finding.fix[0])}`);
+    lines.push(`${indent}${finding.kind === "loading" ? "" : `${finding.kind}: `}${text(finding.title)}${saved}`);
+    if (finding.fix[0] !== undefined) lines.push(`${indent}  fix: ${text(finding.fix[0])}`);
+  };
+  for (const finding of rows.slice(0, RESOURCE_TEXT_ROWS)) rowLines(finding, "    ");
+  if (rows.length > RESOURCE_TEXT_ROWS) lines.push(`    ... ${rows.length - RESOURCE_TEXT_ROWS} more in the JSON (resources)`);
+  if (loadingRows.length > 0) {
+    lines.push("  Loading");
+    for (const finding of loadingRows.slice(0, RESOURCE_TEXT_ROWS)) rowLines(finding, "    ");
+    if (loadingRows.length > RESOURCE_TEXT_ROWS) lines.push(`    ... ${loadingRows.length - RESOURCE_TEXT_ROWS} more in the JSON (resources)`);
+    if (options.srcsetHints === true) lines.push(`    ${LOADING_SEE_ALSO}`);
   }
-  if (findings.length > RESOURCE_TEXT_ROWS) lines.push(`    ... ${findings.length - RESOURCE_TEXT_ROWS} more in the JSON (resources)`);
   return lines;
 }

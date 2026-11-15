@@ -355,6 +355,10 @@ export interface ImageRecord {
     naturalWidth?: number;
   };
   lazy?: boolean;
+  /** The element's fetchpriority attribute, lower-cased, when it has one (see loading.ts). */
+  fetchpriority?: string;
+  /** The file is not named in the page's response HTML: a script inserts it (see loading.ts notInDocument). */
+  notInHtml?: true;
   /** The viewports at which the element is the page's largest contentful paint (see lcp.ts). Absent in older scans; [] when none. */
   lcpViewports?: string[];
   /** Set when the browser loaded the element's file but it is not shown at some viewport (see HiddenFix). */
@@ -660,6 +664,8 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         naturalWidth: member.pixelWidth > 0 ? member.pixelWidth : undefined,
       },
       lazy: member.img.lazy,
+      ...(member.img.fetchpriority !== undefined ? { fetchpriority: member.img.fetchpriority } : {}),
+      ...(member.img.notInHtml === true ? { notInHtml: true as const } : {}),
       lcpViewports: perViewport.filter((p) => p.lcp).map((p) => p.viewport),
       perViewport,
       layoutChain,

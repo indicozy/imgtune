@@ -38,6 +38,11 @@ export function labelFinding(finding: ResourceFinding, pageUrl: string, late = f
   };
 }
 
+/** The order of a page's findings: by tier (see findingTier), then by bytes saved, then by id. */
+export function sortFindings(findings: ResourceFinding[]): ResourceFinding[] {
+  return findings.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+}
+
 /** One page view as the phase reads it: the viewport, the captured resources, the page context and the page's load time. */
 export interface ResourceView {
   viewport: Viewport;
@@ -222,6 +227,6 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
     // A finding about what a viewport shows (details.perViewport "all", e.g. an unused font face) is kept only when every
     // viewport reports it. Savings come first (first-party, then third-party, then leads), informational findings last.
     const kept = [...byId.values()].filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
-    return kept.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+    return sortFindings(kept);
   }, run);
 }

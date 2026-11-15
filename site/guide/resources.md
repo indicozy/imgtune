@@ -1,6 +1,6 @@
 # Resources
 
-`scan` records every response a page makes, not only images, and runs seven checks on the non-image ones. They are reported
+`scan` records every response a page makes, not only images, and runs seven checks on the non-image ones and the loading checks on the page's own images, videos and preloads. They are reported
 in their own Resources section, after the video section, with their own totals. They never change the image numbers.
 
 | Check | What it finds | Guide |
@@ -12,6 +12,7 @@ in their own Resources section, after the video section, with their own totals. 
 | Lottie | embedded rasters, numbers, a `.lottie` repack | [Lottie animations](/guide/lottie) |
 | 3D models | glTF and GLB: meshopt, base64 buffers, textures | [3D models](/guide/3d-models) |
 | Audio | lossless and high-bitrate files, an Opus re-encode | [Audio](/guide/audio) |
+| Loading | the LCP image's laziness and priority, video preloads, unused preloads, embed scripts with no embed | [Loading](/guide/loading) |
 | JavaScript and CSS | unused code per file and module, never-run modules, duplicates, polyfills, unminified files, vendors | [JavaScript and CSS](/guide/javascript-and-css) |
 
 Vector art is different: it is a check on still images, which could be SVG instead. It sits with the image hints, in

@@ -2,13 +2,26 @@
 // view. The capture runs in the scan (remote.ts readGroup); the analyzers never see a Playwright object.
 import type { Page, Response } from "playwright";
 import { isFirstParty } from "../third-party.js";
+import { EMBED_VENDORS, type EmbedVendor } from "../embeds.js";
 import type { PageContext, ResourceAnalyzer, ResourceRecord } from "./types.js";
 
 /** A body larger than this is never kept (the record keeps its bytes): see ResourceRecord.body. */
 export const RESOURCE_BODY_MAX = 20 * 1024 * 1024;
 
-/** The page context as the browser reads it; the page URL and the viewport are added by the caller. */
-export type PageContextData = Omit<PageContext, "url" | "viewport">;
+/**
+ * The page context as the browser reads it; the page URL and the viewport are added by the caller. The loading fields
+ * (preloads, requested, timing, embeds) are read in the same pass; they are absent in an old scan and in a light read.
+ */
+export interface PageContextData extends Omit<PageContext, "url" | "viewport"> {
+  /** The link preloads of the document (rel preload and modulepreload), as the markup declares them; href is absolute. */
+  preloads?: { rel: string; href: string; as: string; imagesrcset?: string; media?: string; type?: string }[];
+  /** The script and stylesheet URLs the markup names (script[src], link[rel~=stylesheet]), absolute. */
+  requested?: { scripts: string[]; stylesheets: string[] };
+  /** The resource timing of the page's images, backgrounds, sheets and scripts: request start and response end, in ms. */
+  timing?: { url: string; initiator: string; start: number; end: number }[];
+  /** Per embed vendor (embeds.ts): the embed markup elements and the visible iframes from the vendor's hosts. */
+  embeds?: { vendor: string; markup: number; iframes: number }[];
+}
 
 /** The content type without parameters, lower-cased ("text/css; charset=utf-8" is "text/css"). */
 export function contentTypeOf(header: string | undefined): string {
@@ -98,13 +111,22 @@ export async function readResourceBody(record: ResourceRecord, response: Respons
   if (body.length <= RESOURCE_BODY_MAX) record.body = body;
 }
 
-/** What the page shows, read in one page.evaluate after the scroll (see types.ts PageContext). Never throws. */
-export async function readPageContext(page: Page): Promise<PageContextData | undefined> {
+/**
+ * What the page shows, read in one page.evaluate after the scroll (see types.ts PageContext). Never throws. `vendors`: the
+ * embed vendors whose markup and iframes are counted (embeds.ts).
+ */
+export async function readPageContext(page: Page, vendors: readonly EmbedVendor[] = EMBED_VENDORS): Promise<PageContextData | undefined> {
+  const embedVendors = vendors.map((v) => ({ vendor: v.vendor, markup: v.markup, frameHosts: v.frameHosts }));
   return page
-    .evaluate(() => {
+    .evaluate((embedVendors: { vendor: string; markup: string[]; frameHosts: string[] }[]) => {
       const TEXT_MAX = 200_000;
       const MAX_TEXT_ELEMENTS = 6000;
       const unquote = (value: string): string => value.trim().replace(/^["']|["']$/g, "").toLowerCase();
+      // A face's weight as the CSSOM and the rule spell it: "normal" and "bold" are 400 and 700, a rule with none is 400.
+      const weightKey = (value: string): string => {
+        const w = value.trim().toLowerCase();
+        return w === "" || w === "normal" ? "400" : w === "bold" ? "700" : w;
+      };
       const selectorOf = (el: Element): string => {
         const id = /^[A-Za-z][\w-]*$/.test(el.id) ? `#${el.id}` : "";
         const cls = Array.from(el.classList).slice(0, 2).map((c) => `.${c}`).join("");
@@ -154,7 +176,7 @@ export async function readPageContext(page: Page): Promise<PageContextData | und
         for (const rule of Array.from(rules)) {
           if (!(rule instanceof CSSFontFaceRule)) continue;
           const family = unquote(rule.style.getPropertyValue("font-family"));
-          const weight = rule.style.getPropertyValue("font-weight") || "400";
+          const weight = weightKey(rule.style.getPropertyValue("font-weight"));
           const fontStyle = rule.style.getPropertyValue("font-style") || "normal";
           const src = rule.style.getPropertyValue("src");
           const match = /url\(\s*["']?([^"')]+)["']?\s*\)/.exec(src);
@@ -168,7 +190,7 @@ export async function readPageContext(page: Page): Promise<PageContextData | und
       const fontFaces: PageContextData["fontFaces"] = [];
       document.fonts.forEach((face) => {
         const family = unquote(face.family);
-        const info = faceRules.get(`${family}|${face.weight}|${face.style}`);
+        const info = faceRules.get(`${family}|${weightKey(String(face.weight))}|${face.style}`);
         fontFaces.push({
           family,
           weight: face.weight,
@@ -207,8 +229,49 @@ export async function readPageContext(page: Page): Promise<PageContextData | und
         return { ...(src ? { src: new URL(src, document.baseURI).href } : {}), selector: selectorOf(el), ...rectOf(el) };
       });
 
-      return { text, usedFonts, fontFaces, icons, audio, lottie, models };
-    })
+      // The loading reads (see PageContextData): the preloads, what the markup names, the resource timing, the embed markup.
+      const preloads = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="preload"], link[rel~="modulepreload"]'))
+        .filter((link) => link.href !== "")
+        .slice(0, 200)
+        .map((link) => {
+          const imagesrcset = link.getAttribute("imagesrcset");
+          const media = link.getAttribute("media");
+          const type = link.getAttribute("type");
+          return {
+            rel: (link.getAttribute("rel") ?? "").toLowerCase(),
+            href: link.href,
+            as: (link.getAttribute("as") ?? "").toLowerCase(),
+            ...(imagesrcset ? { imagesrcset } : {}),
+            ...(media ? { media } : {}),
+            ...(type ? { type } : {}),
+          };
+        });
+      const requested = {
+        scripts: Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]"), (el) => el.src).filter((src) => src !== "").slice(0, 500),
+        stylesheets: Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]'), (el) => el.href).filter((href) => href !== "").slice(0, 300),
+      };
+      const TIMED = new Set(["img", "css", "link", "script"]);
+      const timing = (performance.getEntriesByType("resource") as PerformanceResourceTiming[])
+        .filter((entry) => TIMED.has(entry.initiatorType))
+        .slice(0, 600)
+        .map((entry) => ({ url: entry.name, initiator: entry.initiatorType, start: Math.round(entry.startTime), end: Math.round(entry.responseEnd) }));
+      const onHost = (host: string, domains: string[]): boolean => domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+      const embeds = embedVendors.map((vendor) => {
+        const markup = vendor.markup.reduce((sum, selector) => sum + document.querySelectorAll(selector).length, 0);
+        const iframes = Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe")).filter((frame) => {
+          const r = frame.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return false;
+          try {
+            return onHost(new URL(frame.src).hostname.toLowerCase(), vendor.frameHosts);
+          } catch {
+            return false;
+          }
+        }).length;
+        return { vendor: vendor.vendor, markup, iframes };
+      });
+
+      return { text, usedFonts, fontFaces, icons, audio, lottie, models, preloads, requested, timing, embeds };
+    }, embedVendors)
     .catch(() => undefined);
 }
 

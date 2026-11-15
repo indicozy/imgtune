@@ -10,7 +10,7 @@ import { APPROX_MARK, siteNumbers, type PageResult } from "./remote.js";
 import type { RouteGrouping } from "./routes.js";
 import type { DeepRetry, DeepSelection, LeftOutType } from "./deep.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
-import { resourceTotalsLine } from "./resources/report.js";
+import { compareByRank, resourceTotalsLine } from "./resources/report.js";
 import { diffLines, type DiffRun } from "./diff/result.js";
 
 /** How many fixes, heavy pages, sharpness images and survey route types the report lists in full. */
@@ -333,7 +333,7 @@ export function buildCheckReport(input: CheckReportInput): string {
   if (resourceRows.length > 0) {
     out("## Resources", "");
     out(mdText(resourceTotalsLine(resourceRows.map((r) => r.finding)) ?? ""), "");
-    const ranked = [...resourceRows].sort((a, b) => b.finding.savedBytes - a.finding.savedBytes || a.page.localeCompare(b.page));
+    const ranked = [...resourceRows].sort((a, b) => compareByRank(a.finding, b.finding) || a.page.localeCompare(b.page));
     for (const row of ranked.slice(0, REPORT_FIXES)) {
       const saved = row.finding.savedBytes > 0 ? `, saves ${kb(row.finding.savedBytes / 1024)} KB/view${row.finding.estimate ? " (est.)" : ""}` : "";
       out(`- ${mdText(row.finding.kind)}: ${mdText(row.finding.title)}${saved} on ${mdCode(pathOf(row.page))}`);

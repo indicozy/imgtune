@@ -62,6 +62,25 @@
 
 - Audio and vector tracing are now opt-in via `--checks`. To keep the 0.3 numbers for both, pass `--checks all`. In CI, set
   the action's input `checks: all`.
+- Loading findings. A new resource kind, `loading`, reports the page's own loading mistakes, grouped under a "Loading"
+  heading in the text report, LCP-path first, then by bytes saved. They are in the JSON `resources` list and the PR comment.
+  The checks are: the LCP image is lazy (`loading="lazy"`); the LCP image has no priority (no `fetchpriority="high"`, not
+  preloaded, and a CSS background, inserted by script, or requested after the first two stylesheets and scripts have
+  finished); a `<video>` that loads 500 KB or more before play, or has no poster, with `preload` not `none`; a
+  `<link rel=preload>` that nothing uses (a font face no text uses, an image never painted, a script or style never
+  requested), or that is used only at other viewports (named by a `media` condition); and an embed loader
+  (X/Twitter, Instagram, TikTok, Facebook) loaded on a page with none of its embed markup or visible iframe, labelled
+  third-party. Each finding names its viewports in `details.viewports`, and an LCP one has `details.lcpPath: true`. The
+  no-srcset hints are linked from the group with one line. A loading finding is resource analysis: `--no-resources` gives
+  none. Where a font finding or the hidden-image check already claims a preload's file, the preload finding keeps its place
+  with `savedBytes: 0` so the bytes are counted once. The PR comment and the summary rank an LCP-path finding first.
+- The page context reads the link preloads, the scripts and sheets the markup names, the resource timing of images,
+  backgrounds, sheets and scripts, and the embed markup per vendor, once per viewport after the scroll. Images record
+  `fetchpriority`, and `notInHtml` when the document's response HTML does not name the file. An LCP that is a CSS background
+  reports its URL.
+- A font face with no explicit weight now gets its URL from its `@font-face` rule. The page context matched the rule and the
+  face by weight, but the browser spells a default weight "normal" and the rule side read "400", so such faces had no URL
+  and their `font` findings and preloads could not be matched.
 
 ## 0.3.0 (date TBD)
 
