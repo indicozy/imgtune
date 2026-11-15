@@ -4881,7 +4881,9 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
     for (const video of videos) lines.push(`    ${videoRowOf(video, (text) => JSON.stringify(safeText(text)))}`);
   }
   // The Resources section: the page's non-image findings, ranked by saving (see resources/).
-  lines.push(...resourceLinesOf(result.resources ?? [], (text) => safeText(text)));
+  // The Loading group links the no-srcset hints (plain images with variant widths) with one line.
+  const srcsetHints = (result.images ?? []).some((r) => r.fix.srcset !== undefined);
+  lines.push(...resourceLinesOf(result.resources ?? [], (text) => safeText(text), { srcsetHints }));
   return lines;
 }
 
