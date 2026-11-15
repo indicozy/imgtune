@@ -299,33 +299,27 @@ export function netSavings(served: number, rightBytes: number, ratio: number): {
   return { exact, est: Math.max(0, total - exact), total };
 }
 
-/** Representative order: the wider element, then one with a srcset (it alone has a right candidate), then the first. */
-function beats(a: { index: number; width: number; srcset: boolean }, b: { index: number; width: number; srcset: boolean }): boolean {
-  if (a.width !== b.width) return a.width > b.width;
-  if (a.srcset !== b.srcset) return a.srcset;
-  return a.index < b.index;
-}
-
 /**
- * The elements of one viewport that repeat a URL already shown by another element (carousel clones, for one). Each URL
- * is downloaded once, so only one element per URL is measured: the one with the largest rendered width (its slot needs
- * the most), ties to the first in document order. Returns element index -> the index of the element measured instead.
+ * The elements of one viewport that repeat a URL already shown by an earlier element of the document (carousel clones, for
+ * one). Each URL is downloaded once, so only one element per URL is measured: the first in document order. The rule reads
+ * neither the rendered width nor the srcset nor the order the elements were read in: those change with load timing, and the
+ * same page then measured a different representative from run to run. Returns element index -> the index of the element
+ * measured instead.
  */
 export function duplicatesOf(
   images: { index: number; currentSrc: string; renderedWidth: number; srcset?: string }[],
 ): Map<number, number> {
-  const representative = new Map<string, { index: number; width: number; srcset: boolean }>();
+  const first = new Map<string, number>();
   for (const img of images) {
     if (!img.currentSrc) continue;
-    const candidate = { index: img.index, width: img.renderedWidth, srcset: Boolean(img.srcset?.trim()) };
-    const current = representative.get(img.currentSrc);
-    if (!current || beats(candidate, current)) representative.set(img.currentSrc, candidate);
+    const seen = first.get(img.currentSrc);
+    if (seen === undefined || img.index < seen) first.set(img.currentSrc, img.index);
   }
   const out = new Map<number, number>();
   for (const img of images) {
     if (!img.currentSrc) continue;
-    const rep = representative.get(img.currentSrc);
-    if (rep && rep.index !== img.index) out.set(img.index, rep.index);
+    const rep = first.get(img.currentSrc);
+    if (rep !== undefined && rep !== img.index) out.set(img.index, rep);
   }
   return out;
 }
@@ -3652,7 +3646,8 @@ export async function analysePage(
   const instances: Instance[] = [];
   for (const obs of observations) {
     const duplicates = duplicatesOf(obs.images);
-    for (const img of obs.images) {
+    // The instances of a viewport follow document order, not the order the browser's reads listed them in.
+    for (const img of [...obs.images].sort((a, b) => a.index - b.index)) {
       const rep = duplicates.get(img.index);
       if (rep === undefined) {
         instances.push(await baseline(ctx, obs, img));
