@@ -324,3 +324,56 @@ describe("mediaMatchesWidth", () => {
     expect(mediaMatchesWidth("print", 390)).toBe(true);
   });
 });
+
+// ---- the embed check (loading.ts embedFindings) ----
+
+import { embedFindings } from "../src/loading.js";
+import { EMBED_VENDORS as VENDORS } from "../src/embeds.js";
+
+const WIDGETS = "https://platform.twitter.com/widgets.js";
+
+function scriptResource(url: string, bytes: number) {
+  return { url, pageUrl: page, viewport: "x", resourceType: "script", contentType: "text/javascript", bytes, status: 200, thirdParty: true };
+}
+
+function embedsView(viewport: string, markup: number, iframes: number, resources = [scriptResource(WIDGETS, 90 * 1024)]): LoadingView {
+  return viewWith(viewport, viewport === "desktop" ? 1280 : 390, { embeds: [{ vendor: "x", markup, iframes }] }, { resources });
+}
+
+describe("embedFindings: an embed loader on a page with no embed", () => {
+  it("flags the loader at each view with no embed markup and no visible vendor iframe, labelled third-party", () => {
+    const found = embedFindings(input([], [embedsView("mobile", 0, 0), embedsView("desktop", 0, 0)]));
+    expect(found).toHaveLength(1);
+    const [f] = found;
+    expect(f.url).toBe(WIDGETS);
+    expect(f.savedBytes).toBe(90 * 1024);
+    expect(f.details).toMatchObject({ check: "embed-no-embed", viewports: ["mobile", "desktop"], vendor: "x", thirdParty: true });
+    expect(f.title.startsWith("third-party (ask the vendor): ")).toBe(true);
+    expect(f.fix).toEqual([`load the embed script only on pages that contain an embed: remove ${WIDGETS} from this page (no X/Twitter embed is on it)`]);
+  });
+
+  it("adds the bytes of the vendor's iframes to the loader's", () => {
+    const frame = { url: "https://platform.twitter.com/embed/Tweet.html", pageUrl: page, viewport: "x", resourceType: "document", contentType: "text/html", bytes: 40 * 1024, status: 200, thirdParty: true };
+    const [f] = embedFindings(input([], [embedsView("desktop", 0, 0, [scriptResource(WIDGETS, 90 * 1024), frame])]));
+    expect(f.savedBytes).toBe(130 * 1024);
+  });
+
+  it("says nothing on a page with the vendor's embed markup, or with a visible vendor iframe", () => {
+    expect(embedFindings(input([], [embedsView("desktop", 1, 0)]))).toEqual([]);
+    expect(embedFindings(input([], [embedsView("desktop", 0, 1)]))).toEqual([]);
+  });
+
+  it("says nothing on a page without the loader, or on a view without a page context", () => {
+    expect(embedFindings(input([], [embedsView("desktop", 0, 0, [])]))).toEqual([]);
+    const noContext = viewWith("desktop", 1280, {}, { resources: [scriptResource(WIDGETS, 90 * 1024)] });
+    expect(embedFindings(input([], [{ ...noContext, pageContext: undefined }]))).toEqual([]);
+  });
+
+  it("takes an injected vendor list, so a test can name a loader served locally", () => {
+    const local = [{ ...VENDORS[0], loaderHost: "127.0.0.1" }];
+    const url = "http://127.0.0.1:9000/widgets.js";
+    const view = embedsView("desktop", 0, 0, [scriptResource(url, 12 * 1024)]);
+    expect(embedFindings(input([], [view]), local)).toHaveLength(1);
+    expect(embedFindings(input([], [view]))).toEqual([]);
+  });
+});

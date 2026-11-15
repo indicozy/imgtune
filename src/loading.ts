@@ -10,6 +10,8 @@ import type { LcpObservation, ObservedImage, ViewportObservation } from "./remot
 import type { ObservedBackground } from "./backgrounds.js";
 import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
 import { preloadKindOf, type VideoRecord } from "./video-analysis.js";
+import { EMBED_VENDORS, embedVendorOf, hostOfVendor, type EmbedVendor } from "./embeds.js";
+import { labelFinding } from "./resources/phase.js";
 
 /** One viewport of the page as the loading checks read it: its LCP, its observed elements and its page context. */
 export interface LoadingView {
@@ -247,7 +249,7 @@ export function loadingViewOf(obs: ViewportObservation): LoadingView {
 
 /** Every loading finding of a page: the checks in order (LCP, video, preloads, embeds). Never throws on a missing record. */
 export function loadingFindingsOf(input: LoadingInput): ResourceFinding[] {
-  return [...lcpFindings(input), ...videoFindings(input), ...preloadFindings(input)];
+  return [...lcpFindings(input), ...videoFindings(input), ...preloadFindings(input), ...embedFindings(input)];
 }
 
 /** A video that loads at least this many bytes before play is a large preload (the scan's bytes, see VideoRecord.perViewport). */
@@ -418,6 +420,47 @@ export function preloadFindings(input: LoadingInput): ResourceFinding[] {
         fix: [media.startsWith("(") ? `preload only at ${media}: add media="${media}" to the link` : `preload only at the viewports that use it (${media.replace("the viewports ", "")}): add a media condition to the link`],
         details: { check: "media-preload", viewports, as, usedAt: used.map((v) => v.viewport) },
       });
+    }
+  }
+  return out;
+}
+
+/**
+ * The embed check. A known embed loader (embeds.ts) that a view loads, on a view with none of its embed markup and no visible
+ * iframe from its hosts: the loader's bytes and the bytes of its iframes are the page's cost for nothing. Labelled
+ * third-party (the vendor or the page owner fixes it, see labelFinding). `vendors`: the loaders to look for (a test injects one).
+ */
+export function embedFindings(input: LoadingInput, vendors: readonly EmbedVendor[] = EMBED_VENDORS): ResourceFinding[] {
+  const out: ResourceFinding[] = [];
+  for (const vendor of vendors) {
+    // Each loader URL the page loads, with the views it is loaded at without an embed, and its bytes there.
+    const loaders = new Map<string, { viewports: string[]; bytes: number }>();
+    for (const view of input.views) {
+      const resources = view.resources ?? [];
+      const embed = view.pageContext?.embeds?.find((e) => e.vendor === vendor.vendor);
+      if (embed === undefined || embed.markup > 0 || embed.iframes > 0) continue;
+      const frames = resources.filter((r) => r.resourceType === "document" && hostOfVendor(r.url, vendor));
+      const frameBytes = frames.reduce((sum, r) => sum + r.bytes, 0);
+      for (const loader of resources.filter((r) => r.resourceType === "script" && embedVendorOf(r.url, [vendor]) !== undefined)) {
+        const entry = loaders.get(loader.url) ?? { viewports: [], bytes: 0 };
+        entry.viewports.push(view.viewport);
+        entry.bytes = Math.max(entry.bytes, loader.bytes + frameBytes);
+        loaders.set(loader.url, entry);
+      }
+    }
+    for (const [url, { viewports, bytes }] of loaders) {
+      const finding: ResourceFinding = {
+        id: `loading:embed:${vendor.vendor}:${sha1(url).slice(0, 12)}`,
+        kind: "loading",
+        url,
+        bytes,
+        savedBytes: bytes,
+        estimate: false,
+        title: `${vendor.label} loader ${url} on a page with no ${vendor.label} embed (${kbOf(bytes)}, ${names(viewports)})`,
+        fix: [`load the embed script only on pages that contain an embed: remove ${url} from this page (no ${vendor.label} embed is on it)`],
+        details: { check: "embed-no-embed", viewports, vendor: vendor.vendor },
+      };
+      out.push(labelFinding(finding, input.pageUrl));
     }
   }
   return out;
