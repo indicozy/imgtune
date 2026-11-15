@@ -81,6 +81,7 @@ import { startCoverage, stopCoverage, type CoverageRead } from "./js/capture.js"
 import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
 import { pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
 import { isJsCss, jsCssLinesOf, mergeResources, runJsCssFindings } from "./js/run-level.js";
+import { locateImports } from "./js/locate-imports.js";
 import { resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
 
 /** Resource findings listed in the PR-comment Markdown (the JSON and the text output have more). */
@@ -89,7 +90,7 @@ import { readPageContext, readResourceBody, resourceRecordOf, type PageContextDa
 import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
 import { BROKEN_EXIT, withBroken, type BrokenInfo } from "./broken.js";
 import { EstimateRegistry, hashOf, withEstimates, type EstimateStore } from "./estimate-jobs.js";
-import { isFolder, sourceRootOf, unreadSourceNote } from "./source-root.js";
+import { isFolder, projectRootFor, sourceRootOf, unreadSourceNote } from "./source-root.js";
 
 import { MAX_WIDTH, parseSrcset, type Candidate } from "./srcset-parse.js";
 import { deriveSizes, type SizePoint } from "./sizes.js";
@@ -3902,6 +3903,8 @@ export function surveyLabelOf(results: PageResult[]): string | undefined {
 }
 
 export interface ScanOptions {
+  /** audit and check: the never-runs findings get their import file:line when the run has a project root (js/locate-imports.ts). */
+  locateImports?: boolean;
   /** The route type of a page URL, for the JS and CSS "never runs" rule (every page of a route type). Undefined: groupRoutes over the run's URLs. */
   routeTypeOf?: (url: string) => string;
   /** A browser the caller started and closes (several scans share it). Without it, the scan starts and closes its own. */
@@ -4725,7 +4728,13 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
       const routeTypeOf = opts.routeTypeOf ?? groupRoutes(urls).typeOf;
       const jsInputs = [...(run.deps.jsCss?.values() ?? [])].filter((input) => analysedPages.some((p) => p.url === input.pageUrl));
       if (jsInputs.length > 0) {
-        const jsFindings = await withResourceScope(run.deps.cache, () => runJsCssFindings(jsInputs, routeTypeOf), run.deps.resourceRun);
+        const locate = opts.locateImports === true
+          ? async (findings: ResourceFinding[]): Promise<void> => {
+              const root = await projectRootFor(opts.cwd, opts.root);
+              if (root !== undefined) await locateImports(findings, root);
+            }
+          : undefined;
+        const jsFindings = await withResourceScope(run.deps.cache, () => runJsCssFindings(jsInputs, routeTypeOf, locate), run.deps.resourceRun);
         for (const entry of analysedPages) {
           const added = jsFindings.get(entry.url);
           if (added !== undefined && added.length > 0) entry.analysed = { ...entry.analysed, resources: mergeResources(entry.analysed.resources ?? [], added) };
