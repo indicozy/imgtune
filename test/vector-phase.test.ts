@@ -9,7 +9,7 @@ import { ResultCache } from "../src/result-cache.js";
 import { parseScanArgs, DEFAULT_SVG_BUDGET } from "../src/remote.js";
 import type { ImageRecord } from "../src/images.js";
 import type { PageResult } from "../src/remote.js";
-import { applyVector, FlatBuffers, runVectorPhase, type VectorRun } from "../src/vector-phase.js";
+import { applyVector, FlatBuffers, runVectorPhase, VECTOR_QUALITY_NOTE, type VectorRun } from "../src/vector-phase.js";
 import { VECTOR_BAR, traceSvg } from "../src/vector-art.js";
 import { gradientNoise, rawToPng } from "./image-fixtures.js";
 
@@ -115,6 +115,14 @@ describe("runVectorPhase", () => {
     ...over,
   });
   const served: Record<string, Buffer> = {};
+
+  it("says in a note why the vector check did not run when quality is off, so the flag is not silently ignored", async () => {
+    const pages = [pageOf([flatRecord("s", "https://site.test/s.png", 9000)])];
+    const fetch = vi.fn(async (url: string) => served[url]);
+    const run = await runVectorPhase(pages, base({ quality: false }), { fetch });
+    expect(run.note).toBe(VECTOR_QUALITY_NOTE);
+    expect(run.note).toContain("--no-quality");
+  });
 
   it("skips with the reason: a survey, no quality, a budget of 0", async () => {
     const pages = [pageOf([flatRecord("s", "https://site.test/s.png", 9000)])];
