@@ -1,0 +1,238 @@
+// The page picker (pick.ts) on in-memory trees: a Next-style app (routes, layouts, shared components, public assets, cycles,
+// the cap) and a Vite-style app (an index and no routes). The graph is built from the same in-memory texts.
+import { describe, expect, it } from "vitest";
+import type { ChangedFile } from "../../src/diff/git-diff.js";
+import { buildReverseGraph, type ReverseGraph } from "../../src/diff/imports.js";
+import { pickPages, type PickInput } from "../../src/diff/pick.js";
+import { routesFromFiles } from "../../src/app-routes.js";
+
+const ORIGIN = "https://shop.example";
+const URLS = [`${ORIGIN}/`, `${ORIGIN}/about`, `${ORIGIN}/blog/a`, `${ORIGIN}/blog/b`, `${ORIGIN}/legacy`];
+
+const nextTexts: Record<string, string> = {
+  "app/layout.tsx": 'import "./globals.css";\nexport default function L({ children }) { return <html>{children}</html>; }',
+  "app/globals.css": "body { margin: 0; }",
+  "app/page.tsx": 'import Hero from "../components/hero";\nexport default () => <img src="/hero.jpg" />;',
+  "app/about/page.tsx": 'import Card from "../../components/card";\nimport "../../components/b";\nexport default () => <Card />;',
+  "app/blog/layout.tsx": "export default (p) => p.children;",
+  "app/blog/[slug]/page.tsx": 'import Card from "../../../components/card";\nexport default () => <Card />;',
+  "app/products/[id]/page.tsx": "export default () => null;",
+  "app/api/hello/route.ts": "export const GET = () => new Response('x');",
+  "pages/legacy.tsx": "export default () => null;",
+  "components/card.tsx": 'import { format } from "../lib/format";\nimport s from "./card.module.css";\nimport { missing } from "../lib/missing";\nexport default () => format();',
+  "components/card.module.css": ".card { color: red; }",
+  "components/hero.tsx": "export default () => null;",
+  "components/a.tsx": 'import { b } from "./b";\nexport const a = b;',
+  "components/b.tsx": 'import { a } from "./a";\nexport const b = a;',
+  "components/orphan.tsx": "export default () => null;",
+  "lib/format.ts": 'import { money } from "./money";\nexport const format = () => money;',
+  "lib/money.ts": "export const money = 1;",
+  "lib/orphan.ts": "export const x = 1;",
+  "lib/actions.ts": '"use server";\nexport async function save() {}',
+};
+const nextFiles = [...Object.keys(nextTexts), "public/hero.jpg", "app/about/page.test.tsx", "docs/guide.md", "package.json"];
+
+let nextGraph: ReverseGraph;
+const routes = routesFromFiles(nextFiles);
+
+async function buildNext(): Promise<void> {
+  if (!nextGraph) nextGraph = await buildReverseGraph("/fake-next", nextFiles, async (p) => nextTexts[p] ?? "", {});
+}
+
+const readNext = async (p: string) => nextTexts[p] ?? "";
+
+function changedOf(paths: string[]): ChangedFile[] {
+  return paths.map((path) => ({ path, status: "modified", binary: false, ranges: [{ start: 1, end: Infinity }] }));
+}
+
+async function runNext(changed: string[], extra: Partial<PickInput> = {}) {
+  await buildNext();
+  return pickPages({
+    changed: changedOf(changed),
+    ignore: [],
+    graph: nextGraph,
+    routes,
+    urls: URLS,
+    samplePerPattern: 2,
+    ...extra,
+  });
+}
+
+describe("pickPages on a Next-style app", () => {
+  it("maps a changed page to its own route", async () => {
+    const r = await runNext(["app/about/page.tsx"]);
+    expect(r.pages).toEqual([{ url: `${ORIGIN}/about`, reasons: ["route file app/about/page.tsx"] }]);
+    expect(r.siteWide).toEqual([]);
+    expect(r.unmapped).toEqual([]);
+  });
+
+  it("maps a changed layout to every route below it", async () => {
+    const r = await runNext(["app/blog/layout.tsx"]);
+    expect(r.pages).toEqual([
+      { url: `${ORIGIN}/blog/a`, reasons: ["app/blog/layout.tsx covers route file app/blog/[slug]/page.tsx"] },
+      { url: `${ORIGIN}/blog/b`, reasons: ["app/blog/layout.tsx covers route file app/blog/[slug]/page.tsx"] },
+    ]);
+  });
+
+  it("maps a shared component to every page that reaches it, and reports its unresolved import", async () => {
+    const r = await runNext(["components/card.tsx"]);
+    expect(r.pages).toEqual([
+      { url: `${ORIGIN}/about`, reasons: ["imports components/card.tsx via app/about/page.tsx"] },
+      { url: `${ORIGIN}/blog/a`, reasons: ["imports components/card.tsx via app/blog/[slug]/page.tsx"] },
+      { url: `${ORIGIN}/blog/b`, reasons: ["imports components/card.tsx via app/blog/[slug]/page.tsx"] },
+    ]);
+    expect(r.unmapped).toEqual([{ file: "components/card.tsx", why: "unresolved import" }]);
+  });
+
+  it("walks a util through two hops to the pages that reach it", async () => {
+    const r = await runNext(["lib/money.ts"]);
+    expect(r.pages.map((p) => [p.url, p.reasons])).toEqual([
+      [`${ORIGIN}/about`, ["imports lib/money.ts via app/about/page.tsx"]],
+      [`${ORIGIN}/blog/a`, ["imports lib/money.ts via app/blog/[slug]/page.tsx"]],
+      [`${ORIGIN}/blog/b`, ["imports lib/money.ts via app/blog/[slug]/page.tsx"]],
+    ]);
+  });
+
+  it("maps a public asset through the base scan when there is one", async () => {
+    const r = await runNext(["public/hero.jpg"], { baseAssets: new Map([["/hero.jpg", new Set([`${ORIGIN}/`])]]) });
+    expect(r.pages).toEqual([{ url: `${ORIGIN}/`, reasons: ["asset /hero.jpg loaded by the base scan"] }]);
+  });
+
+  it("maps a public asset without a base to the route files whose source names it", async () => {
+    const r = await runNext(["public/hero.jpg"], { readFile: readNext });
+    expect(r.pages).toEqual([{ url: `${ORIGIN}/`, reasons: ["asset /hero.jpg used by route file app/page.tsx"] }]);
+  });
+
+  it("lists a public asset as no page when neither a base nor a source reader can find it", async () => {
+    const r = await runNext(["public/hero.jpg"], { baseAssets: new Map() });
+    expect(r.pages).toEqual([]);
+    expect(r.unmapped).toEqual([{ file: "public/hero.jpg", why: "no page" }]);
+    const noBase = await runNext(["public/hero.jpg"]);
+    expect(noBase.unmapped).toEqual([{ file: "public/hero.jpg", why: "no page" }]);
+  });
+
+  it("makes a global CSS file site-wide when a root layout reaches it", async () => {
+    const r = await runNext(["app/globals.css"]);
+    expect(r.siteWide).toEqual([{ file: "app/globals.css", reason: "global CSS imported by root layout app/layout.tsx" }]);
+    expect(r.pages).toEqual([]);
+  });
+
+  it("keeps a component stylesheet on the pages that reach it, not site-wide", async () => {
+    const r = await runNext(["components/card.module.css"]);
+    expect(r.siteWide).toEqual([]);
+    expect(r.pages.map((p) => p.url)).toEqual([`${ORIGIN}/about`, `${ORIGIN}/blog/a`, `${ORIGIN}/blog/b`]);
+  });
+
+  it("samples a dynamic route's URLs, and maps a dynamic route with no URL to unmapped", async () => {
+    const sampled = await runNext(["app/blog/[slug]/page.tsx"], { samplePerPattern: 1 });
+    expect(sampled.pages).toEqual([{ url: `${ORIGIN}/blog/a`, reasons: ["route file app/blog/[slug]/page.tsx"] }]);
+    const none = await runNext(["app/products/[id]/page.tsx"]);
+    expect(none.pages).toEqual([]);
+    expect(none.unmapped).toEqual([{ file: "app/products/[id]/page.tsx", why: "dynamic route, no known URL" }]);
+  });
+
+  it("lists an API route and a server-only file as not a page file", async () => {
+    const api = await runNext(["app/api/hello/route.ts"]);
+    expect(api.unmapped).toEqual([{ file: "app/api/hello/route.ts", why: "not a page file" }]);
+    const action = await runNext(["lib/actions.ts"], { readFile: readNext });
+    expect(action.unmapped).toEqual([{ file: "lib/actions.ts", why: "not a page file" }]);
+  });
+
+  it("lists an unreached component as no page, and an unreached util as not a page file", async () => {
+    const component = await runNext(["components/orphan.tsx"]);
+    expect(component.unmapped).toEqual([{ file: "components/orphan.tsx", why: "no page" }]);
+    const util = await runNext(["lib/orphan.ts"]);
+    expect(util.unmapped).toEqual([{ file: "lib/orphan.ts", why: "not a page file" }]);
+  });
+
+  it("drops ignored files, and sends the root layout and package.json to site-wide", async () => {
+    const r = await runNext(["app/about/page.test.tsx", "docs/guide.md", "package.json", "app/layout.tsx"]);
+    expect(r.pages).toEqual([]);
+    expect(r.unmapped).toEqual([]);
+    expect(r.siteWide).toEqual([
+      { file: "package.json", reason: "package.json" },
+      { file: "app/layout.tsx", reason: "root layout" },
+    ]);
+  });
+
+  it("terminates on an import cycle and still reaches the page at its edge", async () => {
+    const r = await runNext(["components/a.tsx"]);
+    expect(r.pages).toEqual([{ url: `${ORIGIN}/about`, reasons: ["imports components/a.tsx via app/about/page.tsx"] }]);
+  });
+
+  it("caps at maxPages, one URL per route type first, then the heaviest; the rest go to capped", async () => {
+    const baseBytes = new Map([
+      [`${ORIGIN}/about`, 100],
+      [`${ORIGIN}/blog/a`, 900],
+      [`${ORIGIN}/blog/b`, 800],
+    ]);
+    const r = await runNext(["components/card.tsx"], { maxPages: 2, baseBytes });
+    expect(r.pages.map((p) => p.url)).toEqual([`${ORIGIN}/about`, `${ORIGIN}/blog/a`]);
+    expect(r.capped.map((p) => p.url)).toEqual([`${ORIGIN}/blog/b`]);
+    const one = await runNext(["components/card.tsx"], { maxPages: 1, baseBytes });
+    expect(one.pages.map((p) => p.url)).toEqual([`${ORIGIN}/blog/a`]);
+    expect(one.capped.map((p) => p.url)).toEqual([`${ORIGIN}/about`, `${ORIGIN}/blog/b`]);
+  });
+});
+
+describe("pickPages on a Vite-style app with an index and no routes", () => {
+  const viteFiles = [
+    "src/main.tsx",
+    "src/pages/Home.tsx",
+    "src/pages/About.tsx",
+    "src/components/Hero.tsx",
+    "src/lib/fmt.ts",
+    "src/lib/orphan.ts",
+    "src/shell.tsx",
+    "src/rare.tsx",
+  ];
+  const viteTexts: Record<string, string> = {
+    "src/components/Hero.tsx": 'import { fmt } from "../lib/fmt";\nexport default () => fmt;',
+    "src/lib/fmt.ts": "export const fmt = 1;",
+    "src/lib/orphan.ts": "export const x = 1;",
+  };
+  const viteUrls = [`${ORIGIN}/`, `${ORIGIN}/about`];
+  const pages = (n: number) => Array.from({ length: n }, (_, i) => `${ORIGIN}/p${i}`);
+
+  it("maps indexed files, walks to indexed importers, and makes a file in every indexed page site-wide", async () => {
+    const index = new Map<string, Set<string>>([
+      ["src/main.tsx", new Set([`${ORIGIN}/`, `${ORIGIN}/about`])],
+      ["src/pages/Home.tsx", new Set([`${ORIGIN}/`])],
+      ["src/pages/About.tsx", new Set([`${ORIGIN}/about`])],
+      ["src/components/Hero.tsx", new Set([`${ORIGIN}/`])],
+    ]);
+    const graph = await buildReverseGraph("/fake-vite", viteFiles, async (p) => viteTexts[p] ?? "", {});
+    const run = (changed: string[]) =>
+      pickPages({ changed: changedOf(changed), ignore: [], graph, routes: [], urls: viteUrls, index, samplePerPattern: 2, maxPages: 30 });
+
+    const hero = await run(["src/components/Hero.tsx"]);
+    expect(hero.pages).toEqual([{ url: `${ORIGIN}/`, reasons: ["indexed file src/components/Hero.tsx"] }]);
+
+    const fmt = await run(["src/lib/fmt.ts"]);
+    expect(fmt.pages).toEqual([{ url: `${ORIGIN}/`, reasons: ["imports src/lib/fmt.ts via src/components/Hero.tsx"] }]);
+
+    const main = await run(["src/main.tsx"]);
+    expect(main.siteWide).toEqual([{ file: "src/main.tsx", reason: "in 100% of indexed pages" }]);
+
+    const orphan = await run(["src/lib/orphan.ts"]);
+    expect(orphan.unmapped).toEqual([{ file: "src/lib/orphan.ts", why: "not a page file" }]);
+  });
+
+  it("applies the 90% rule at the boundary: nine of ten pages is site-wide, eight is not", async () => {
+    const index = new Map<string, Set<string>>([
+      ["src/shell.tsx", new Set(pages(10).slice(0, 9))],
+      ["src/rare.tsx", new Set(pages(10).slice(0, 8))],
+      ["src/only-last.tsx", new Set([pages(10)[9]])],
+    ]);
+    const graph = await buildReverseGraph("/fake-vite", viteFiles, async () => "", {});
+    const run = (changed: string[]) =>
+      pickPages({ changed: changedOf(changed), ignore: [], graph, routes: [], urls: pages(10), index, samplePerPattern: 2, maxPages: 30 });
+
+    const shell = await run(["src/shell.tsx"]);
+    expect(shell.siteWide).toEqual([{ file: "src/shell.tsx", reason: "in 90% of indexed pages" }]);
+
+    const rare = await run(["src/rare.tsx"]);
+    expect(rare.siteWide).toEqual([]);
+    expect(rare.pages.map((p) => p.url)).toEqual(pages(10).slice(0, 8));
+  });
+});
