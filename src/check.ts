@@ -12,6 +12,7 @@ import { parseQualities } from "./hints.js";
 import { BROKEN_EXIT, surveyStop, type SurveyStop } from "./broken.js";
 import { DEFAULT_THIRD_PARTY, parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
+import { checkDiffOptions, DIFF_FLAGS, newDiffOptions, setDiffFlag, type DiffOptions } from "./diff/flags.js";
 import {
   MAX_IDLE_TIMEOUT_MS,
   MAX_PAGE_CONCURRENCY,
@@ -74,6 +75,8 @@ export interface CheckArgs extends CheckSettings {
   urlsFrom?: string;
   out?: string;
   storageState?: string;
+  /** The diff flags (--since, --changed-files, --base-scan, ...): undefined when none was given (see diff/flags.ts). */
+  diff?: DiffOptions;
 }
 
 const CHECK_USAGE =
@@ -87,6 +90,7 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
   const args: CheckArgs = { deep: DEFAULT_DEEP, noCache: false, ignoreRobots: false, thirdParty: DEFAULT_THIRD_PARTY };
   let blockThirdParty = false;
   let allowHosts: string[] | undefined;
+  let diff: DiffOptions | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--no-cache") args.noCache = true;
@@ -115,7 +119,8 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
       arg === "--svg-budget" ||
       arg === "--resource-time" ||
       arg === "--storage-state" ||
-      arg === "--allow-host"
+      arg === "--allow-host" ||
+      DIFF_FLAGS.includes(arg)
     ) {
       const value = valueOf(argv, i, arg);
       i++;
@@ -130,7 +135,10 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
       else if (arg === "--svg-budget") args.svgBudget = parseRange(arg, value, 0, MAX_SVG_BUDGET);
     else if (arg === "--resource-time") args.resourceTime = parseRange(arg, value, 0, MAX_RESOURCE_TIME);
       else if (arg === "--storage-state") args.storageState = value;
-      else allowHosts = parseAllowHosts(value);
+      else if (DIFF_FLAGS.includes(arg)) {
+        diff ??= newDiffOptions();
+        setDiffFlag(diff, arg, value);
+      } else allowHosts = parseAllowHosts(value);
     } else if (arg.startsWith("--")) {
       throw new Error(`Unknown option ${safeText(arg)} (${CHECK_USAGE})`);
     } else {
@@ -139,6 +147,8 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
     }
   }
   args.thirdParty = thirdPartyFromFlags(blockThirdParty, allowHosts);
+  if (diff !== undefined) checkDiffOptions(diff);
+  args.diff = diff;
   return args;
 }
 
