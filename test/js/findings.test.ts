@@ -42,6 +42,23 @@ describe("file-level unused share", () => {
   });
 });
 
+describe("vendor bytes reconcile with the script responses", () => {
+  it("sums the wire bytes of every script response of the vendor, once per URL, including one with no captured text", async () => {
+    const vendorA = "https://cdn.vendor.test/a.js";
+    const vendorB = "https://cdn.vendor.test/b.js";
+    // A is loaded twice on the page (the same URL): counted once. B has no captured coverage: counted as used, so no claim.
+    const scripts = [
+      { url: vendorA, transferBytes: 6000 },
+      { url: vendorA, transferBytes: 6000 },
+      { url: vendorB, transferBytes: 14000 },
+    ];
+    const found = await findingsOf([{ ...page(`${SITE}/`, "home", [chunk({ url: vendorA, kind: "js", totalBytes: 1000, usedBytes: 1000, transferBytes: 6000 })]), scripts }]);
+    const row = found.find((f) => f.id.includes(":vendor:"));
+    expect(row?.bytes).toBe(20000);
+    expect(row?.savedBytes).toBe(0);
+  });
+});
+
 describe("the basis of a file's bytes", () => {
   it("labels a file's size in the details as decoded (the captured text), and its saving as transfer", async () => {
     const css = chunk({ url: `${SITE}/site.css`, kind: "css", totalBytes: 20000, usedBytes: 10000, transferBytes: 9000 });

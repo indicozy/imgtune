@@ -51,6 +51,8 @@ export interface PageJsCss {
   routeType: string;
   afterScroll: boolean;
   chunks: ChunkInput[];
+  /** Every script response of the page: its URL and its wire bytes (the largest over the viewports). The vendor lines sum these. */
+  scripts?: { url: string; transferBytes: number }[];
 }
 
 export interface PageJsCssFindings {
@@ -289,9 +291,18 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
   neverRunFindings(pages, perPage);
 
   // Site-wide: the vendor table over every page, for the pages count of each vendor.
-  const scripts = pages.flatMap((page) =>
-    page.chunks.filter((c) => c.kind === "js").map((c) => ({ url: c.url, bytes: c.transferBytes, usedBytes: usedOf(c), pageUrl: page.pageUrl })),
-  );
+  // A vendor's bytes are the wire bytes of its script responses, once per URL (see vendorTable). A response with no captured
+  // coverage counts as used, so it adds no unused claim.
+  const scripts = pages.flatMap((page) => {
+    const covered = new Map(page.chunks.filter((c) => c.kind === "js").map((c) => [c.url, c]));
+    const responses = page.scripts ?? [...covered.values()].map((c) => ({ url: c.url, transferBytes: c.transferBytes }));
+    // Once per URL: a script loaded twice on the page is one response's bytes.
+    const once = [...new Map(responses.map((s) => [s.url, s])).values()];
+    return once.map((s) => {
+      const chunk = covered.get(s.url);
+      return { url: s.url, bytes: s.transferBytes, usedBytes: chunk !== undefined ? Math.min(usedOf(chunk), s.transferBytes) : s.transferBytes, pageUrl: page.pageUrl };
+    });
+  });
   const sitePages = new Set(pages.map((p) => p.pageUrl)).size;
   const vendorPages = new Map(vendorTable(scripts).map((row) => [row.vendor, row.pages]));
 

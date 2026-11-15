@@ -54,6 +54,11 @@ export async function pageJsCssInput(
       transfer.set(r.url, Math.max(transfer.get(r.url) ?? 0, bytes));
     }
   }
+  // Every script response of the page, once per URL, with its wire bytes (the vendor lines sum them).
+  const scripts = [...transfer.entries()].flatMap(([url]) => {
+    const isScript = views.some((v) => (v.resources ?? []).some((r) => r.url === url && r.resourceType === "script"));
+    return isScript ? [{ url, transferBytes: transfer.get(url) ?? 0 }] : [];
+  });
   // The page's own URL is the document: its inline blocks (scripts and styles with no src) are parts of it, so each takes
   // its share of the document's transfer bytes (the compression ratio of the document times its size), not the whole.
   let documentRatio = 1;
@@ -111,5 +116,5 @@ export async function pageJsCssInput(
     if (known === undefined || chunk.totalBytes > known.totalBytes) largest.set(key, chunk);
   }
   const kept = chunks.filter((chunk) => chunk.url === pageUrl || largest.get(`${chunk.kind}\n${chunk.url}`) === chunk);
-  return { pageUrl, afterScroll: true, chunks: kept };
+  return { pageUrl, afterScroll: true, chunks: kept, scripts };
 }
