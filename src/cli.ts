@@ -11,6 +11,7 @@ import { runCommand, DEFAULT_RUN_DIR, DEFAULT_DEEP } from "./run.js";
 import { hintsDiffCommand, pagesCommand } from "./diff/pages-command.js";
 import { checkCommand, DEFAULT_CHECK_DIR, DEFAULT_CHECK_SAMPLE } from "./check.js";
 import { auditCommand, DEFAULT_AUDIT_DIR, DEFAULT_MAX_LOCALES } from "./audit.js";
+import { indexCommand, DEFAULT_INDEX_MAX_PAGES, INDEX_USAGE } from "./index-command.js";
 import { ALLOW_THIRD_PARTY_NOTE } from "./third-party.js";
 import { svgBudgetNoteOf } from "./checks.js";
 import { summaryCommand } from "./summary.js";
@@ -306,6 +307,19 @@ Options:
   -h, --help                      show this help
 `;
 
+const INDEX_HELP = `${INDEX_USAGE}
+
+Scans the pages on a dev server (next dev, astro dev, vite) with all six viewports and no quality search, and writes
+.imgtune/index/<commit>.json (HEAD of the repository) with each page's owner files, chunk files and asset files, and the
+inverted map of files to pages. A production build has no owner source: its index has the chunk and asset files only.
+  --out-index <file>              where the index is written (default .imgtune/index/<commit>.json)
+  --max-pages <N>                 the most pages scanned (default ${DEFAULT_INDEX_MAX_PAGES}), one per route type first
+  --route-map <file>              route rules for the route types (see the docs)
+  --out <dir>                     the per-page scan files (default .imgtune/index-scan/<timestamp>)
+  --storage-state <file>          a logged-in session for every page (never commit it)
+  --ignore-robots                 scan a page even when robots.txt disallows it
+  --no-cache                      do not read the result cache`;
+
 const PAGES_HELP = `Usage: imgtune pages <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> (--since <ref> | --changed-files <file|->) [options]
 
 The pages a change can affect, printed with the reason of each: the pages the change reaches through the imports, the
@@ -465,6 +479,7 @@ Commands:
   image     measure image files or URLs without a page (--width, --dpr, --formats, --write)
   compare   the per-image before and after of two scans of one page (saved and sharpness bytes)
   report    a Markdown run report from the ledger (and the compare JSON)
+  index     the dev-server index of a site: each page's owner files, chunk files and assets, for the diff check (--index)
   check     the production check: survey, heaviest page per route type, deep scan, a Markdown report (browser only)
   audit     the deep mode for a Next.js app: check, plus the route files, the qualities and --dev locate of the sources
   run       the whole flow: survey, heaviest pages, deep scan, locate (--dev), hints, one run directory and summary
@@ -515,6 +530,7 @@ async function main(): Promise<void> {
     else if (argv[0] === "check") process.stdout.write(CHECK_HELP);
     else if (argv[0] === "audit") process.stdout.write(AUDIT_HELP);
     else if (argv[0] === "pages") process.stdout.write(PAGES_HELP);
+    else if (argv[0] === "index") process.stdout.write(`${INDEX_HELP}\n`);
     else if (argv[0] === "summary") process.stdout.write(SUMMARY_HELP);
     else process.stdout.write(argv.includes("scan") ? SCAN_HELP : USAGE);
     return;
@@ -540,6 +556,13 @@ async function main(): Promise<void> {
 
   if (argv[0] === "hints" && argv.includes("--diff")) {
     const outcome = await hintsDiffCommand(argv.slice(1).filter((a) => a !== "--diff"), process.cwd());
+    process.stdout.write(outcome.output);
+    process.exitCode = outcome.exitCode;
+    return;
+  }
+
+  if (argv[0] === "index") {
+    const outcome = await indexCommand(argv.slice(1), process.cwd(), progress);
     process.stdout.write(outcome.output);
     process.exitCode = outcome.exitCode;
     return;
