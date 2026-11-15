@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- A media search cut short by the time limit gives no quality result. When the deadline or a timeout ends a video or GIF
+  search, the asset now reports `notEncoded: "time-limit"` with the cheap hints, and never a partial best quality. Before, a
+  search cut short after a quality passed kept that quality, so one run could report a cheaper file than a run with more
+  time. Such a result is not cached, so a later run with more time searches again.
+- The per-asset cap of the media phase is 180 s (was 60 s). A video or GIF that needed more than a minute was cut short, so
+  repeated scans of the same page gave different results. With the longer cap they give the same one; the phase time limit
+  still caps the total.
+- `scripts/repeat-diff.mjs <runA> <runB> [--json]` compares two scan folders of the same URLs: the wasted total per page (image
+  exact + est., video saveable, resources) in each run, the differences, the pages whose image URLs differ (page-variant), and
+  the 90th percentile of the difference. It measures how repeatable a scan is.
+
 ## 0.3.0 (date TBD)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an
