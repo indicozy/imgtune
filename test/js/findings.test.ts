@@ -171,3 +171,36 @@ describe("output", () => {
     expect(kinds).toHaveLength(2);
   });
 });
+
+describe("one claim per byte", () => {
+  it("claims a first-party file's bytes once when it is flagged unused on every page", async () => {
+    const shared = chunk({ url: `${SITE}/app.js`, usedBytes: 10, totalBytes: 1000, transferBytes: 800 });
+    const [home] = await jsCssFindings([page(`${SITE}/`, "home", [shared]), page(`${SITE}/shop`, "shop", [shared])]);
+    const claims = home.findings.filter((f) => f.url === `${SITE}/app.js` && f.savedBytes > 0);
+    expect(claims).toHaveLength(1);
+    expect(claims[0].id).toContain(":unused:");
+    expect(claims[0].savedBytes).toBe(800);
+  });
+
+  it("claims a vendor's bytes once: the vendor line counts only what its file rows do not claim", async () => {
+    const vendor = chunk({ url: "https://static.hotjar.com/c/hotjar.js", transferBytes: 9000, usedBytes: 100, totalBytes: 1000 });
+    const found = await findingsOf([page(`${SITE}/`, "home", [vendor])]);
+    const claimed = found.filter((f) => f.url === vendor.url).reduce((total, f) => total + f.savedBytes, 0);
+    expect(claimed).toBeLessThanOrEqual(vendor.transferBytes);
+    expect(found.find((f) => f.id.includes(":vendor:"))?.savedBytes).toBe(0);
+  });
+});
+
+describe("one claim per byte, minify with unused", () => {
+  it("claims no more than a file's transfer bytes when the file is both unused and unminified", async () => {
+    const pretty = Array.from({ length: 300 }, (_, i) => `    const value${i} = compute(${i}) + offset; // step ${i}`).join("\n");
+    const minify = await minifyVerdict(pretty, "js");
+    const file = `${SITE}/app.js`;
+    const found = await findingsOf([
+      page(`${SITE}/`, "home", [chunk({ url: file, minify, totalBytes: pretty.length, usedBytes: pretty.length * 0.2, transferBytes: 3000 })]),
+    ]);
+    const claimed = found.filter((f) => f.url === file).reduce((total, f) => total + f.savedBytes, 0);
+    expect(claimed).toBeLessThanOrEqual(3000);
+    expect(found.some((f) => f.id.includes(":minify:"))).toBe(true);
+  });
+});

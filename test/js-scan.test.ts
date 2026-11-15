@@ -96,11 +96,11 @@ describe("the JS and CSS weight check in a scan", () => {
       expect(never?.url).toBe(`${base}/bundle.js`);
       expect(never?.fix).toContain("import it with dynamic()/import() where it is used");
 
-      const minify = findings.find((f) => f.kind === "css" && f.id.includes(":minify:"));
-      expect(minify).toBeDefined();
-      expect(minify?.title).toContain("site.css is not minified");
-      expect(minify?.estimate).toBe(true);
-      expect(minify?.savedBytes ?? 0).toBeGreaterThan(0);
+      // The stylesheet is unused on the page, so its bytes are claimed by the unused line once; no minify line claims them again.
+      const unused = findings.find((f) => f.kind === "css" && f.url === `${base}/site.css` && f.savedBytes > 0);
+      expect(unused).toBeDefined();
+      const claimed = findings.filter((f) => f.kind === "css" && f.url === `${base}/site.css`).reduce((total, f) => total + f.savedBytes, 0);
+      expect(claimed).toBeLessThanOrEqual(unused?.bytes ?? 0);
     } finally {
       await rm(out, { recursive: true, force: true });
     }
