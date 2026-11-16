@@ -209,6 +209,22 @@ describe("font analyzer: findings", () => {
     expect(family!.title).toContain("weights 300–700");
   });
 
+  it("the family finding does not depend on the order the font files arrived in", async () => {
+    // The same three static faces arrive in another order (the browser's load order varies between two scans of one page).
+    // The finding's id, url and file list must not follow that order: a second id would be a second finding for one family.
+    const urls = ["light", "regular", "bold"].map((w) => `https://page.example.test/fonts/sans-${w}.ttf`);
+    const bodies = [fixture("synthetic-sans-light.ttf"), fixture("synthetic-sans-regular.ttf"), fixture("synthetic-sans-bold.ttf")];
+    const records = urls.map((u, i) => record(u, bodies[i]));
+    const pick = (out: Awaited<ReturnType<typeof analyzer.analyze>>) => out.filter((f) => f.title.includes("could be one variable font"));
+    const forward = pick(await analyzer.analyze(records, ctx({ text: "" })));
+    const reverse = pick(await analyzer.analyze([...records].reverse(), ctx({ text: "" })));
+    expect(forward).toHaveLength(1);
+    expect(reverse).toHaveLength(1);
+    expect(reverse[0].id).toBe(forward[0].id);
+    expect(reverse[0].url).toBe(forward[0].url);
+    expect(reverse[0].details).toEqual(forward[0].details);
+  });
+
   it("a variable font is not called a family of statics", async () => {
     const out = await analyzer.analyze([record("https://page.example.test/v.ttf", fixture("synthetic-sans-variable.ttf"))], ctx({ text: "" }));
     expect(out.some((f) => f.title.includes("could be one variable font"))).toBe(false);
