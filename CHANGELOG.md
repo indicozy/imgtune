@@ -171,7 +171,7 @@
   face by weight, but the browser spells a default weight "normal" and the rule side read "400", so such faces had no URL
   and their `font` findings and preloads could not be matched.
 
-## 0.3.0 (date TBD)
+## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an
   agent can apply: images and video that are loaded but never shown, fonts, compression, favicons, vector art, SVG, Lottie
