@@ -423,7 +423,7 @@ describe("revealed by an interaction is load-on-demand, never remove, and apart 
     expect(fix?.revealed).toBe(true);
     expect(fix?.hover).toBeUndefined();
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
-    expect(text).toMatch(/shown on interaction: load it on demand/);
+    expect(text).toMatch(/shown on interaction \("mobile", "desktop"\): load it on demand/);
     expect(text).not.toMatch(/a hover swap/);
     expect(text).not.toMatch(/remove it/);
   });
@@ -446,5 +446,4 @@ describe("revealed by an interaction is load-on-demand, never remove, and apart 
     expect(text).toMatch(/add loading="lazy" only if the slide is outside the vertical lazy band/);
     expect(text).not.toMatch(/shown on interaction/);
   });
-});
 });

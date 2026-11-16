@@ -4,34 +4,36 @@
 // The check is conservative: it only ever removes a hidden element from the never-shown and responsive advice. A pair is a
 // copy the page keeps for the other scheme, so the advice must not tell the agent to remove it.
 
-/** The display utilities a colour-scheme variant can switch: `dark:hidden`, `light:block` and the like. */
-const THEME_DISPLAY = /(^|:)(dark|light):(hidden|block|flex|inline|inline-block|inline-flex|grid|contents|table|none)$/;
-/** Any colour-scheme variant on a class: `dark:bg-x`, `md:dark:hidden`. */
-const THEME_VARIANT = /(^|:)(dark|light):/;
+/** The display utilities a colour-scheme variant can switch: `dark:hidden`, `light:block` and the like (the own-class pattern). */
+const DISPLAY = "(hidden|block|flex|inline|inline-block|inline-flex|grid|contents|table|none)";
+const THEME_DISPLAY = new RegExp(`(^|:)(dark|light):${DISPLAY}$`);
 /** The display utilities a plain class can set on the element itself. */
 const DISPLAY_TOKEN = /^(hidden|block|flex|inline|inline-block|inline-flex|grid|contents|table)$/;
-/** A class or attribute that marks a colour-scheme root (`.dark`, `.light`, `[data-theme]`). */
+/** A class or attribute that marks a colour-scheme root (`.dark`, `.light`, a data-theme marker). */
 const SCHEME_ROOT_TOKEN = /^(dark|light)$/;
-/** The marker the observer appends to an ancestor's classes when it carries a data-theme attribute. */
+/** The marker the observer appends to a root's classes when it carries a data-theme attribute. */
 export const DATA_THEME_MARKER = "data-theme";
 
-/** How far up the page the observer looks for a switch (the element itself is depth 0). */
+/** How far up the page the observer looks for a display switch (the element itself is depth 0). */
 export const THEME_ANCESTOR_DEPTH = 4;
 
+const tokensOf = (classes: string | undefined): string[] => (classes ?? "").split(/\s+/).filter(Boolean);
+
 /**
- * Whether a hidden element belongs to a colour-scheme pair. `classes[0]` is the element's own class attribute, `classes[1..]` its
- * ancestors' (nearest first, at most THEME_ANCESTOR_DEPTH of them). Undefined or empty input is not a pair.
+ * Whether a hidden element belongs to a colour-scheme pair. The layout is fixed by the observer (remote.ts, themeClassesOf):
+ * `classes[0]` is the element, `classes[1..4]` its nearest ancestors, `classes[5]` <html> and `classes[6]` <body>.
  *
- * A pair when: the element has a colour-scheme variant on its own classes (`dark:hidden`); or an ancestor has a colour-scheme
- * variant that switches display (`dark:hidden` on a wrapper); or an ancestor is a scheme root (`.dark`, `.light`, a data-theme
- * attribute) and the element's own classes set a display utility (a class-toggled copy under a root).
+ * A pair when: the element's own classes carry a colour-scheme display variant (`dark:hidden`, `hidden dark:block`; not a
+ * `dark:opacity-80`); or a wrapper among its ancestors carries one (a switch on the wrapper); or <html> or <body> is a scheme root
+ * (`dark`, `light`, a data-theme marker) and the element's own classes set a display utility. A nested `section.dark` is no root.
  */
 export function isThemePair(classes: readonly string[] | undefined): boolean {
   if (classes === undefined || classes.length === 0) return false;
-  const own = (classes[0] ?? "").split(/\s+/).filter(Boolean);
-  if (own.some((t) => THEME_VARIANT.test(t))) return true;
-  const ancestors = classes.slice(1, THEME_ANCESTOR_DEPTH + 1).map((c) => c.split(/\s+/).filter(Boolean));
-  if (ancestors.some((tokens) => tokens.some((t) => THEME_DISPLAY.test(t)))) return true;
-  const root = ancestors.some((tokens) => tokens.some((t) => SCHEME_ROOT_TOKEN.test(t) || t === DATA_THEME_MARKER));
+  const own = tokensOf(classes[0]);
+  if (own.some((t) => THEME_DISPLAY.test(t))) return true;
+  const wrappers = classes.slice(1, THEME_ANCESTOR_DEPTH + 1);
+  if (wrappers.some((c) => tokensOf(c).some((t) => THEME_DISPLAY.test(t)))) return true;
+  const roots = classes.slice(THEME_ANCESTOR_DEPTH + 1);
+  const root = roots.some((c) => tokensOf(c).some((t) => SCHEME_ROOT_TOKEN.test(t) || t === DATA_THEME_MARKER));
   return root && own.some((t) => DISPLAY_TOKEN.test(t));
 }

@@ -1801,13 +1801,17 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         return undefined;
       };
       // The class attributes of an element and its ancestors, for the colour-scheme pair check (theme-pair.ts runs on these in Node).
+      // Always the same layout (theme-pair.ts reads it by position): the element, its four nearest ancestors (blank past the top),
+      // then <html> and <body>, the only colour-scheme roots. A data-theme attribute is appended as a marker.
+      const classOf = (node: Element | null): string => (node === null ? "" : `${node.getAttribute("class") ?? ""}${node.hasAttribute("data-theme") ? " data-theme" : ""}`);
       const themeClassesOf = (el: Element): string[] => {
         const out: string[] = [];
         let node: Element | null = el;
-        for (let depth = 0; node !== null && depth <= 4; depth++, node = node.parentElement) {
-          const cls = node.getAttribute("class") ?? "";
-          out.push(node.hasAttribute("data-theme") ? `${cls} data-theme` : cls);
+        for (let depth = 0; depth <= 4; depth++) {
+          out.push(classOf(node));
+          node = node?.parentElement ?? null;
         }
+        out.push(classOf(document.documentElement), classOf(document.body));
         return out;
       };
       // The <source> children of the picture an image sits in (type and srcset), in order.
