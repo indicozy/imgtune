@@ -231,6 +231,8 @@ export function undersizedProposal(
 export interface PictureSource {
   type: string;
   srcset: string;
+  /** The source's media condition (art direction: a different image per viewport), empty when it has none. */
+  media?: string;
 }
 
 /**
@@ -245,7 +247,7 @@ export function servedCandidatesOf(img: { currentSrc: string; srcset: string; so
 
 /**
  * The srcset text the browser chooses from for the served file (see servedCandidatesOf): the <source> that holds the served file,
- * else the img's own srcset, else the first <source> that has one. Empty when the picture gives no candidates at all.
+ * else the img's own srcset (the fallback the browser served). Empty when that has no candidates.
  */
 export function servedSrcsetOf(img: { currentSrc: string; srcset: string; sources?: PictureSource[] }, pageUrl: string): string {
   const sources = (img.sources ?? []).filter((s) => s.srcset.trim() !== "");
@@ -254,8 +256,8 @@ export function servedSrcsetOf(img: { currentSrc: string; srcset: string; source
     const holding = sources.find((source) => parseSrcset(source.srcset, pageUrl).some((c) => c.url === served));
     if (holding !== undefined) return holding.srcset;
   }
-  if (img.srcset.trim() !== "") return img.srcset;
-  return sources[0]?.srcset ?? "";
+  // The served file is in no source: it is the <img>'s own fallback, and its candidates are the img's own (no other source's).
+  return img.srcset;
 }
 
 /**
@@ -264,4 +266,13 @@ export function servedSrcsetOf(img: { currentSrc: string; srcset: string; source
  */
 export function allSrcsetOf(img: { srcset: string; sources?: PictureSource[] }): string {
   return [img.srcset, ...(img.sources ?? []).map((s) => s.srcset)].filter((t) => t.trim() !== "").join(", ");
+}
+
+/**
+ * The candidates a size proposal is checked against: the img's own srcset and the sources WITHOUT a media condition. An
+ * art-directed source (`<source media>`) shows a different picture at its viewports, so its candidates are not the same image's
+ * widths and do not judge a sizes value (val3 review 8).
+ */
+export function sizeCheckSrcsetOf(img: { srcset: string; sources?: PictureSource[] }): string {
+  return [img.srcset, ...(img.sources ?? []).filter((s) => (s.media ?? "").trim() === "").map((s) => s.srcset)].filter((t) => t.trim() !== "").join(", ");
 }

@@ -14,7 +14,7 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { allSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
@@ -501,10 +501,10 @@ function tunableOf(member: Instance, pageUrl: string, loader: string): { width: 
 /** The sizes value of one element, per media branch, from its measured points and their layout chains. */
 /** The measured viewports of a group as the proposal check reads them. */
 function measuredPoints(members: Instance[]): ProposalPoint[] {
-  // The check covers every candidate of the picture (allSrcsetOf), so a <source> wider than the img's own srcset is not missed.
+  // The check covers the img's own srcset and the plain (non-art-directed) sources: sizeCheckSrcsetOf.
   return members
     .filter((m) => m.renderedWidth >= 1 && m.kind !== "hidden")
-    .map((m) => ({ viewport: m.viewport.name, viewportWidth: m.viewport.width, dpr: m.viewport.dpr, renderedWidth: m.renderedWidth, srcset: allSrcsetOf(m.img) }));
+    .map((m) => ({ viewport: m.viewport.name, viewportWidth: m.viewport.width, dpr: m.viewport.dpr, renderedWidth: m.renderedWidth, srcset: sizeCheckSrcsetOf(m.img) }));
 }
 
 function sizesOf(measured: { viewportWidth: number; renderedWidth: number; chain?: LayoutNode[] }[]): SizesResult | undefined {

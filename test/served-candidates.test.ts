@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { servedCandidatesOf } from "../src/candidates.js";
+import { servedCandidatesOf, sizeCheckSrcsetOf } from "../src/candidates.js";
 
 // bakerydemo's card (val3 bug 6a): a <picture> with an AVIF <source> and a JPEG <img> fallback. The browser serves the AVIF.
 const PAGE = "http://127.0.0.1:4311/locations/";
@@ -28,5 +28,21 @@ describe("servedCandidatesOf: the candidates of the file the browser serves (val
 
   it("is empty for an image with no srcset and no source", () => {
     expect(servedCandidatesOf({ currentSrc: AVIF, srcset: "" }, PAGE)).toEqual([]);
+  });
+});
+
+describe("the picture fallback and art direction (val3 review 8)", () => {
+  it("does not fall back to the first <source> when the served file is in no source: the img's own srcset is the candidate list", () => {
+    expect(servedCandidatesOf({ currentSrc: "http://127.0.0.1:4311/media/images/other.jpg", srcset: "", sources: [{ type: "image/avif", srcset: AVIF_SET }] }, PAGE)).toEqual([]);
+    const own = servedCandidatesOf({ currentSrc: "http://127.0.0.1:4311/media/images/other.jpg", srcset: JPEG_SET, sources: [{ type: "image/avif", srcset: AVIF_SET }] }, PAGE);
+    expect(own.every((c) => c.url.endsWith(".jpg"))).toBe(true);
+  });
+
+  it("an art-directed source (with a media condition) does not judge a sizes value; a plain source does", () => {
+    const art = { type: "image/avif", srcset: AVIF_SET, media: "(max-width: 600px)" };
+    const plain = { type: "image/avif", srcset: AVIF_SET, media: "" };
+    expect(sizeCheckSrcsetOf({ srcset: JPEG_SET, sources: [art] })).toBe(JPEG_SET);
+    expect(sizeCheckSrcsetOf({ srcset: JPEG_SET, sources: [plain] })).toContain("2");
+    expect(sizeCheckSrcsetOf({ srcset: JPEG_SET, sources: [plain] })).toContain(AVIF);
   });
 });

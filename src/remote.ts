@@ -1230,7 +1230,7 @@ export interface ObservedImage {
   theme?: true;
   /** A hidden element's own and ancestors' class attributes (nearest first; a data-theme ancestor carries a marker): see isThemePair. */
   themeClasses?: string[];
-  /** The <source> elements of the <picture> the image sits in (type and srcset), when it sits in one: see servedCandidatesOf. */
+  /** The <source> elements of the <picture> the image sits in (type, srcset and media), when it sits in one: see servedCandidatesOf. */
   sources?: PictureSource[];
   /** Hidden at the snapshot and not re-read (past REVEAL_CAP): its reason is the snapshot's, unverified. */
   unstable?: "unknown";
@@ -1815,10 +1815,14 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         return out;
       };
       // The <source> children of the picture an image sits in (type and srcset), in order.
-      const pictureSourcesOf = (el: HTMLImageElement): { type: string; srcset: string }[] => {
+      const pictureSourcesOf = (el: HTMLImageElement): { type: string; srcset: string; media: string }[] => {
         const picture = el.closest("picture");
         if (picture === null) return [];
-        return Array.from(picture.querySelectorAll(":scope > source"), (src) => ({ type: src.getAttribute("type") ?? "", srcset: src.getAttribute("srcset") ?? "" }));
+        return Array.from(picture.querySelectorAll(":scope > source"), (src) => ({
+          type: src.getAttribute("type") ?? "",
+          srcset: src.getAttribute("srcset") ?? "",
+          media: src.getAttribute("media") ?? "",
+        }));
       };
       const images = Array.from(document.querySelectorAll("img"), (img, index) => {
         const rect = img.getBoundingClientRect();
