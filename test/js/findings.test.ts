@@ -56,6 +56,8 @@ describe("vendor bytes reconcile with the script responses", () => {
     const row = found.find((f) => f.id.includes(":vendor:"));
     expect(row?.bytes).toBe(20000);
     expect(row?.savedBytes).toBe(0);
+    // The vendor row says what it counts: the scripts, not the iframes its embed row (loading.ts) also counts.
+    expect(row?.title).toContain("per view of scripts");
   });
 });
 
