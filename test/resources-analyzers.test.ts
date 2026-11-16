@@ -7,7 +7,7 @@ import { analyzer as compression, MIN_BYTES, SAMPLE_BYTES, TYPICAL_BROTLI_RATIO 
 import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, icoExportStep, largestPngFrame } from "../src/resources/favicon.js";
 import { analyzeResources, labelFinding, REFETCH_MAX_BYTES, runPhaseWith } from "../src/resources/phase.js";
 import { completeFontFaces, fontFaceRulesOf } from "../src/resources/capture.js";
-import { findingTier, resourceLinesOf, resourceTotalsLine } from "../src/resources/report.js";
+import { dedupeOncePerSite, findingTier, resourceLinesOf, resourceTotalsLine } from "../src/resources/report.js";
 import { ANALYZERS } from "../src/resources/index.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceRecord } from "../src/resources/types.js";
 import type { Viewport } from "../src/types.js";
@@ -489,6 +489,14 @@ describe("resource report lines", () => {
     expect(lines[1]).toMatch(/^ {4}compression: 1 text\/javascript/);
     expect(lines[2]).toMatch(/^ {6}fix: enable brotli/);
     expect(resourceLinesOf([], (text) => text)).toEqual([]);
+  });
+
+  it("counts a favicon once per site: the same URL on several pages is one saving in the totals", () => {
+    const icon: ResourceFinding = { id: "favicon:z", kind: "favicon", url: `${page}favicon.ico`, bytes: 15_052, savedBytes: 14_500, estimate: false, title: "favicon", fix: [] };
+    const total = resourceTotalsLine([icon, { ...icon }, { ...icon }]) ?? "";
+    expect(total).toMatch(/~14\.2 KB once per first visit \(favicon\)/);
+    expect(total).not.toMatch(/42\.5 KB|28\.4 KB/);
+    expect(dedupeOncePerSite([icon, { ...icon }, finding])).toHaveLength(2);
   });
 
   it("gives a favicon's saving per first visit, in the row and in the totals, never per view", () => {

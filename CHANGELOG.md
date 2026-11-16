@@ -215,6 +215,7 @@
 - `summary.md` writes its resource totals line as plain text, and a favicon's row in it says "per first visit" (it said "saves 14 KB" with no unit). Before, the totals line showed `resources&#58;` and `&#126;145 KB`.
 - The Astro fonts API check matches `/_astro/fonts/` anywhere in the path, so a site with an Astro `base` path is covered.
 - The Astro image key reads base64url hashes: names with `-` or `__` in the hash (for example `RmeetsH.MA7hy-4v_EpbEK.webp`) join now. Before, about one built starlight name in five did not join.
+- A favicon is counted once per site: the same icon URL on several pages is one finding in the site totals, the check report and summary.md. Before, ten pages with the same favicon printed ten times 14.7 KB. A favicon's bytes are also left out of the per-view resource sum of each page (repeat diff).
 
 ## 0.3.0 (2026-11-15)
 

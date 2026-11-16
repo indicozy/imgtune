@@ -86,7 +86,7 @@ import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
-import { compareByRank, isOncePerSite, resourceLinesOf, resourceTotalsLine, savingOf } from "./resources/report.js";
+import { compareByRank, dedupeOncePerSite, isOncePerSite, resourceLinesOf, resourceTotalsLine, savingOf } from "./resources/report.js";
 import { sortFindings } from "./resources/phase.js";
 import { startCoverage, stopCoverage, type CoverageRead } from "./js/capture.js";
 import { pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
@@ -5562,7 +5562,8 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
     }
   }
   // Resources (see resources/): the totals, then the largest findings. They are not in the image totals above.
-  const resourceRows = results.filter((r) => r.status === "ok").flatMap((r) => r.resources ?? []);
+  // A favicon is one finding per site: the same URL on several pages is counted and listed once.
+  const resourceRows = dedupeOncePerSite(results.filter((r) => r.status === "ok").flatMap((r) => r.resources ?? []));
   const resourceTotals = resourceTotalsLine(resourceRows);
   if (resourceTotals !== undefined) {
     // Written by imgtune (no page text in it): not escaped, or the colon and tilde show as entities.

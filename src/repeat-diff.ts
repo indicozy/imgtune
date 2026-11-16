@@ -3,6 +3,7 @@
 // them over each file once) and the resources part (the saved bytes of the resource findings). Pure functions: no files.
 import type { PageResult } from "./remote.js";
 import { onePerFile, videoSavingOf } from "./hints.js";
+import { isOncePerSite } from "./resources/report.js";
 
 /**
  * A time-limited asset of a page: a video file or an animated image whose encode the scan's time limit stopped
@@ -99,7 +100,8 @@ export function summarizePage(page: PageResult): PageSummary {
   const videoFileViews: Record<string, number> = {};
   for (const v of videoFiles) videoFileViews[v.src] = videoSavingOf(v).view;
   const video = sum(videoFiles.map((v) => videoSavingOf(v).view));
-  const resources = sum((page.resources ?? []).map((r) => r.savedBytes));
+  // Favicons are per first visit (resources/report.ts), so they are not in the per-view resource sum.
+  const resources = sum((page.resources ?? []).filter((r) => !isOncePerSite(r)).map((r) => r.savedBytes));
   // The <img> URLs only: the hash (imageUrlSetHashOf) leaves out CSS background layers, so the fallback does too.
   const imageUrls = [
     ...new Set((page.images ?? []).filter((img) => img.kind !== "css-background").map((img) => img.current.src).filter((src): src is string => typeof src === "string")),

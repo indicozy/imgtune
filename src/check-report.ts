@@ -10,7 +10,7 @@ import { APPROX_MARK, siteNumbers, type PageResult } from "./remote.js";
 import type { RouteGrouping } from "./routes.js";
 import type { DeepRetry, DeepSelection, LeftOutType } from "./deep.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
-import { compareByRank, resourceTotalsLine, savingOf } from "./resources/report.js";
+import { compareByRank, isOncePerSite, resourceTotalsLine, savingOf } from "./resources/report.js";
 import { diffLines, type DiffRun } from "./diff/result.js";
 
 /** How many fixes, heavy pages, sharpness images and survey route types the report lists in full. */
@@ -334,7 +334,16 @@ export function buildCheckReport(input: CheckReportInput): string {
     out("## Resources", "");
     // The totals line is written by imgtune (no page text in it), so it is not escaped: an escaped colon or tilde is shown raw.
     out(resourceTotalsLine(resourceRows.map((r) => r.finding)) ?? "", "");
-    const ranked = [...resourceRows].sort((a, b) => compareByRank(a.finding, b.finding) || a.page.localeCompare(b.page));
+    // A favicon is one finding for the site (the same URL on other pages is not listed again).
+    const listedIcons = new Set<string>();
+    const ranked = resourceRows
+      .filter((r) => {
+        if (!isOncePerSite(r.finding)) return true;
+        if (listedIcons.has(r.finding.url)) return false;
+        listedIcons.add(r.finding.url);
+        return true;
+      })
+      .sort((a, b) => compareByRank(a.finding, b.finding) || a.page.localeCompare(b.page));
     for (const row of ranked.slice(0, REPORT_FIXES)) {
       const saved = row.finding.savedBytes > 0 ? `, ${savingOf(row.finding)}${row.finding.estimate ? " (est.)" : ""}` : "";
       out(`- ${mdText(row.finding.kind)}: ${mdText(row.finding.title)}${saved} on ${mdCode(pathOf(row.page))}`);

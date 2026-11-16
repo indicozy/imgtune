@@ -26,6 +26,13 @@ describe("summarizePage", () => {
     expect(same.imageUrls).toEqual(["/hero.jpg"]);
   });
 
+  it("leaves a favicon out of the per-view resource sum: it is fetched once per site", () => {
+    const icon = { id: "favicon:a", kind: "favicon", url: "http://h/favicon.ico", bytes: 15000, savedBytes: 14000, estimate: false, title: "favicon", fix: [] };
+    const css = { id: "compression:b", kind: "compression", url: "http://h/a.css", bytes: 9000, savedBytes: 4000, estimate: false, title: "css", fix: [] };
+    const page = { url: "http://h/p/", status: "ok", images: [], videos: [], resources: [icon, css] } as unknown as PageResult;
+    expect(summarizePage(page).resources).toBe(4000);
+  });
+
   it("gives zero parts for a page without a measurement", () => {
     const page = { url: "http://h/broken/", status: "broken", images: [], videos: [], resources: [] } as unknown as PageResult;
     expect(summarizePage(page)).toMatchObject({ image: 0, video: 0, resources: 0, total: 0, imageUrls: [] });

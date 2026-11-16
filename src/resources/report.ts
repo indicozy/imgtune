@@ -14,6 +14,20 @@ const kb1 = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
  */
 export const isOncePerSite = (finding: ResourceFinding): boolean => finding.kind === "favicon";
 
+/**
+ * The findings of a site with each favicon once: a favicon is fetched once per site, so the same URL on several pages is one
+ * finding (the first one listed). Other findings are kept as they are.
+ */
+export function dedupeOncePerSite(findings: ResourceFinding[]): ResourceFinding[] {
+  const seen = new Set<string>();
+  return findings.filter((f) => {
+    if (!isOncePerSite(f)) return true;
+    if (seen.has(f.url)) return false;
+    seen.add(f.url);
+    return true;
+  });
+}
+
 /** A finding's saving as the text says it: "saves 14.7 KB per first visit" (once per site) or "saves 14 KB/view". */
 export function savingOf(finding: ResourceFinding): string {
   return isOncePerSite(finding) ? `saves ${kb1(finding.savedBytes)} per first visit` : `saves ${kb(finding.savedBytes)}/view`;
@@ -48,7 +62,7 @@ export function resourceTotalsLine(findings: ResourceFinding[]): string | undefi
   const estimated = first.some((f) => f.estimate);
   // Favicons are per first visit (see isOncePerSite): summed apart, so no per-view total carries their bytes.
   const perView = first.filter((f) => !isOncePerSite(f));
-  const perSite = first.filter(isOncePerSite);
+  const perSite = dedupeOncePerSite(first.filter(isOncePerSite));
   let head: string;
   if (first.length > 0) {
     const viewPart = perView.length > 0 ? `saves ~${kb(sumOf(perView))}/view${estimated ? " (est. in part)" : ""}` : "";
