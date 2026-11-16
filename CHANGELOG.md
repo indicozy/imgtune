@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-11-16)
 
+- A navigation that a replayed redirect aborts (a redirect that lands on a 204, `ERR_ABORTED`) no longer ends the run. The
+  page it belongs to has its own result. Any other internal unhandled rejection is printed, the run goes on, and the exit code
+  is 1.
+- The family finding of a font ("N static faces could be one variable font") has an id keyed on the family name. Before, it
+  took the id of whichever file arrived first, so two viewports that loaded the faces in another order gave two findings.
 - An LCP image the served page preloads (a `<link rel=preload as=image>`, its href or a srcset candidate) is not reported as
   "has no priority". The check read the preloads of the live page only, which missed some of them.
 - A third-party script with no saving left once the lines of its own files and the loading lines are counted is no finding.
@@ -68,7 +73,7 @@
 - With `--checks audio`, a probed file with no saving gets one informational line, `audio <file>: <KB>, no saving (<reason>)`, instead of nothing.
 - Vector trace is opt-in. Without `--checks vector`, a flat image keeps its "looks like vector art" line, with no trace, no
   byte claim and no vectorizer note. `--svg-budget` without `--checks vector` prints a one-line note that it has no effect.
-- Video bytes on load are the bytes the browser received. A range response the browser cut short (a metadata preload stops early) was counted at its whole Content-Range span (the garryslist about-page video showed 69 MB). It is now the browser's body count, else the bytes the data events showed, capped at the span.
+- Video bytes on load are the bytes the browser received. A range response the browser cut short (a metadata preload stops early) was counted at its whole Content-Range span (a video on an about page showed 69 MB). It is now the browser's body count, else the bytes the data events showed, capped at the span.
 - LCP names. Each LCP finding and LCP line names the element: a short CSS selector (tag with its id or class), its alt text, the image file name, and file:line when located, e.g. `img.photo (alt "Store front", hero-3f9a.jpg) at components/Hero.tsx:42`. Before, it named the React component, which could be a minified name (`Jfe`).
 - The lazy-LCP "for the first N items of the list" count groups a plain HTML list: the LCP image's nearest ancestor (up to four levels) with siblings of the same tag and class list under one parent. N is how many of those siblings are in the first viewport. Before, only a React component or a file line grouped items, so a plain list got no count.
 - The scan text prints the vector-art count line ("vector art: N image(s) look like vector art ...") under the scan, as the summary does. Before, the lead was in `imgtune hints` only.
@@ -110,6 +115,44 @@
 
 ### Upgrading from 0.3
 
+- **Results change, on purpose.** The cache version changed (below), so the first 0.4 run re-measures every image, video and
+  animated image and writes new cache entries. A later scan with the same settings repeats its numbers exactly.
+- **New commands.** `imgtune pages --since <ref> | --changed-files <file|->` prints the pages a change can affect, with the
+  reason of each, without scanning. `imgtune index <origin | --urls-from>` writes the dev-server index a diff check reads.
+  `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
+- **New flags for the diff check** (`check` and `audit`): `--since <ref>`, `--changed-files <file|->`, `--base-scan <dir>`,
+  `--base-url <url>`, `--index <file|auto>` (a bare `--index` on a full run writes the index), `--max-pages <N>` (default 30),
+  `--fail-on-added <KB>` (exit 3) and `--diff-ignore <glob,...>`. `imgtune check --help` and `imgtune audit --help` list them.
+- **New flag `--checks <list>`** (`scan`, `check`, `audit`, `run`; the action's input `checks`): `audio`, `vector` or `all`.
+  Audio and vector tracing are now opt-in. To keep the 0.3 numbers for both, pass `--checks all`. An unknown name is an error.
+- **Time limit.** A video or GIF search cut short by `--media-time` or by the per-asset cap gives no quality result: the asset
+  reports `notEncoded: "time-limit"` with its cheap hints. Before, a search cut short after a quality passed kept that partial
+  best, so a run could report a cheaper file than a run with more time.
+- **Per-asset cap is 180 s** (was 60 s), so a heavy video is no longer cut short on a loaded machine. `--media-time` (default
+  600 s) still caps the whole media phase.
+- **Cache version 4.** Entries written by 0.3 are not read again (`CACHE_VERSION` is 4, was 3), so the first run re-measures.
+  Use `--no-cache` to skip the cache entirely.
+- **JSON: new `resources` kinds.** `loading` (the page's loading findings), `js` (a script, a module or a package in one) and
+  `css` (a stylesheet), alongside the 0.3 kinds. The diff check adds a `diff` object to `run.json`, and each page JSON has
+  `imageUrlSetHash`. See the output reference.
+- **More findings in the totals.** The loading and JavaScript and CSS findings are resource findings, so they add to the
+  resources totals, not to the image totals. Third-party compression is one line per vendor, kept out of the first-party
+  totals, as before. `--no-resources` turns all of them off.
+- **GitHub Action.** New inputs for `mode: diff` (opt-in; the default stays `full`): `base`, `base-scan`, `max-pages`,
+  `fail-on-added`, `pages-file`, `dev-command` and `dev-origin`. Diff mode needs `fetch-depth: 0` in `actions/checkout`. See
+  [docs/ci.md](docs/ci.md) for the merge job and the pull request job.
+- **Loading findings.** A new resource kind, `loading`, reports the page's own loading mistakes, grouped under a "Loading"
+  heading in the text report, LCP-path first, then by bytes saved. They are in the JSON `resources` list and the PR comment.
+  The checks are: the LCP image is lazy (`loading="lazy"`); the LCP image has no priority (no `fetchpriority="high"`, not
+  preloaded, and a CSS background, inserted by script, or requested after the first two stylesheets and scripts have
+  finished); a `<video>` that loads 500 KB or more before play, or has no poster, with `preload` not `none`; a
+  `<link rel=preload>` that nothing uses (a font face no text uses, an image never painted, a script or style never
+  requested), or that is used only at other viewports (named by a `media` condition); and an embed loader
+  (X/Twitter, Instagram, TikTok, Facebook) loaded on a page with none of its embed markup or visible iframe, labelled
+  third-party. Each finding names its viewports in `details.viewports`, and an LCP one has `details.lcpPath: true`. The
+  no-srcset hints are linked from the group with one line. A loading finding is resource analysis: `--no-resources` gives
+  none. Where a font finding or the hidden-image check already claims a preload's file, the preload finding keeps its place
+  with `savedBytes: 0` so the bytes are counted once. The PR comment and the summary rank an LCP-path finding first.
 - Audio and vector tracing are now opt-in via `--checks`. To keep the 0.3 numbers for both, pass `--checks all`. In CI, set
   the action's input `checks: all`.
 - Loading findings. A new resource kind, `loading`, reports the page's own loading mistakes, grouped under a "Loading"
