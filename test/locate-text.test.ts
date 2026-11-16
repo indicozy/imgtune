@@ -232,6 +232,29 @@ describe("which hits count", () => {
   });
 });
 
+describe("the time bound", () => {
+  it("a large tree is searched within the bound, and a run out of time says so and locates nothing more", async () => {
+    const files: Record<string, string> = {};
+    for (let f = 0; f < 400; f++) {
+      let body = "";
+      for (let l = 0; l < 300; l++) body += `const v${l} = 'token${f}_${l} fill-{250x320-c100,433x487-c100} /images/x${l}.png'\n`;
+      files[`src/gen/f${f}.tsx`] = body;
+    }
+    const root = await project(files);
+    const targets = Array.from({ length: 150 }, (_, i) => record(`t${i}`, `https://cdn.example.com/none/${i}/pic${i}.jpg`));
+    const started = Date.now();
+    const full = await locateByText(targets, { root, owners: () => undefined });
+    expect(full.complete).toBe(true);
+    expect(Date.now() - started).toBeLessThan(TEXT_LIMITS.ms);
+    const cut = await locateByText(targets, { root, owners: () => undefined, ms: 1 });
+    expect(cut.complete).toBe(false);
+    expect(cut.stopped).toBe("the time limit");
+    expect(cut.located).toBe(0);
+    expect(cut.none).toBe(targets.length);
+    await rm(root, { recursive: true, force: true });
+  }, 120_000);
+});
+
 describe("applyTextFinds and the round trip", () => {
   it("writes the find on the record, and a text-search result survives the saved-scan check", async () => {
     const root = await project({ "src/Gallery.vue": "<script>\nconst a = 'https://cdn.example.com/x/y.png'\n</script>\n" });

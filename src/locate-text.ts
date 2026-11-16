@@ -11,7 +11,7 @@ import { join, sep } from "node:path";
 import type { ImageRecord } from "./images.js";
 
 /** Bounds of the text search: files listed, bytes read, one file's size, and the whole search's time. */
-export const TEXT_LIMITS = { files: 20_000, bytes: 96 * 1024 * 1024, fileBytes: 2 * 1024 * 1024, ms: 15_000 } as const;
+export const TEXT_LIMITS = { files: 20_000, bytes: 96 * 1024 * 1024, fileBytes: 2 * 1024 * 1024, ms: 15_000, postings: 6_000_000 } as const;
 
 /** Folders that hold no project source: dependencies, build and framework output, caches, virtual environments, version control. */
 const SKIP_DIRS = new Set([
@@ -107,9 +107,10 @@ export function textSourcePath(path: string): string | undefined {
 }
 
 /** The source files under `root`, relative and sorted, and whether the walk was complete (no cap or time limit cut it). */
-export async function listSourceTexts(root: string, deadline: number): Promise<{ files: string[]; complete: boolean }> {
+export async function listSourceTexts(root: string, deadline: number): Promise<{ files: string[]; complete: boolean; stopped?: string }> {
   const files: string[] = [];
   let complete = true;
+  let stopped: string | undefined;
   const walk = async (dir: string, rel: string): Promise<void> => {
     if (!complete) return;
     const entries = await readdir(dir, { withFileTypes: true }).catch(() => undefined);
@@ -120,6 +121,7 @@ export async function listSourceTexts(root: string, deadline: number): Promise<{
     for (const entry of entries) {
       if (Date.now() > deadline || files.length >= TEXT_LIMITS.files) {
         complete = false;
+        stopped ??= files.length >= TEXT_LIMITS.files ? `the file-count cap of ${TEXT_LIMITS.files} files` : "the time limit";
         return;
       }
       const full = join(dir, entry.name);
@@ -133,15 +135,15 @@ export async function listSourceTexts(root: string, deadline: number): Promise<{
     }
   };
   await walk(root, "");
-  return { files: files.sort(), complete };
+  return { files: files.sort(), complete, ...(stopped !== undefined ? { stopped } : {}) };
 }
 
 /** The lines of each listed file, read within the byte budget and the deadline. Any file that could not be read fully is a cut. */
-export async function readSourceLines(root: string, files: string[], deadline: number): Promise<{ lines: Map<string, string[]>; complete: boolean }> {
+export async function readSourceLines(root: string, files: string[], deadline: number): Promise<{ lines: Map<string, string[]>; complete: boolean; stopped?: string }> {
   const lines = new Map<string, string[]>();
   let bytes = 0;
   for (const file of files) {
-    if (Date.now() > deadline) return { lines, complete: false };
+    if (Date.now() > deadline) return { lines, complete: false, stopped: "the time limit" };
     const path = join(root, ...file.split("/"));
     let info;
     try {
@@ -150,7 +152,7 @@ export async function readSourceLines(root: string, files: string[], deadline: n
       return { lines, complete: false };
     }
     if (!info.isFile()) continue;
-    if (info.size > TEXT_LIMITS.fileBytes || bytes + info.size > TEXT_LIMITS.bytes) return { lines, complete: false };
+    if (info.size > TEXT_LIMITS.fileBytes || bytes + info.size > TEXT_LIMITS.bytes) return { lines, complete: false, stopped: "the byte cap" };
     bytes += info.size;
     let text: string;
     try {
@@ -184,56 +186,134 @@ interface Candidate {
   basis: string;
 }
 
-/** Every line that a key matches, before any narrowing. */
-function candidatesOf(key: TextKey, lines: Map<string, string[]>): Candidate[] {
+/**
+ * The project's lines, indexed once per run: each line's file, index and text, a map from each token (a run of letters, digits,
+ * `_` and `-`, at least four characters) to the rows that hold it, and the rows that may hold a rendition.
+ */
+interface Corpus {
+  lines: Map<string, string[]>;
+  rowFile: string[];
+  rowIndex: number[];
+  rowText: string[];
+  postings: Map<string, number[]>;
+  rendition: number[];
+}
+
+const TOKEN_RUN = /[A-Za-z0-9_-]{4,}/g;
+/** A row that may hold a Wagtail rendition: a fill-/width- style prefix, or a brace group that expands to one. */
+const RENDITION_HINT = /(?:fill|fit|min|max|width|height)-|\{/;
+
+const tokensOf = (text: string): string[] => text.match(TOKEN_RUN) ?? [];
+
+/** Indexes every line. The stop reason is set (and no corpus) when the index passes its cap or the deadline. */
+function buildCorpus(lines: Map<string, string[]>, deadline: number): { corpus?: Corpus; stopped?: string } {
+  const corpus: Corpus = { lines, rowFile: [], rowIndex: [], rowText: [], postings: new Map(), rendition: [] };
+  let entries = 0;
+  for (const [file, rows] of lines) {
+    for (let i = 0; i < rows.length; i++) {
+      const id = corpus.rowText.length;
+      const row = rows[i];
+      corpus.rowFile.push(file);
+      corpus.rowIndex.push(i);
+      corpus.rowText.push(row);
+      if (RENDITION_HINT.test(row)) corpus.rendition.push(id);
+      for (const match of row.matchAll(TOKEN_RUN)) {
+        const list = corpus.postings.get(match[0]);
+        if (list === undefined) {
+          corpus.postings.set(match[0], [id]);
+          entries++;
+        } else if (list[list.length - 1] !== id) {
+          list.push(id);
+          entries++;
+        }
+      }
+      if (entries > TEXT_LIMITS.postings) return { stopped: `the token index passed its cap of ${TEXT_LIMITS.postings} entries` };
+      if ((id & 1023) === 0 && Date.now() > deadline) return { stopped: "the time limit" };
+    }
+  }
+  return { corpus };
+}
+
+/**
+ * The rows a needle can match. Every token of a needle (at least four characters) is a whole token of any row that matches it
+ * (the boundaries of a URL or an asset name are not token characters), so a token no row holds means no match, and the rows of
+ * the rarest token are the only ones to check. Undefined when the needle has no such token: every row is then checked.
+ */
+function rowsFor(tokens: string[], corpus: Corpus): number[] | undefined {
+  let best: number[] | undefined;
+  for (const token of tokens) {
+    const list = corpus.postings.get(token);
+    if (list === undefined) return [];
+    if (best === undefined || list.length < best.length) best = list;
+  }
+  return best;
+}
+
+/** Every line that a key matches, before any narrowing, and whether the deadline ran out while matching. */
+function candidatesOf(key: TextKey, corpus: Corpus, deadline: number): { candidates: Candidate[]; timedOut: boolean } {
   const out: Candidate[] = [];
+  let timedOut = false;
+  let steps = 0;
+  const everyRow = (ids: number[] | undefined, visit: (id: number) => void): void => {
+    const count = ids ? ids.length : corpus.rowText.length;
+    for (let k = 0; k < count && !timedOut; k++) {
+      if ((++steps & 1023) === 0 && Date.now() > deadline) {
+        timedOut = true;
+        return;
+      }
+      visit(ids ? ids[k] : k);
+    }
+  };
   if (key.kind === "url") {
     // A boundary either side: /images/hero.jpg is not the tail of /blog/images/hero.jpg, nor a longer file name.
     const exact = new RegExp(`(?<![\\w\\-./])${escapeRe(key.needle)}(?![\\w\\-])`);
-    for (const [file, rows] of lines) {
-      rows.forEach((row, index) => {
-        if (row.includes(key.needle) && exact.test(row)) out.push({ file, index, basis: "its URL is written on this line" });
-      });
-    }
-    return out;
+    everyRow(rowsFor(tokensOf(key.needle), corpus), (id) => {
+      const row = corpus.rowText[id];
+      if (row.includes(key.needle) && exact.test(row)) out.push({ file: corpus.rowFile[id], index: corpus.rowIndex[id], basis: "its URL is written on this line" });
+    });
+    return { candidates: out, timedOut };
   }
   if (key.kind === "rendition") {
     const token = new RegExp(`(?<![\\w-])${escapeRe(key.token)}(?![\\w-])`);
-    for (const [file, rows] of lines) {
-      rows.forEach((row, index) => {
-        if (!row.includes(key.token) && !row.includes("{")) return;
-        if (token.test(row) || (row.includes("{") && expandBraces(row).some((v) => token.test(v)))) {
-          out.push({ file, index, basis: `its rendition ${key.token} is written on this line` });
-        }
-      });
-    }
-    return out;
+    const prefix = `${key.token.split("-")[0]}-`;
+    everyRow(corpus.rendition, (id) => {
+      const row = corpus.rowText[id];
+      if (!row.includes(prefix)) return;
+      if (token.test(row) || (row.includes("{") && expandBraces(row).some((v) => token.test(v)))) {
+        out.push({ file: corpus.rowFile[id], index: corpus.rowIndex[id], basis: `its rendition ${key.token} is written on this line` });
+      }
+    });
+    return { candidates: out, timedOut };
   }
   // An asset: the file named by its base (any served format). An import binds it to a name; the render site is a line of the
   // importing file that uses the name. A line that names the file itself (a prop or a list entry) is a candidate too.
   const named = new RegExp(`(?:^|[\\/'"\`(=\\s])${escapeRe(key.base)}\\.${ASSET_EXT}(?![\\w-])`);
-  for (const [file, rows] of lines) {
-    const idents = new Set<string>();
-    rows.forEach((row) => {
-      if (!IMPORT_LINE.test(row) || !named.test(row)) return;
+  const identsByFile = new Map<string, Set<string>>();
+  everyRow(rowsFor(tokensOf(key.base), corpus), (id) => {
+    const row = corpus.rowText[id];
+    if (!named.test(row)) return;
+    const file = corpus.rowFile[id];
+    if (IMPORT_LINE.test(row)) {
       const bound = BINDING.exec(row);
-      if (bound) idents.add(bound[1]);
-    });
-    rows.forEach((row, index) => {
-      if (IMPORT_LINE.test(row)) return;
-      if (named.test(row)) {
-        out.push({ file, index, basis: `the file name ${key.base} is written on this line` });
-        return;
-      }
-      for (const ident of idents) {
-        if (new RegExp(`\\b${escapeRe(ident)}\\b`).test(row)) {
+      if (bound) identsByFile.set(file, (identsByFile.get(file) ?? new Set<string>()).add(bound[1]));
+      return;
+    }
+    out.push({ file, index: corpus.rowIndex[id], basis: `the file name ${key.base} is written on this line` });
+  });
+  for (const [file, idents] of identsByFile) {
+    if (timedOut) break;
+    const regs = [...idents].map((ident) => ({ ident, re: new RegExp(`\\b${escapeRe(ident)}\\b`) }));
+    (corpus.lines.get(file) ?? []).forEach((row, index) => {
+      if (IMPORT_LINE.test(row) || named.test(row)) return;
+      for (const { ident, re } of regs) {
+        if (re.test(row)) {
           out.push({ file, index, basis: `the asset ${key.base}, imported as ${ident}, is used on this line` });
           return;
         }
       }
     });
   }
-  return out;
+  return { candidates: out, timedOut };
 }
 
 /** The narrowing of the candidates: the element's owner files, then its alt text. Undefined when no single line is left. */
@@ -288,30 +368,41 @@ export interface TextLocate {
   none: number;
   /** False when a cap or the time limit cut the walk or the reads: nothing is then located. */
   complete: boolean;
+  /** Why the search stopped early, when it did (the cap or the time limit, named). */
+  stopped?: string;
 }
 
 /**
  * Searches the project for each record's image. `owners` gives the project-relative files of the element's dev owners, when the
  * dev page had them (Vue's component chain). Keys are tried in order (URL, then the asset, then the rendition): the first key
- * that leaves one line wins, and a key that matches several lines is kept as ambiguous unless a later key finds one.
+ * that leaves one line wins, and a key that matches several lines is kept as ambiguous unless a later key finds one. The whole
+ * search is bounded by `ms` (TEXT_LIMITS.ms by default): when the time runs out the rest is not searched, and the result says so.
  */
 export async function locateByText(
   targets: ImageRecord[],
-  opts: { root: string; owners: (record: ImageRecord) => string[] | undefined },
+  opts: { root: string; owners: (record: ImageRecord) => string[] | undefined; ms?: number },
 ): Promise<TextLocate> {
   const result: TextLocate = { finds: new Map(), searched: targets.length, located: 0, ambiguous: 0, none: 0, complete: true };
   if (targets.length === 0) return result;
-  const deadline = Date.now() + TEXT_LIMITS.ms;
+  const deadline = Date.now() + (opts.ms ?? TEXT_LIMITS.ms);
   const listed = await listSourceTexts(opts.root, deadline);
-  const read = await readSourceLines(opts.root, listed.files, deadline);
-  result.complete = listed.complete && read.complete;
-  if (!result.complete) {
+  const read = listed.complete ? await readSourceLines(opts.root, listed.files, deadline) : undefined;
+  const built = read?.complete ? buildCorpus(read.lines, deadline) : undefined;
+  const corpus = built?.corpus;
+  if (corpus === undefined) {
+    result.complete = false;
     result.none = targets.length;
+    result.stopped = listed.stopped ?? read?.stopped ?? built?.stopped ?? "the time limit";
     return result;
   }
-  const lines = read.lines;
+  const lines = corpus.lines;
   const memo = new Map<string, Candidate[]>();
+  let cut = false;
   for (const record of targets) {
+    if (cut) {
+      result.none++;
+      continue;
+    }
     const keys = textKeysOf(record.current.src ?? "", record.page);
     const owners = opts.owners(record);
     const ownerSet = owners !== undefined ? new Set(owners) : undefined;
@@ -322,12 +413,20 @@ export async function locateByText(
       const memoKey = JSON.stringify(key);
       let all = memo.get(memoKey);
       if (all === undefined) {
-        all = candidatesOf(key, lines);
+        const matched = Date.now() > deadline ? { candidates: [], timedOut: true } : candidatesOf(key, corpus, deadline);
+        if (matched.timedOut) {
+          cut = true;
+          result.complete = false;
+          result.stopped = "the time limit";
+          break;
+        }
+        all = matched.candidates;
         memo.set(memoKey, all);
       }
       const left = narrow(all, lines, ownerSet, alt);
       if (left.length === 1) {
         const c = left[0];
+        // A data file is counted toward ambiguity but never returned: a lone data hit locates nothing.
         if (isDataFile(c.file)) continue;
         const rows = lines.get(c.file) ?? [];
         // An image only when the matched line itself names an image element in a live source file, inside the owners when they are
