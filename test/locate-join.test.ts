@@ -363,9 +363,19 @@ describe("the hints note", () => {
     const result = { url: PAGE, images: [] } as unknown as PageResult;
     const hint = { file: undefined } as unknown as Hint;
     expect(locateNoteOf(result, [hint, hint])).toMatch(/2 of 2 image\(s\) have no file:line/);
-    const block = { url: "http://localhost:3300/list.html", viewport: "iphone-15", scannedAt: "2026-11-01T10:00:00.000Z", imgtuneVersion: "0.1.0", seconds: 1, flagged: 4, joined: 3, notJoined: 1, devLeft: 0, noOrder: 0, reasons: {} };
-    const located = { ...result, locate: block } as unknown as PageResult;
-    expect(locateNoteOf(located, [])).toMatch(/located on the dev page at iphone-15: 3 of 4/);
+    const block = { url: "http://localhost:3300/list.html", viewport: "iphone-15", scannedAt: "2026-11-01T10:00:00.000Z", imgtuneVersion: "0.1.0", seconds: 1, flagged: 4, joined: 4, notJoined: 0, devLeft: 0, noOrder: 0, reasons: {} };
+    // Four flagged images are joined to the dev page, but only three have a resolved file and line: the header counts those three.
+    const flaggedAt = (locator: object) => ({ kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator });
+    const images = [
+      flaggedAt({ file: "src/a.tsx", line: 3 }),
+      flaggedAt({ file: "src/b.tsx", line: 7 }),
+      flaggedAt({ file: "src/c.tsx", line: 1 }),
+      flaggedAt({ file: "src/d.tsx" }),
+    ];
+    const located = { ...result, images, locate: block } as unknown as PageResult;
+    expect(locateNoteOf(located, [])).toMatch(/located on the dev page at iphone-15: 3 of 4 flagged image\(s\) have a file:line/);
+    const none = { ...result, images: images.map((r) => ({ ...r, locator: {} })), locate: block } as unknown as PageResult;
+    expect(locateNoteOf(none, [])).toMatch(/at iphone-15: 0 of 4 flagged image/);
     expect(locateNoteOf(result, [{ file: "a.tsx" } as unknown as Hint])).toBeUndefined();
   });
 });
