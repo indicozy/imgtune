@@ -622,7 +622,11 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const savedSizesEff = keepSizes ? savedSizes : 0;
     // A plain image with no srcset: the sizes attribute does nothing without one, so no sizes proposal; its saving is the
     // resize (est.), not a re-encode.
-    const plainNoSrcset = isPlainNoSrcset(member.kind, member.img.srcset, locator.loader, input.nextjs === true);
+    // The gate reads every measured viewport: the reference viewport can be a skipped copy of the same element (an SVG icon under
+    // 16 px there). An SVG is a vector file, so its bytes are never a resize into variant files.
+    const plainNoSrcset =
+      isPlainNoSrcset(members.some((m) => m.kind === "plain") ? "plain" : member.kind, member.img.srcset, locator.loader, input.nextjs === true) &&
+      member.format !== "svg";
     const served = member.format;
     const animatedMember = members.find((m) => m.animated !== undefined);
     const lossless = losslessServed(served, animatedMember !== undefined);
@@ -669,7 +673,9 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         };
         notes.push(`srcset: no srcset today; variants at ${widths.join("w, ")}w (the saving is a resize)`);
       }
-    } else if (keepSizes && !plainNoSrcset) {
+    } else if (keepSizes && candidates.length > 0) {
+      // A sizes proposal needs a srcset to act on: without one the browser ignores sizes, so the proposal is never offered (a
+      // no-srcset image gets the variant advice above, or nothing).
       fix.sizes = { value: sizes.value, basis: sizes.basis, rung, branches: sizes.branches };
       const sized = sizes.branches.map((b) => b.basis);
       const formulas = sized.filter((b) => b === "layout-formula").length;

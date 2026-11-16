@@ -126,3 +126,44 @@ describe("buildImageRecords: a plain file smaller than the layout needs (a 96 px
   });
 });
 
+
+describe("buildImageRecords: a single-src image never gets a sizes proposal alone (val3 bug 1)", () => {
+  const svgRecord = (refKind: Instance["kind"]) => {
+    const src = "https://cdn.example.net/icon.svg";
+    const instances = [plain(PHONE_A, 29, src, 0), plain(PHONE_B, 29, src, 0), plain(DESK_1X, 29, src, 0), plain(DESK, 29, src, 0)].map(
+      (inst) => ({ ...inst, format: "svg", kind: inst.viewport.name === "phone-a" ? refKind : inst.kind, exact: 0, est: 0, estAggressive: 0 }) as Instance,
+    );
+    const observations = [PHONE_A, PHONE_B, DESK_1X, DESK].map((viewport) => ({ viewport, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    return buildImageRecords({
+      pageUrl: PAGE,
+      observations: observations as never[],
+      instances,
+      refName: "phone-a",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    })[0];
+  };
+
+  it("an SVG with one src gets neither a sizes proposal nor a srcset, even when the reference viewport is a skipped copy", () => {
+    const record = svgRecord("skipped");
+    expect(record.fix.sizes).toBeUndefined();
+    expect(record.fix.srcset).toBeUndefined();
+    expect(record.fix.bytes.sizes ?? 0).toBe(0);
+  });
+
+  it("a raster single-src image with no saving gets no sizes proposal either", () => {
+    const src = "https://cdn.example.net/photo.jpg";
+    const { instances, observations } = viewportsOf(src);
+    const record = buildImageRecords({
+      pageUrl: PAGE,
+      observations: observations as never[],
+      instances: instances.map((i) => ({ ...i, est: 0, estAggressive: 0 }) as Instance),
+      refName: "phone-a",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    })[0];
+    expect(record.fix.sizes).toBeUndefined();
+  });
+});

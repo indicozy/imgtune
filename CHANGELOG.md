@@ -230,6 +230,7 @@
 - A favicon is counted once per site: the same icon URL on several pages is one finding in the site totals, the check report and summary.md. Before, ten pages with the same favicon printed ten times 14.7 KB. A favicon's bytes are also left out of the per-view resource sum of each page (repeat diff).
 - Without a source map, the framework-runtime name rule applies only to a same-origin, non-inline `.js` file: `framework-` and `main-app-` only under `/_next/static/chunks/`. A third-party widget or an inline block is never judged this way. Such a file is titled "likely framework runtime (no source map)", not "framework runtime: not counted".
 - The theme check reads the open page: at each viewport with a hidden image, the page is switched to the dark colour scheme for one read at the same viewport and DOM, then back to light. There is no extra page load. The marks are kept through a staged, resumed run.
+- A sizes proposal is no longer made for an image with no srcset. The browser ignores `sizes` without `srcset`, so the hint saved nothing: 41 SVG logos and icons on primevue got `sizes none -> Npx` with 0 KB saved. The no-srcset gate read only the reference viewport's kind, so a skipped copy of the element turned the variant advice off. An SVG gets no variant advice (it is a vector file), and a raster single-src image gets the variant advice only when it has a saving.
 
 ## 0.3.0 (2026-11-15)
 
