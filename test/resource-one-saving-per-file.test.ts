@@ -11,17 +11,41 @@ const SITE = "https://example.test";
 const f = (over: Partial<ResourceFinding>): ResourceFinding =>
   ({ id: "js:unused:0a1b2c3d4e5f", kind: "js", url: `${SITE}/app.js`, bytes: 4808, savedBytes: 1000, title: "app.js: 40% unused", fix: [], estimate: true, ...over }) as unknown as ResourceFinding;
 
-describe("oneSavingPerFile: the SVG's compression line goes, the SVGO line stays (val3 radix-website 7)", () => {
-  it("drops the compression line of an SVG that has an SVGO line, and keeps other files' compression lines", () => {
-    const svg = f({ id: "svg:9f8e7d6c5b4a", kind: "svg", url: `${SITE}/dropdown-menu.svg`, bytes: 54407, savedBytes: 10308, title: "svg: SVGO" });
-    const comp = f({ id: "compression:1122334455aa", kind: "compression", url: `${SITE}/dropdown-menu.svg`, bytes: 54407, savedBytes: 39326, title: "sent uncompressed" });
-    const other = f({ id: "compression:1122334455aa", kind: "compression", url: `${SITE}/other.txt`, bytes: 9000, savedBytes: 5000, title: "sent uncompressed" });
-    expect(oneSavingPerFile([svg, comp, other])).toEqual([svg, other]);
+describe("oneSavingPerFile: the SVG's share leaves its compression group; the other files stay (val3 radix-website 7)", () => {
+  // The group as compression.ts builds it: one finding per host and type, summed over its files, with each file's figures in perFile.
+  const group = (files: { url: string; bytes: number; brotli: number; saved: number }[]): ResourceFinding => {
+    const bytes = files.reduce((sum, x) => sum + x.bytes, 0);
+    const saved = files.reduce((sum, x) => sum + x.saved, 0);
+    const brotli = files.reduce((sum, x) => sum + x.brotli, 0);
+    return f({
+      id: "compression:1122334455aa", kind: "compression", url: files[0].url, bytes, savedBytes: saved,
+      title: `${files.length} text/plain file(s) from example.test sent uncompressed: x, brotli would send y (saves ~z)`,
+      details: { host: "example.test", contentType: "text/plain", files: files.length, bytes, brotliBytes: brotli, urls: files.map((x) => x.url), perFile: files },
+    });
+  };
+  const svgFile = { url: `${SITE}/dropdown-menu.svg`, bytes: 54407, brotli: 15000, saved: 39326 };
+  const txtFile = { url: `${SITE}/data.txt`, bytes: 9000, brotli: 2000, saved: 7000 };
+
+  it("subtracts the SVG's bytes and saving from its group, and keeps the other file's saving", () => {
+    const svg = f({ id: "svg:9f8e7d6c5b4a", kind: "svg", url: svgFile.url, bytes: 54407, savedBytes: 10308, title: "svg: SVGO" });
+    const [kept, svgLine] = oneSavingPerFile([group([svgFile, txtFile]), svg]);
+    expect(svgLine).toEqual(svg);
+    expect(kept.savedBytes).toBe(7000);
+    expect(kept.bytes).toBe(9000);
+    expect(kept.details?.urls).toEqual([txtFile.url]);
+    expect(kept.url).toBe(txtFile.url);
+    expect(kept.title).toMatch(/^1 text\/plain file\(s\) from example\.test sent uncompressed: /);
+    expect(kept.title).toMatch(/\(saves ~7 KB\)$/);
   });
 
-  it("keeps the compression line of an SVG that has no SVGO line", () => {
-    const comp = f({ id: "compression:1122334455aa", kind: "compression", url: `${SITE}/logo.svg`, bytes: 9000, savedBytes: 5000, title: "sent uncompressed" });
-    expect(oneSavingPerFile([comp])).toEqual([comp]);
+  it("drops a group that is only the SVG", () => {
+    const svg = f({ id: "svg:9f8e7d6c5b4a", kind: "svg", url: svgFile.url, bytes: 54407, savedBytes: 10308, title: "svg: SVGO" });
+    expect(oneSavingPerFile([group([svgFile]), svg])).toEqual([svg]);
+  });
+
+  it("keeps a group whose files have no SVG line", () => {
+    const g = group([txtFile]);
+    expect(oneSavingPerFile([g])).toEqual([g]);
   });
 
   it("keeps both third-party script lines (the vendor remainder is not hidden by a larger file line)", () => {

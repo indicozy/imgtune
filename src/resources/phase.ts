@@ -15,6 +15,7 @@ import { completeFontFaces, fontFaceRulesOf, RESOURCE_BODY_MAX, type FontFaceRul
 import type { PageContextData } from "./capture.js";
 import { findingTier, LEAD_BYTES } from "./report.js";
 import { capClaimsPerFile } from "./claims.js";
+import { firstPartyTitle } from "./compression.js";
 import { DEV_SERVER_URL, devServerFindings } from "../js/findings.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceKind, ResourceRecord } from "./types.js";
 
@@ -42,12 +43,32 @@ export function labelFinding(finding: ResourceFinding, pageUrl: string, late = f
 
 /**
  * One saving per file where two resource lines claim the same bytes on different bases (val3 radix-website 7): an SVG's SVGO line
- * and its compression line. Only that file's share is removed from its compression group (the group is summed over files; see
- * compressionGroup), so the other files' saving stays.
+ * and its compression line. A compression finding is a group (per host and type, or per vendor) summed over its files, so the
+ * file's own share is subtracted from the group and the other files' saving stays. A group left with nothing is dropped.
  */
 export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[] {
   const svgUrls = new Set(findings.filter((f) => f.kind === "svg").map((f) => f.url));
-  return findings.filter((f) => !(f.kind === "compression" && svgUrls.has(f.url)));
+  if (svgUrls.size === 0) return findings;
+  const out: ResourceFinding[] = [];
+  for (const f of findings) {
+    const perFile = f.kind === "compression" ? (f.details?.perFile as { url: string; bytes: number; brotli: number; saved: number }[] | undefined) : undefined;
+    if (perFile === undefined || !perFile.some((p) => svgUrls.has(p.url))) {
+      out.push(f);
+      continue;
+    }
+    const kept = perFile.filter((p) => !svgUrls.has(p.url));
+    if (kept.length === 0) continue;
+    const bytes = kept.reduce((sum, p) => sum + p.bytes, 0);
+    const brotli = kept.reduce((sum, p) => sum + p.brotli, 0);
+    const saved = kept.reduce((sum, p) => sum + p.saved, 0);
+    if (saved <= 0) continue;
+    const details = { ...f.details, perFile: kept, bytes, brotliBytes: brotli, files: kept.length, urls: kept.map((p) => p.url) };
+    const title = f.details?.host !== undefined
+      ? firstPartyTitle({ count: kept.length, contentType: String(f.details.contentType), host: String(f.details.host), bytes, brotli, saved })
+      : f.title;
+    out.push({ ...f, url: kept[0].url, bytes, savedBytes: saved, title, details });
+  }
+  return out;
 }
 
 /** The order of a page's findings: by tier (see findingTier), then by bytes saved, then by id. */
