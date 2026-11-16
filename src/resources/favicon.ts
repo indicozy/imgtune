@@ -1,7 +1,8 @@
 // Favicons and apple-touch-icons. A favicon over FAVICON_BYTES, or an apple-touch-icon over APPLE_BYTES, is flagged. The
 // fix is a re-encode at the size the browser uses (32 px for a favicon, 180 px for apple-touch), and the saving is the
-// real size of that re-encode (sharp, PNG). An ICO is read through its largest PNG frame. Favicons are fetched once per
-// site, so every title says "per first visit".
+// real size of that re-encode (sharp, PNG). An ICO is read through its largest frame that can be decoded here: a PNG frame,
+// or an uncompressed BMP frame (8, 24 or 32 bit), decoded to pixels by decodeIcoBmp. Favicons are fetched once per site, so
+// every title says "per first visit".
 import sharp from "sharp";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceRecord } from "./types.js";
 import { cachedValue, digestOf } from "./cache.js";
@@ -13,6 +14,8 @@ export const ICON_READ_MAX = 1024 * 1024;
 const FAVICON_PX = 32;
 const APPLE_PX = 180;
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+/** The largest side of an ICO frame (the directory's byte for 256 is 0). */
+const ICO_MAX_PX = 256;
 
 const kb = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
 
@@ -24,46 +27,162 @@ export function roleOf(ctx: PageContext, url: string): "favicon" | "apple-touch"
   return undefined;
 }
 
-/** The largest PNG frame of an ICO file, or undefined when it has none (BMP-only icons are not decoded). */
-export function largestPngFrame(ico: Buffer): Buffer | undefined {
-  if (ico.length < 6 || ico.readUInt16LE(0) !== 0 || ico.readUInt16LE(2) !== 1) return undefined;
+/** Raw pixels: top-down RGBA, width x height x 4 bytes. */
+export interface RawFrame {
+  raw: Buffer;
+  width: number;
+  height: number;
+}
+
+/** An image the re-encode can read: an encoded file (a PNG, or the body itself), or the pixels of a decoded ICO frame. */
+export type Frame = { encoded: Buffer } | RawFrame;
+
+interface IcoEntry {
+  width: number;
+  height: number;
+  data: Buffer;
+}
+
+/** The frames of an ICO file that are in bounds: their directory size (0 is 256) and their bytes. */
+function icoEntriesOf(ico: Buffer): IcoEntry[] {
+  if (ico.length < 6 || ico.readUInt16LE(0) !== 0 || ico.readUInt16LE(2) !== 1) return [];
   const count = ico.readUInt16LE(4);
-  let best: { area: number; data: Buffer } | undefined;
+  const entries: IcoEntry[] = [];
   for (let i = 0; i < count; i++) {
     const at = 6 + i * 16;
     if (at + 16 > ico.length) break;
-    const w = ico[at] === 0 ? 256 : ico[at];
-    const h = ico[at + 1] === 0 ? 256 : ico[at + 1];
     const size = ico.readUInt32LE(at + 8);
     const offset = ico.readUInt32LE(at + 12);
     if (offset + size > ico.length || size < 8) continue;
-    const data = ico.subarray(offset, offset + size);
-    if (!data.subarray(0, 4).equals(PNG_MAGIC)) continue;
-    if (best === undefined || w * h > best.area) best = { area: w * h, data };
+    entries.push({
+      width: ico[at] === 0 ? ICO_MAX_PX : ico[at],
+      height: ico[at + 1] === 0 ? ICO_MAX_PX : ico[at + 1],
+      data: ico.subarray(offset, offset + size),
+    });
+  }
+  return entries;
+}
+
+/** The largest PNG frame of an ICO file, or undefined when it has none. */
+export function largestPngFrame(ico: Buffer): Buffer | undefined {
+  let best: IcoEntry | undefined;
+  for (const entry of icoEntriesOf(ico)) {
+    if (!entry.data.subarray(0, 4).equals(PNG_MAGIC)) continue;
+    if (best === undefined || entry.width * entry.height > best.width * best.height) best = entry;
   }
   return best?.data;
 }
 
-/** The image the browser decodes from an icon response: the PNG frame of an ICO, else the body itself. */
-function decodableOf(record: ResourceRecord, body: Buffer): Buffer | undefined {
+/**
+ * Decodes an uncompressed BMP frame of an ICO (8, 24 or 32 bit) to top-down RGBA. The frame has no file header: its height is
+ * twice the icon's (the colour rows, then a 1-bit AND mask where a set bit is transparent). A 32-bit frame whose alpha bytes
+ * are all 0 takes its transparency from the mask, as Windows does. Undefined for any other layout, or a frame that is short
+ * or malformed (a compressed or 4-bit frame is not decoded here).
+ */
+export function decodeIcoBmp(dib: Buffer, width: number, height: number): RawFrame | undefined {
+  if (width < 1 || height < 1 || width > ICO_MAX_PX || height > ICO_MAX_PX || dib.length < 40) return undefined;
+  const headerSize = dib.readUInt32LE(0);
+  if (headerSize < 40 || headerSize > 124 || headerSize > dib.length) return undefined;
+  const dibWidth = dib.readInt32LE(4);
+  const dibHeight = dib.readInt32LE(8);
+  const bpp = dib.readUInt16LE(14);
+  if (dib.readUInt16LE(12) !== 1 || dib.readUInt32LE(16) !== 0 || dibWidth !== width) return undefined;
+  const masked = dibHeight === height * 2;
+  if (!masked && dibHeight !== height) return undefined;
+  if (bpp !== 8 && bpp !== 24 && bpp !== 32) return undefined;
+  // biClrUsed (0 means every entry of the palette, 256 at 8 bit).
+  const palette = bpp === 8 ? dib.readUInt32LE(32) || 256 : 0;
+  if (palette > 256) return undefined;
+  const pixelsAt = headerSize + palette * 4;
+  const stride = Math.ceil((width * bpp) / 32) * 4;
+  const xorEnd = pixelsAt + stride * height;
+  if (xorEnd > dib.length) return undefined;
+  const maskStride = Math.ceil(width / 32) * 4;
+  const hasMask = masked && xorEnd + maskStride * height <= dib.length;
+
+  const rgba = Buffer.alloc(width * height * 4);
+  const transparent = new Uint8Array(width * height);
+  let anyAlpha = false;
+  for (let y = 0; y < height; y++) {
+    // The rows are stored bottom-up.
+    const row = pixelsAt + (height - 1 - y) * stride;
+    const maskRow = xorEnd + (height - 1 - y) * maskStride;
+    for (let x = 0; x < width; x++) {
+      const at = (y * width + x) * 4;
+      let b: number;
+      let g: number;
+      let r: number;
+      let alpha = 255;
+      if (bpp === 32) {
+        const p = row + x * 4;
+        [b, g, r, alpha] = [dib[p], dib[p + 1], dib[p + 2], dib[p + 3]];
+        if (alpha !== 0) anyAlpha = true;
+      } else if (bpp === 24) {
+        const p = row + x * 3;
+        [b, g, r] = [dib[p], dib[p + 1], dib[p + 2]];
+      } else {
+        const index = dib[row + x];
+        if (index >= palette) return undefined;
+        const c = headerSize + index * 4;
+        [b, g, r] = [dib[c], dib[c + 1], dib[c + 2]];
+      }
+      if (hasMask && (dib[maskRow + (x >> 3)] >> (7 - (x & 7))) & 1) transparent[y * width + x] = 1;
+      rgba[at] = r;
+      rgba[at + 1] = g;
+      rgba[at + 2] = b;
+      rgba[at + 3] = alpha;
+    }
+  }
+  // A 32-bit frame with no alpha at all: its transparency is the mask's (no mask: opaque).
+  if (bpp === 32 && !anyAlpha) {
+    for (let i = 0; i < width * height; i++) rgba[i * 4 + 3] = transparent[i] === 1 ? 0 : 255;
+  } else if (bpp !== 32) {
+    for (let i = 0; i < width * height; i++) rgba[i * 4 + 3] = transparent[i] === 1 ? 0 : 255;
+  }
+  return { raw: rgba, width, height };
+}
+
+/** The largest frame of an ICO that can be decoded here (a PNG frame, or a BMP frame decode accepts), or undefined. */
+export function decodableFrameOf(ico: Buffer): Frame | undefined {
+  let best: { area: number; frame: Frame } | undefined;
+  for (const entry of icoEntriesOf(ico)) {
+    const area = entry.width * entry.height;
+    if (best !== undefined && area <= best.area) continue;
+    const frame: Frame | undefined = entry.data.subarray(0, 4).equals(PNG_MAGIC)
+      ? { encoded: entry.data }
+      : decodeIcoBmp(entry.data, entry.width, entry.height);
+    if (frame !== undefined) best = { area, frame };
+  }
+  return best?.frame;
+}
+
+/** The image the browser decodes from an icon response: the decodable frame of an ICO, else the body itself. */
+function decodableOf(record: ResourceRecord, body: Buffer): Frame | undefined {
   const isIco = record.contentType === "image/x-icon" || record.contentType === "image/vnd.microsoft.icon" || body.subarray(0, 4).equals(Buffer.from([0, 0, 1, 0]));
-  if (!isIco) return body;
-  return largestPngFrame(body);
+  if (!isIco) return { encoded: body };
+  return decodableFrameOf(body);
 }
 
 interface Reencode {
   bytes: number;
   width: number;
   height: number;
+  sourceWidth: number;
+  sourceHeight: number;
 }
 
 /** The PNG of the icon at `px` square, and its width and height before (the source's size from the decoder). */
-async function reencode(image: Buffer, px: number): Promise<Reencode & { sourceWidth: number; sourceHeight: number }> {
-  const key = `favicon:png:${px}:${digestOf(image)}`;
+async function reencode(frame: Frame, px: number): Promise<Reencode> {
+  const isRaw = "raw" in frame;
+  const source = isRaw ? frame.raw : frame.encoded;
+  const key = `favicon:png:${px}:${digestOf(source)}:${isRaw ? `${frame.width}x${frame.height}` : "encoded"}`;
   return cachedValue(key, async () => {
-    const meta = await sharp(image).metadata();
-    const out = await sharp(image).resize(px, px, { fit: "cover" }).png({ compressionLevel: 9 }).toBuffer();
-    return { bytes: out.length, width: px, height: px, sourceWidth: meta.width ?? 0, sourceHeight: meta.height ?? 0 };
+    const dims = isRaw
+      ? { width: frame.width, height: frame.height }
+      : await sharp(frame.encoded).metadata().then((meta) => ({ width: meta.width ?? 0, height: meta.height ?? 0 }));
+    const input = isRaw ? sharp(frame.raw, { raw: { width: frame.width, height: frame.height, channels: 4 } }) : sharp(frame.encoded);
+    const out = await input.resize(px, px, { fit: "cover" }).png({ compressionLevel: 9 }).toBuffer();
+    return { bytes: out.length, width: px, height: px, sourceWidth: dims.width, sourceHeight: dims.height };
   });
 }
 
@@ -91,7 +210,7 @@ export const analyzer: ResourceAnalyzer = {
         const path = new URL(r.url).pathname;
         const isSvg = r.contentType === "image/svg+xml";
         const frame = isSvg ? undefined : decodableOf(r, r.body);
-        let measured: (Reencode & { sourceWidth: number; sourceHeight: number }) | undefined;
+        let measured: Reencode | undefined;
         if (frame !== undefined) {
           try {
             measured = await reencode(frame, px);
@@ -99,7 +218,7 @@ export const analyzer: ResourceAnalyzer = {
             measured = undefined;
           }
         }
-        const source = measured !== undefined && measured.sourceWidth > 0 ? `${measured.sourceWidth}x${measured.sourceHeight}` : "unreadable";
+        const source = measured !== undefined && measured.sourceWidth > 0 ? `${measured.sourceWidth}x${measured.sourceHeight}` : "not measured";
         const saved = measured === undefined ? 0 : Math.max(0, r.bytes - measured.bytes);
         const fix: string[] = [];
         if (isSvg) {
@@ -108,7 +227,7 @@ export const analyzer: ResourceAnalyzer = {
           fix.push(
             measured !== undefined
               ? `replace with a ${px}x${px} PNG (sharp resize ${px}, fit cover, PNG compression 9): ${kb(measured.bytes)} (from ${kb(r.bytes)})`
-              : `replace with a ${px}x${px} PNG: the file is not decodable here (an ICO with no PNG frame, or not an image)`,
+              : `replace with a ${px}x${px} PNG: not measured here (an ICO with no PNG frame and no 8, 24 or 32-bit BMP frame, or not an image)`,
           );
           if (role === "favicon") fix.push(`or an SVG favicon when the logo is vector: <link rel="icon" type="image/svg+xml" href="/icon.svg">`);
         }
