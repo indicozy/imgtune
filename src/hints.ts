@@ -115,7 +115,8 @@ export interface Hint {
   };
   format?: { current?: string; best?: string };
   /** `saved` = sizes + resize + quality (see ImageFix.bytes). `resize` is set only for a plain image with no srcset. */
-  bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number };
+  /** `notShown`: the bytes a loaded-but-not-shown element spends per view. Not a saving (the lazy or removal fix is not measured). */
+  bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
   /** The element is the page's largest contentful paint at some viewport (`lcpViewports`): sorted first (see lcp.ts). */
   lcp?: true;
   lcpViewports?: string[];
@@ -331,7 +332,11 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     }
     if (record.fix.format !== undefined || served !== undefined) hint.format = { current: served, best: record.fix.format };
     if (record.fix.vector !== undefined) hint.vector = { ...record.fix.vector, servedPerView: Math.round(perViewBytesOf(record)) };
-    if (record.hidden !== undefined) hint.hidden = record.hidden;
+    if (record.hidden !== undefined) {
+      hint.hidden = record.hidden;
+      // The loaded-but-not-shown bytes, kept out of `saved` and printed as "not in the saving": the JSON carries them too.
+      hint.bytes = { ...hint.bytes, notShown: record.hidden.perViewBytes };
+    }
     if (record.fix.animated !== undefined) {
       hint.animated = record.fix.animated;
       if (record.current.src !== undefined) hint.src = record.current.src;
@@ -525,9 +530,17 @@ export function hiddenLines(hidden: HiddenFix): string[] {
     );
   } else if (hidden.action === "lazy") {
     const what = hidden.hover === true ? "a hover swap" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
-    if (hidden.alreadyLazy === true) {
-      // loading="lazy" is already there: the browser still loads it because it is inside its lazy-load distance, so adding it again changes nothing.
-      lines.push(`   ${what} (${names(hidden.viewports)}): already lazy (loading="lazy") and still loaded, as it is within the browser's lazy-load distance of the viewport. Render it on activation (when the tab, details or hover opens), do not add lazy again.`);
+    // A carousel slide clipped sideways stays inside the vertical lazy band, which loading="lazy" does not defer (Chrome defers by
+    // distance on the vertical axis only). Its fix is to render the off-screen slides on demand.
+    const sideways = hidden.hover !== true && !hidden.inPanel;
+    if (hidden.alreadyLazy === true && sideways) {
+      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded: a slide clipped sideways sits in the vertical lazy band, which lazy does not defer. Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add lazy again.`);
+    } else if (hidden.alreadyLazy === true) {
+      // loading="lazy" is there and the browser still loads it: inside its distance of a viewport, or fetched by the component before it renders the img
+      // (Radix Avatar's new Image() preloads src, which no attribute on the rendered img can defer).
+      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded (within the browser's lazy-load distance, or a component that fetches the file before it renders the img, such as Radix Avatar's new Image(), which lazy on the rendered element cannot reach). Render it on activation (when the tab, details or hover opens); do not add lazy again.`);
+    } else if (sideways) {
+      lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy" only if the slide is outside the vertical lazy band (lazy does not defer a slide clipped sideways inside it); otherwise render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`);
     } else {
       lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy", or load it on demand (when the tab, details or hover opens).`);
     }

@@ -194,7 +194,9 @@ describe("buildImageRecords and the hints of a hidden image", () => {
     expect(fix?.action).toBe("lazy");
     expect(fix?.alreadyLazy).toBe(true);
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
-    expect(text).toMatch(/already lazy \(loading="lazy"\) and still loaded/);
+    // A slide clipped sideways: lazy does not defer it inside the vertical band, so the fix is to render the slides on demand (val3 item 3).
+    expect(text).toMatch(/already loading="lazy" and still loaded: a slide clipped sideways/);
+    expect(text).toMatch(/Render the off-screen slides on demand/);
     expect(text).not.toMatch(/add loading="lazy"/);
     const plain = hiddenFixCore(entries.map((e) => ({ ...e, lazy: false })), 2);
     expect(plain?.alreadyLazy).toBeUndefined();
@@ -222,6 +224,8 @@ describe("buildImageRecords and the hints of a hidden image", () => {
     const [hint] = hintsOf({ url: "https://example.test/", images: [record] } as never);
     expect(hint.hidden?.action).toBe("never-shown-on-load");
     expect(hint.bytes.saved).toBe(0);
+    // The loaded-but-not-shown bytes are in the JSON too, apart from the saving (val3 item 3: text and JSON agree).
+    expect(hint.bytes.notShown).toBe(10_000);
     expect(hint.sizes.proposed).toBeUndefined();
   });
 });
@@ -384,4 +388,26 @@ describe("scan of loaded-but-not-shown images", () => {
     expect(named(result.images, "opaImg")?.fix.bytes.saved).toBe(0);
     expect(named(result.images, "opaImg")?.fix.quality).toBeUndefined();
   }, 180_000);
+});
+
+describe("hiddenLines: a lazy hint says what lazy can and cannot defer (val3 item 3)", () => {
+  it("names the component that fetches the file before the img exists (Radix Avatar) as a limit, for a non-carousel element", () => {
+    const entries = [
+      { viewport: { name: "mobile", width: 390 }, bytes: 20_000, hidden: "display" as const, inPanel: true, hover: false, lazy: true },
+      { viewport: { name: "desktop", width: 1280 }, bytes: 20_000, hidden: "display" as const, inPanel: true, hover: false, lazy: true },
+    ];
+    const fix = hiddenFixCore(entries, 2);
+    expect(fix?.action).toBe("lazy");
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/Radix Avatar's new Image\(\)/);
+    expect(text).not.toMatch(/add loading="lazy"/);
+  });
+
+  it("gives a not-yet-lazy sideways slide the caveat that lazy works only outside the vertical band", () => {
+    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false }];
+    const fix = hiddenFixCore(entries, 1);
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/add loading="lazy" only if the slide is outside the vertical lazy band/);
+    expect(text).toMatch(/render the off-screen slides on demand/);
+  });
 });
