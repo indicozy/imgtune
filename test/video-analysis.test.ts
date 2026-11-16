@@ -292,7 +292,9 @@ describe("analysePage with animated and static GIFs (fake fetcher, no network)",
     const { value: page } = await withEstimates((store) => analysePage({ ...contextOf(), store }, [obs], pageBase()), 2);
 
     const poster = page.images?.find((r) => r.evidence.notes.some((n) => n.startsWith("poster of")));
-    expect(poster?.perViewport[0].neededPx).toBe(1170);
+    // The video box wants 1170 device px, but the poster file is 640 px and no larger file is offered: the need is capped at the
+    // file's width, as a srcset's need is (see baseline in remote.ts).
+    expect(poster?.perViewport[0].neededPx).toBe(640);
     expect(page.videos).toHaveLength(1);
     expect(page.videos?.[0].levers.posterMissing).toBeUndefined();
   }, 120_000);
