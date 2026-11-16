@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as wawoff2 from "wawoff2";
-import { analyzer } from "../src/resources/font.js";
+import { analyzer, isAstroFontApi } from "../src/resources/font.js";
 import { countRanges, detectFormat, inRanges, intersectRanges, mergeCodes, parseSfnt, toSfnt } from "../src/resources/sfnt.js";
 import type { PageContext, ResourceRecord } from "../src/resources/types.js";
 
@@ -120,6 +120,38 @@ describe("font analyzer: findings", () => {
     expect(f.fix.join("\n")).toContain("pyftsubset Synthetic-Sans-Regular.ttf --unicodes=U+0000-007F");
     expect(f.fix.join("\n")).toContain("--flavor=woff2");
     expect(f.fix.join("\n")).not.toContain("Cyrillic"); // the page has no Cyrillic text
+  });
+
+  it("a font from Astro's fonts API gets the formats setting, not a converter command", async () => {
+    const body = fixture("synthetic-sans-regular.ttf");
+    const url = "https://page.example.test/_astro/fonts/3f9a1c0d2b7e4a11.ttf";
+    const [f] = await analyzer.analyze([record(url, body)], ctx());
+    const fix = f.fix.join("\n");
+    expect(fix).toContain('set formats: ["woff2"]');
+    expect(fix).toContain("removes the ttf and woff sources");
+    expect(fix).toContain("Synthetic Sans");
+    expect(fix).not.toContain("woff2_compress");
+    expect(fix).not.toContain("Serve WOFF2 instead");
+    // The subset line is unchanged: it is a separate saving with its own command.
+    expect(fix).toContain("pyftsubset");
+  });
+
+  it("a font outside Astro's fonts API keeps the WOFF2 converter, with a way to get it", async () => {
+    const body = fixture("synthetic-sans-regular.ttf");
+    const url = "https://page.example.test/fonts/Synthetic-Sans-Regular.ttf";
+    const [f] = await analyzer.analyze([record(url, body)], ctx());
+    const fix = f.fix.join("\n");
+    expect(fix).toContain("`woff2_compress Synthetic-Sans-Regular.ttf`");
+    expect(fix).toContain("google/woff2");
+    expect(fix).not.toContain("formats:");
+  });
+
+  it("recognises the Astro fonts API by its served path only", () => {
+    expect(isAstroFontApi("https://site.example/_astro/fonts/abc.woff2")).toBe(true);
+    expect(isAstroFontApi("https://site.example/_astro/fonts/abc.woff2?v=1")).toBe(true);
+    expect(isAstroFontApi("https://site.example/_astro/Inter.abc.woff2")).toBe(false);
+    expect(isAstroFontApi("https://site.example/fonts/_astro/fonts/abc.woff2")).toBe(false);
+    expect(isAstroFontApi("not a url")).toBe(false);
   });
 
   it("the subset keeps the scripts the page text uses (Cyrillic here)", async () => {
