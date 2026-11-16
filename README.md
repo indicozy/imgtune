@@ -169,11 +169,11 @@ The LCP findings save no bytes and sort first. See [the Loading guide](https://i
 ## JavaScript and CSS
 
 `scan` reads Chromium's JavaScript and CSS coverage at every viewport and after the scroll, and reports the bytes a page
-downloads and never uses: unused code per file (30% or more unused), modules that never run on any page of a route type,
+downloads and never uses: unused code per file (30% or more unused), modules that did not run during load on any page of a route type,
 duplicate packages, legacy polyfills, unminified files (at least 5 KB and 20% smaller, an estimate), and third-party vendors
 (one line each, with bytes per view). The module names come from the build's source maps, and an `audit` or `check` run
 with a project root gives the `file:line` of the import. Coverage counts code that runs on load or on a scan's scroll
-only, so a module is called "never runs" only with that caveat in the hint. See
+only, so a module is called "did not run during load" only with that caveat in the hint. See
 [the JavaScript and CSS guide](https://indicozy.github.io/imgtune/guide/javascript-and-css). The render-blocking CSS check is
 not in 0.4.
 
@@ -258,7 +258,7 @@ self-hosted `<video>` elements with a plain file source. Static GIFs get the nor
   relative bar catches the loss the encode adds, not what the format can never reproduce, such as GIF dither.
 - **Budget and widths.** Encodes run on the heaviest animated assets first, at most `--media-budget` per run (default 20)
   and within `--media-time` seconds (default 600). Each asset has a cap of 180 seconds. A search that a limit cuts short gives
-  no quality result: the asset keeps its cheap hints and is marked "time limit", never a partial best. Assets over the budget keep their cheap hints and are marked "over
+  no quality result: the asset keeps its cheap hints and is marked "time limit reached", never a partial best. Assets over the budget keep their cheap hints and are marked "over
   --media-budget". A video is served at most `--max-video-widths` widths (default 2): each viewport gets the smallest
   kept width that covers its display width times its device pixel ratio. `audit` reports the bytes at one, two and three
   widths instead, and the agent chooses. `--no-quality` and `--survey` make no encodes.

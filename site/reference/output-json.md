@@ -381,7 +381,7 @@ Each has `id`, `kind`, `url`, `bytes` (the transfer bytes of the file, per view)
 | `details` field | in | meaning |
 | --- | --- | --- |
 | `unusedShare`, `totalBytes`, `usedBytes` | file (`js:` or `css:` with the file hash) | the unused share of the file on the page, its size and its used size, in code units |
-| `module`, `package`, `version`, `routeType`, `routePages` | never runs | the source module (`src/...` or `pkg:<name>`), its package and version, the route type, and the pages of that route type |
+| `module`, `package`, `version`, `routeType`, `routePages` | did not run during load | the source module (`src/...` or `pkg:<name>`), its package and version, the route type, and the pages of that route type |
 | `kind`, `module`, `chunks`, `copies` | duplicates | `versions` (one package at two or more versions) or `chunks` (one module in two or more chunks) |
 | `polyfill`, `module` | polyfill | the polyfill's name, and its module when it is a module (absent for a whole file) |
 | `sourceBytes`, `minifiedBytes` | minify | the file's size and the estimated minified size (the saving is an estimate) |
@@ -389,7 +389,7 @@ Each has `id`, `kind`, `url`, `bytes` (the transfer bytes of the file, per view)
 | `pages`, `usedShare` | unused everywhere | the pages the file or vendor loads on (all of them), and its used share |
 | `thirdParty` | any | `true` when the file is on another registrable domain than the page (the title says "ask the vendor") |
 
-A never-runs finding gets `locator: { file, line }` in an `audit` or `check` run with a project root: the first static import of
+A did-not-run-during-load finding gets `locator: { file, line }` in an `audit` or `check` run with a project root: the first static import of
 the module, or of the package, in the project. Other runs leave it out. The JSON has every JS and CSS finding of a page; the
 text output shows the 10 heaviest.
 

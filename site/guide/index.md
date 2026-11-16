@@ -17,7 +17,7 @@ loop, scanning many pages, repo images, CI, how the numbers are made, and each t
 - [Audio](/guide/audio): Opus re-encodes and lazy loading.
 - [Favicons](/guide/favicons): favicons and apple-touch-icons over their size.
 - [Loading](/guide/loading): the LCP image's laziness and priority, video preloads, unused preloads and embed scripts with no embed.
-- [JavaScript and CSS](/guide/javascript-and-css): unused code per file and per module, never-run modules, duplicates, polyfills, unminified files and third-party vendors.
+- [JavaScript and CSS](/guide/javascript-and-css): unused code per file and per module, modules that did not run during load, duplicates, polyfills, unminified files and third-party vendors.
 - [Resources](/guide/resources): the overview of the non-image checks, their labels, the budget and the flags.
 
 ## The guides

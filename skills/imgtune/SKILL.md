@@ -11,7 +11,7 @@ format) with two byte numbers. Run `npx imgtune --help`, or `<command> --help` f
 ## When to use
 
 The user asks to cut image weight or improve LCP; Lighthouse flags images as oversized, badly encoded or old-format; or
-pages are heavy and the images are most of the bytes. It also covers video, hidden downloads, fonts, compression, 3D, audio, Lottie, SVG and favicons (below). It reports JavaScript and CSS weight (unused code, duplicates, polyfills, vendors), but it does not edit JavaScript or CSS: those findings go in the report for the user. Do not use it on sites the user
+pages are heavy and the images are most of the bytes. It also covers video, hidden downloads, fonts, compression, 3D, audio, Lottie, SVG and favicons (below). It also reports JavaScript and CSS weight (unused code, duplicates, polyfills, vendors), with a fix line for each. Do not use it on sites the user
 does not own or run, unless they say they are authorised.
 
 ## Other page weight
