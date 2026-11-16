@@ -72,6 +72,8 @@ to read" list built from the run.
 - `--base-url <url>`: scan the same pages on this origin, for the base.
 - `--max-pages <N>`: the most pages picked (1 to 500, default 30). The pages over it are listed as capped.
 - `--fail-on-added <KB>`: exit 3 when the added and grew bytes per view, summed over the pages, are over this value.
+- `--fail-over <pct>`: exit 3 when a deep page's `exact + est.` share is above this percentage, as in `scan`. The survey is not
+  gated. It combines with `--fail-on-added`, and either gate exits 3 on a run that otherwise succeeded.
 - `--diff-ignore <glob,...>`: more paths to ignore, on top of the defaults (tests, stories, docs outside routes, `.github/`,
   `*.d.ts`, nested lockfiles).
 - `--index <file|auto>`: the dev-server index the pick reads (default `auto`). `auto` takes the index of the base commit (the

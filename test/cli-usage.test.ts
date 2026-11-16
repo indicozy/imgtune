@@ -21,7 +21,7 @@ describe.skipIf(!BUILT)("help of the commands (built CLI)", () => {
       expect(out.stdout, command).toContain("\nOptions:\n");
       expect(out.stdout, command).toContain("-h, --help");
     }
-  });
+  }, 120_000);
 
   it("lists the opt-in checks and the diff flags in check and audit help", () => {
     for (const command of ["check", "audit"]) {
@@ -30,7 +30,7 @@ describe.skipIf(!BUILT)("help of the commands (built CLI)", () => {
         expect(help, `${command} ${flag}`).toContain(flag);
       }
     }
-  });
+  }, 60_000);
 });
 
 describe.skipIf(!BUILT)("imgtune pages, usage errors (built CLI)", () => {

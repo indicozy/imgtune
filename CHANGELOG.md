@@ -131,7 +131,9 @@
   `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
 - **New flags for the diff check** (`check` and `audit`): `--since <ref>`, `--changed-files <file|->`, `--base-scan <dir>`,
   `--base-url <url>`, `--index <file|auto>` (a bare `--index` on a full run writes the index), `--max-pages <N>` (default 30),
-  `--fail-on-added <KB>` (exit 3) and `--diff-ignore <glob,...>`. `imgtune check --help` and `imgtune audit --help` list them.
+  `--fail-on-added <KB>` (exit 3), `--fail-over <pct>` (exit 3 when a deep page's exact + est. share is above the percentage,
+  as in `scan`; it combines with `--fail-on-added`) and `--diff-ignore <glob,...>`. `imgtune check --help` and
+  `imgtune audit --help` list them.
 - **Audio and vector tracing are now opt-in** via `--checks <list>` (`scan`, `check`, `audit`, `run`; the action's input
   `checks`): `audio`, `vector` or `all`. To keep the 0.3 numbers for both, pass `--checks all`, and in CI set `checks: all`.
   An unknown name is an error.

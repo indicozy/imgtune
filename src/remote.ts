@@ -583,7 +583,7 @@ function parseUrl(text: string): string {
   return url.toString();
 }
 
-function parseFailOver(text: string): number {
+export function parseFailOver(text: string): number {
   const value = Number(text);
   if (!/^\d+(\.\d+)?$/.test(text) || value > 100) throw new Error(`--fail-over needs a percentage from 0 to 100, not ${safeText(text)}`);
   return value;

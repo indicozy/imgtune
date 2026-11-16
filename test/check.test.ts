@@ -6,7 +6,29 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_DEEP } from "../src/run.js";
-import { parseCheckArgs, resolveCheckUrls } from "../src/check.js";
+import { gateExitCode, parseCheckArgs, resolveCheckUrls } from "../src/check.js";
+
+describe("--fail-over of check and audit", () => {
+  it("reads the page share as a percentage, unset by default, and refuses a bad value", () => {
+    expect(parseCheckArgs(["https://shop.example", "--fail-over", "2.5"]).failOver).toBe(2.5);
+    expect(parseCheckArgs(["https://shop.example"]).failOver).toBeUndefined();
+    expect(() => parseCheckArgs(["https://shop.example", "--fail-over", "150"])).toThrow(/--fail-over needs a percentage/);
+  });
+
+  it("needs no change source, so it combines with --fail-on-added in a diff run", () => {
+    const args = parseCheckArgs(["--urls-from", "urls.txt", "--changed-files", "changed.txt", "--fail-on-added", "5", "--fail-over", "10"]);
+    expect(args.failOver).toBe(10);
+    expect(args.diff?.failOnAdded).toBe(5);
+  });
+
+  it("exits 3 when either gate trips on a run that otherwise succeeded, and keeps any other exit code", () => {
+    expect(gateExitCode(0, { addedOver: false, overBudget: 0 })).toBe(0);
+    expect(gateExitCode(0, { addedOver: false, overBudget: 2 })).toBe(3);
+    expect(gateExitCode(0, { addedOver: true, overBudget: 0 })).toBe(3);
+    expect(gateExitCode(1, { addedOver: true, overBudget: 2 })).toBe(1);
+    expect(gateExitCode(4, { addedOver: false, overBudget: 1 })).toBe(4);
+  });
+});
 
 describe("parseCheckArgs", () => {
   it("takes one site, sitemap or page URL, with the defaults", () => {

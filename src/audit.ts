@@ -410,6 +410,7 @@ export async function auditCommand(argv: string[], cwd: string, log: (message: s
     routeFiles,
     diff,
     failOnAdded: args.flags.diff?.failOnAdded,
+    failOver: args.flags.failOver,
   });
   return { output: finished.output, exitCode: finished.exitCode };
 }

@@ -257,6 +257,8 @@ Options:
   --base-url <url>                diff check: scan the same pages on this base origin, for the base
   --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
   --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
+  --fail-over <pct>               exit 3 when a deep page's exact + est. share is above this percentage (default: never)
+  --markdown <file>               write the PR-comment Markdown summary of the run (the diff's, or the report's)
   --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
   -h, --help                      show this help
 `;
@@ -306,6 +308,8 @@ Options:
   --base-url <url>                diff check: scan the same pages on this base origin, for the base
   --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
   --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
+  --fail-over <pct>               exit 3 when a deep page's exact + est. share is above this percentage (default: never)
+  --markdown <file>               write the PR-comment Markdown summary of the run (the diff's, or the report's)
   --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
   -h, --help                      show this help
 `;

@@ -282,7 +282,7 @@ See [the Fonts guide](https://indicozy.github.io/imgtune/guide/fonts).
 
 | command | what it does |
 | --- | --- |
-| `imgtune check <origin \| sitemap-url \| page-url>` | the production check, in a browser only: surveys the URLs, deep-scans the heaviest page of each route type, writes `report.md` and `run.json` to `--out` (default `.imgtune/check/<timestamp>`); `--urls-from <file\|sitemap>` instead of the URL; `--sample-per-pattern` (default 3), `--deep` (default 20), `--route-map`; `--checks audio,vector` (the opt-in checks); the diff check with `--since` or `--changed-files`, `--base-scan`, `--base-url`, `--index`, `--max-pages`, `--fail-on-added`, `--diff-ignore` |
+| `imgtune check <origin \| sitemap-url \| page-url>` | the production check, in a browser only: surveys the URLs, deep-scans the heaviest page of each route type, writes `report.md` and `run.json` to `--out` (default `.imgtune/check/<timestamp>`); `--urls-from <file\|sitemap>` instead of the URL; `--sample-per-pattern` (default 3), `--deep` (default 20), `--route-map`; `--checks audio,vector` (the opt-in checks); `--fail-over <pct>` (exit 3 above a budget); the diff check with `--since` or `--changed-files`, `--base-scan`, `--base-url`, `--index`, `--max-pages`, `--fail-on-added`, `--diff-ignore` |
 | `imgtune audit --app <dir> --prod <origin> [--dev <origin>]` | the deep mode for a Next.js app: the check, plus the route files and `images.qualities` from `next.config`; with `--dev`, the `file:line` of each located fix; `--urls-from <file\|sitemap>`, `--max-locales` (default 3, how many values of a dynamic first segment the crawl expands) |
 | `imgtune run <url> [<url> ...] \| --urls-from <file\|sitemap>` | the whole flow in one command: survey, deep scan, locate (`--dev`), hints, and one run directory with a summary |
 | `imgtune scan <url> [<url> ...]` | measures live pages, one JSON file per page in `--out` (default `.imgtune/scan`); `--urls-from`, `--max-qualities <N>` (1 to 4, default 2), `--checks audio,vector` (the opt-in checks, or `all`) |
@@ -320,7 +320,8 @@ npx imgtune check https://preview.your-site.example --since origin/main --base-s
 The base is an earlier `check` or `audit` folder (`--base-scan`), or the same pages on another origin (`--base-url`).
 The report leads with one line, "This change: +X KB per view on N pages (added A, grew G), fixed F KB", then the added and
 grew findings with their hints. `--max-pages` (default 30) caps the pages, and `--fail-on-added <KB>` exits 3 when the added
-and grew bytes are over the value. `imgtune hints --diff <run dir>` prints the hints of the change for an agent.
+and grew bytes are over the value. `--fail-over <pct>` also exits 3, as in `scan`, when a deep page's `exact + est.` share is
+above the percentage; the two gates can be combined. `imgtune hints --diff <run dir>` prints the hints of the change for an agent.
 
 Pages come from the import graph, the route files and their layouts, the `public/` files they load, and a dev-server index
 (`imgtune index`, run against `next dev`, `astro dev` or `vite`). A change to a shared file (a lockfile, a framework config,
