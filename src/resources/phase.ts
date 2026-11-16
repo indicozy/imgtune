@@ -15,6 +15,7 @@ import { completeFontFaces, fontFaceRulesOf, RESOURCE_BODY_MAX, type FontFaceRul
 import type { PageContextData } from "./capture.js";
 import { findingTier, LEAD_BYTES } from "./report.js";
 import { capClaimsPerFile } from "./claims.js";
+import { DEV_SERVER_URL } from "../js/findings.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceKind, ResourceRecord } from "./types.js";
 
 /** The kinds that are weak for their cost: a small saving is a lead, not a headline (the spec: svg minify, lottie, favicon). */
@@ -44,9 +45,6 @@ export function labelFinding(finding: ResourceFinding, pageUrl: string, late = f
  * a third-party script with a vendor line and a file line (both "third-party (ask the vendor)") keeps the larger saving; an SVG
  * with an SVGO line keeps that line and drops the compression line on the same bytes (its brotli basis is the same file).
  */
-/** The URLs a dev server serves (Vite and Astro dev): its client, its module ids and its file system, and a content-hash query. */
-export const DEV_SERVER_URL = /\/@vite\/client|\/@id\/|\/@fs\/|\/node_modules\/\.vite\/|[?&]v=[0-9a-f]{6,}/;
-
 /** The file of a URL without its `v` query (Vite's ?v=<hash>, which names one module twice). */
 const withoutViQuery = (url: string): string => url.replace(/([?&])v=[0-9a-f]{6,}(&|$)/, (_m, sep: string, end: string) => (end === "&" ? sep : "")).replace(/\?$/, "");
 

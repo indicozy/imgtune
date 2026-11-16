@@ -57,8 +57,11 @@ export interface PageJsCss {
   devServer?: boolean;
 }
 
-/** A script URL only a dev server serves: the Vite client, React Refresh, the Next dev HMR and overlay. */
-export const DEV_SERVER_URL = /\/@vite\/client|\/@react-refresh|\/_next\/webpack-hmr|__nextjs_original-stack-frame|\/_next\/static\/development\//;
+/**
+ * A URL only a dev server serves: the Vite client, Vite's module ids (/@id/), file system (/@fs/) and dependency cache, React
+ * Refresh, the Next dev HMR and overlay. A content-hash query (?v=) is NOT here: production CDNs (Shopify) use it too.
+ */
+export const DEV_SERVER_URL = /\/@vite\/client|\/@id\/|\/@fs\/|\/node_modules\/\.vite\/|\/@react-refresh|\/_next\/webpack-hmr|__nextjs_original-stack-frame|\/_next\/static\/development\//;
 /** A module path that is build or tooling code (the dev runtimes, HMR clients, the bundler runtimes): not shipped for the user. */
 export const BUILD_CODE_MODULE = /react-refresh|webpack-hmr|@vite\/client|webpack\/runtime|__webpack_require__|turbopack|__nextjs|next\/dist\/client\/dev|dev-overlay|react-dev-overlay/i;
 export const DEV_BUILD_NOTE = "dev-server build code not judged; scan a production build";
