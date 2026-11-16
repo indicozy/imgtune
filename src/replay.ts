@@ -2,7 +2,7 @@
 // page from the HAR that scripts/record-sites.mjs recorded for it (one per URL and viewport), so reruns need no network.
 // A request the HAR does not hold is aborted. Unset, nothing changes.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** The file-name key of a page URL. */
@@ -92,3 +92,69 @@ export const REPLAY_RANDOM_SCRIPT = `(() => {
     // No Web Crypto in the page: Math.random is still seeded.
   }
 })();`;
+
+/** One recorded URL: its complete body (a 200 entry), or only the length a partial (206) entry states. */
+export interface RecordedBody {
+  body?: Buffer;
+  length?: number;
+}
+
+/**
+ * The bodies of every HAR file in a replay folder, by URL (see IMGTUNE_REPLAY_HAR). A complete 200 body is kept; a 206 entry
+ * (a browser's range read, as a recorded video is) gives only the full length from its Content-Range. A replayed scan reads
+ * its media and images from here and never from the network: a URL the recording does not hold has no body.
+ */
+export function recordedBodiesOf(dir: string): Map<string, RecordedBody> {
+  const out = new Map<string, RecordedBody>();
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith(".har")).sort();
+  } catch {
+    return out;
+  }
+  for (const name of names) {
+    let har: {
+      log?: { entries?: { request?: { url?: string }; response?: { status?: number; headers?: { name: string; value: string }[]; content?: { text?: string; encoding?: string } } }[] };
+    };
+    try {
+      har = JSON.parse(readFileSync(join(dir, name), "utf8"));
+    } catch {
+      continue;
+    }
+    for (const entry of har.log?.entries ?? []) {
+      const url = entry.request?.url;
+      const response = entry.response;
+      if (url === undefined || response === undefined) continue;
+      if (response.status === 200 && typeof response.content?.text === "string") {
+        const text = response.content.text;
+        const body = response.content.encoding === "base64" ? Buffer.from(text, "base64") : Buffer.from(text, "utf8");
+        out.set(url, { body, length: body.length });
+      } else if (response.status === 206) {
+        const range = (response.headers ?? []).find((h) => h.name.toLowerCase() === "content-range")?.value ?? "";
+        const total = /\/(\d+)\s*$/.exec(range)?.[1];
+        if (total !== undefined && !out.has(url)) out.set(url, { length: Number(total) });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The fetcher of a replayed scan: every body comes from the recorded bodies, never the network. A URL without a complete
+ * recorded body is undefined (the same answer as a failed fetch), and the request is not sent.
+ */
+export function replayFetcher<F extends { get(url: string, opts?: { maxBytes?: number }): Promise<Buffer | undefined>; getPage(url: string, opts?: { maxBytes?: number }): Promise<{ body: Buffer; finalUrl: string } | undefined>; hostIsBlocked(url: string, allowPrivate?: boolean): Promise<boolean> | boolean }>(bodies: Map<string, RecordedBody>, base: F): F {
+  const bodyOf = (url: string, maxBytes?: number): Buffer | undefined => {
+    const body = bodies.get(url)?.body;
+    if (body === undefined || (maxBytes !== undefined && body.length > maxBytes)) return undefined;
+    return body;
+  };
+  return {
+    ...base,
+    get: async (url: string, opts?: { maxBytes?: number }) => bodyOf(url, opts?.maxBytes),
+    getPage: async (url: string, opts?: { maxBytes?: number }) => {
+      const body = bodyOf(url, opts?.maxBytes);
+      return body === undefined ? undefined : { body, finalUrl: url };
+    },
+  } as F;
+}

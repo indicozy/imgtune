@@ -79,7 +79,8 @@ import {
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
-import { replayActive, replayHarPath, REPLAY_RANDOM_SCRIPT, transferSizesOfHar } from "./replay.js";
+import type { RangeInfo } from "./media-encode.js";
+import { recordedBodiesOf, replayActive, replayFetcher, replayHarPath, REPLAY_RANDOM_SCRIPT, transferSizesOfHar, type RecordedBody } from "./replay.js";
 import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
@@ -4670,7 +4671,10 @@ async function withBrowser<T>(
     const userAgent = await (await probe.newPage()).evaluate(() => navigator.userAgent);
     await probe.close();
     const resolver = opts.resolver ?? systemResolver;
-    const fetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
+    const liveFetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
+    // Under replay every body (a srcset candidate, a media file, a vector input) comes from the recorded HARs, never the network.
+    const recorded = recordedBodies();
+    const fetcher = recorded !== undefined ? replayFetcher(recorded, liveFetcher) : liveFetcher;
     // The result cache (see result-cache.ts): under the scan's folder, bounded, and off with --no-cache.
     const cache = opts.cache === false ? undefined : new ResultCache(opts.cacheDir ?? join(opts.cwd, CACHE_DIR));
     await cache?.trim();
@@ -4785,15 +4789,35 @@ async function runMediaFor(assets: MediaAsset[], run: PageRun, opts: ScanOptions
  * whatever the settings (a click-to-play video's per-play bytes need it, and no ffmpeg); the budget ranks the videos by
  * that length. A survey or a scan with quality off encodes nothing, and each asset says so. Never throws.
  */
+let recordedCache: { dir: string; bodies: Map<string, RecordedBody> } | undefined;
+/** The recorded bodies of the replay folder (IMGTUNE_REPLAY_HAR), read once per folder; undefined when replay is off. */
+function recordedBodies(): Map<string, RecordedBody> | undefined {
+  const dir = process.env.IMGTUNE_REPLAY_HAR;
+  if (dir === undefined || dir === "") return undefined;
+  if (recordedCache?.dir !== dir) recordedCache = { dir, bodies: recordedBodiesOf(dir) };
+  return recordedCache.bodies;
+}
+
 async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptions, urls: string[]): Promise<MediaResults> {
   if (assets.length === 0) return { byKey: new Map() };
   const allowPrivate = urls.length > 0 && urls.every((url) => isLocalTarget(url));
   let proxy: EgressProxy | undefined;
   // Declared outside the try: a media error after the probe keeps the lengths, so a click-to-play video's per-play bytes stay.
   let lengths = new Map<string, number>();
+  // Under replay the length of a video is its recorded one, and no request goes out (no egress proxy, no Range probe).
+  const recorded = recordedBodies();
+  const replayRange = recorded === undefined ? undefined : async (url: string): Promise<RangeInfo> => {
+    const length = recorded.get(url)?.length;
+    return length !== undefined ? { range: false, length } : { range: false };
+  };
   try {
     const videoUrls = assets.filter((asset) => asset.kind === "video").map((asset) => asset.url);
-    if (videoUrls.length > 0) {
+    if (recorded !== undefined) {
+      for (const url of videoUrls) {
+        const length = recorded.get(url)?.length;
+        if (length !== undefined) lengths.set(url, length);
+      }
+    } else if (videoUrls.length > 0) {
       proxy = await startEgressProxy({ resolver: run.resolver, allowPrivate, connectAddress: run.connectAddress });
       lengths = await probeLengths(
         assets.filter((asset) => asset.kind === "video").map((asset) => ({ url: asset.url, page: asset.page })),
@@ -4829,6 +4853,7 @@ async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptio
       {
         fetch: (url, maxBytes, hop) =>
           run.fetcher.get(url, { maxBytes: maxBytes ?? MAX_IMAGE_BYTES, allowPrivate, allowHop: hop?.allowHop, allowHopKey: hop?.page }),
+        ...(replayRange !== undefined ? { hasRange: replayRange } : {}),
       },
     );
     return { ...encoded, byKey: new Map([...encoded.byKey, ...skippedMedia(neverShown, NEVER_SHOWN).byKey]), lengths };
