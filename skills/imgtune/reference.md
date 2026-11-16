@@ -235,7 +235,7 @@ Use it only when the user asks. It is opt-in and it speeds up only the SSIMULACR
 - Output begins `scored on GPU; may differ slightly from CPU`. Each page's JSON has `scorer`. Any `--gpu` warning on stderr
   means the run fell back to the CPU for some or all scores: report that.
 - A `scan --recheck` whose scorer differs from the scan's prints a warning. Do not compare those numbers as a before and after.
-- The measured gain is in scoring only: a timed nextjs.org scan went from 110 s to 89 s, where scoring was 19 s of the 110 s. Pages with little scoring gain little.
+- The measured gain is in scoring only: a timed scan of a Next.js docs site went from 110 s to 89 s, where scoring was 19 s of the 110 s. Pages with little scoring gain little.
 
 ## Verify checklist
 
