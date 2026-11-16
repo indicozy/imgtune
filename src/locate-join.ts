@@ -201,7 +201,8 @@ export function joinUrl(url: string, pageUrl: string): string {
 }
 
 /** The image extensions an Astro build names its assets with (the ones a locate joins). */
-const ASTRO_BUILT_IMAGE = /^\/_astro\/(.+?)\.[A-Za-z0-9]+(?:_[A-Za-z0-9]+)?\.(?:avif|webp|png|jpe?g|gif|svg)$/i;
+// The hashes are base64url: they may hold "-" and "_" (an 8-character hash, then an optional second part after "_").
+const ASTRO_BUILT_IMAGE = /^\/_astro\/(.+?)\.[A-Za-z0-9_-]{8}(?:_[A-Za-z0-9_-]+)?\.(?:avif|webp|png|jpe?g|gif|svg)$/i;
 
 /**
  * The join key of an Astro image, by its source file's base name, or undefined for any other URL. The dev server serves an image

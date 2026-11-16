@@ -108,6 +108,10 @@ describe("Astro images: the dev /_image/ URL joins the built /_astro/ name", () 
   it("maps a built /_astro/ image to the same base name, with one hash or two", () => {
     expect(astroImageKey("https://shop.example/_astro/rachelnabors.DomMquzz_ZCSEAq.webp", PAGE)).toBe("astro-image:rachelnabors");
     expect(astroImageKey("https://shop.example/_astro/hero.photo.abc12345.png", PAGE)).toBe("astro-image:hero.photo");
+    // base64url hashes: "-" in the first hash, "__" and "_" in the second (real starlight names).
+    expect(astroImageKey("https://shop.example/_astro/RmeetsH.MA7hy-4v_EpbEK.webp", PAGE)).toBe("astro-image:RmeetsH");
+    expect(astroImageKey("https://shop.example/_astro/sulco.VG__aNRa_Z2lqAxS.webp", PAGE)).toBe("astro-image:sulco");
+    expect(astroImageKey("https://shop.example/_astro/my-hero.a-b_cd-e_12_xy-z.jpg", PAGE)).toBe("astro-image:my-hero");
   });
 
   it("leaves every other URL to the URL pattern (no Astro key)", () => {
