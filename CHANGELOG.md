@@ -242,6 +242,7 @@
 - A preload used at some viewports saves its bytes only at the viewports that do not use it, averaged over the page's viewports (excalidraw's Assistant-SemiBold preload, used at 2 of 6 viewports, saved all 20 KB per view; it saves 4/6 of that, about 13.5 KB).
 - A font family with several static faces is labelled as the family. Its row's URL names the family (the files' origin with the family as the fragment), not its first file: excalidraw's row was labelled `Assistant-Bold.woff2` while its 81 KB bytes summed four faces.
 - A dev server's resource findings no longer carry minify or compression savings: the page is served unminified and uncompressed, so its "not minified, saves ~995 KB/view" was not a production saving (astro-bloomfolio 3). A dev page is recognised by its URLs (Vite's `/@vite/client`, `/@id/`, `/@fs/`, `node_modules/.vite`, a `?v=<hash>` query). A module named twice by `?v=` keeps one line.
+- The minify estimate says what it measures. The title gives the share as whitespace and comments of the source, a floor: a real minifier also shortens names and drops dead code, so it saves more (tldraw's chunks measured 43% and 53% against 23% and 29% estimated). The KB figure applies the share to the bytes the unused line leaves, and the line says so. The numbers are unchanged; the wording no longer reads as a measured minify saving.
 
 ## 0.3.0 (2026-11-15)
 
