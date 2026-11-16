@@ -6,6 +6,32 @@ import type { ResourceFinding } from "./types.js";
 export const RESOURCE_TEXT_ROWS = 8;
 
 const kb = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
+const kb1 = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
+
+/**
+ * A favicon (or apple-touch icon) is fetched once per site, on a first visit: its bytes and its saving are per first visit,
+ * not per view. It is counted apart from the per-view savings, and its unit is never "/view".
+ */
+export const isOncePerSite = (finding: ResourceFinding): boolean => finding.kind === "favicon";
+
+/**
+ * The findings of a site with each favicon once: a favicon is fetched once per site, so the same URL on several pages is one
+ * finding (the first one listed). Other findings are kept as they are.
+ */
+export function dedupeOncePerSite(findings: ResourceFinding[]): ResourceFinding[] {
+  const seen = new Set<string>();
+  return findings.filter((f) => {
+    if (!isOncePerSite(f)) return true;
+    if (seen.has(f.url)) return false;
+    seen.add(f.url);
+    return true;
+  });
+}
+
+/** A finding's saving as the text says it: "saves 14.7 KB per first visit" (once per site) or "saves 14 KB/view". */
+export function savingOf(finding: ResourceFinding): string {
+  return isOncePerSite(finding) ? `saves ${kb1(finding.savedBytes)} per first visit` : `saves ${kb(finding.savedBytes)}/view`;
+}
 
 /** A finding's saving smaller than this, for a kind that is weak for its cost, is a lead (see labelFinding in phase.ts). */
 export const LEAD_BYTES = 5 * 1024;
@@ -34,9 +60,15 @@ export function resourceTotalsLine(findings: ResourceFinding[]): string | undefi
   const informational = of(3).length;
   const sumOf = (list: ResourceFinding[]): number => list.reduce((sum, f) => sum + f.savedBytes, 0);
   const estimated = first.some((f) => f.estimate);
+  // Favicons are per first visit (see isOncePerSite): summed apart, so no per-view total carries their bytes.
+  const perView = first.filter((f) => !isOncePerSite(f));
+  const perSite = dedupeOncePerSite(first.filter(isOncePerSite));
   let head: string;
-  if (first.length > 0) head = `resources: ${first.length} finding(s), saves ~${kb(sumOf(first))}/view${estimated ? " (est. in part)" : ""}`;
-  else head = third.length > 0 || leads.length > 0 ? "resources: no first-party saving" : "resources: no saving";
+  if (first.length > 0) {
+    const viewPart = perView.length > 0 ? `saves ~${kb(sumOf(perView))}/view${estimated ? " (est. in part)" : ""}` : "";
+    const sitePart = perSite.length > 0 ? `${viewPart ? ", " : ""}~${kb1(sumOf(perSite))} once per first visit (favicon)` : "";
+    head = `resources: ${first.length} finding(s), ${viewPart}${sitePart}`;
+  } else head = third.length > 0 || leads.length > 0 ? "resources: no first-party saving" : "resources: no saving";
   const thirdPart = third.length > 0 ? `; third-party ${third.length} finding(s) ~${kb(sumOf(third))}/view (ask the vendor)` : "";
   const leadPart = leads.length > 0 ? `; ${leads.length} lead(s) ~${kb(sumOf(leads))}/view (small)` : "";
   const info = informational > 0 ? `, ${informational} informational` : "";
@@ -67,7 +99,7 @@ export function resourceLinesOf(findings: ResourceFinding[], text: (value: strin
   const rows = findings.filter((f) => f.kind !== "loading");
   const loadingRows = findings.filter((f) => f.kind === "loading").sort(compareByRank);
   const rowLines = (finding: ResourceFinding, indent: string): void => {
-    const saved = finding.savedBytes > 0 ? `  saves ${kb(finding.savedBytes)}/view${finding.estimate ? " (est.)" : ""}` : "";
+    const saved = finding.savedBytes > 0 ? `  ${savingOf(finding)}${finding.estimate ? " (est.)" : ""}` : "";
     lines.push(`${indent}${finding.kind === "loading" ? "" : `${finding.kind}: `}${text(finding.title)}${saved}`);
     if (finding.fix[0] !== undefined) lines.push(`${indent}  fix: ${text(finding.fix[0])}`);
   };

@@ -86,7 +86,7 @@ import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
-import { compareByRank, resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
+import { compareByRank, dedupeOncePerSite, isOncePerSite, resourceLinesOf, resourceTotalsLine, savingOf } from "./resources/report.js";
 import { sortFindings } from "./resources/phase.js";
 import { startCoverage, stopCoverage, type CoverageRead } from "./js/capture.js";
 import { pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
@@ -259,7 +259,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, isUndersized, neededWidth, rightCandidate, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal } from "./candidates.js";
+import { UNDERSIZED_RATIO, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, rightCandidate, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1220,6 +1220,11 @@ export interface ObservedImage {
   inPanel?: true;
   /** The element is shown by a :hover rule (a hover swap): it is not shown on load. Absent otherwise. */
   hover?: true;
+  /**
+   * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
+   * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
+   */
+  theme?: true;
   /** Hidden at the snapshot and not re-read (past REVEAL_CAP): its reason is the snapshot's, unverified. */
   unstable?: "unknown";
 }
@@ -2337,6 +2342,27 @@ function responsesOfStep(
  *
  * `light` (the locate and sizes-only paths) reads no image bodies and no layout chain, and is always a single fresh load.
  */
+/**
+ * The theme check of one viewport step (see ObservedImage.theme). The elements this read hides are re-read on the same open page with
+ * the dark colour scheme emulated, at the same viewport and DOM (no extra load): an element the dark read shows is marked `theme`.
+ * Only a step with a hidden element pays for it. The scheme is set back to light before the step goes on, even when the dark read
+ * fails, and a failed dark read marks nothing. The never-shown verdict is made later, from every step's marks (hiddenFixCore).
+ */
+async function markThemeAtStep(page: Page, images: ObservedImage[]): Promise<void> {
+  const hidden = images.filter((img) => img.hidden !== undefined);
+  if (hidden.length === 0) return;
+  try {
+    await page.emulateMedia({ colorScheme: "dark" });
+    const dark = await readView(page, false, false, true);
+    const shownInDark = new Set(dark.seen.images.filter((img) => img.hidden === undefined).map((img) => img.index));
+    for (const img of hidden) if (shownInDark.has(img.index)) img.theme = true;
+  } catch {
+    // The dark read failed: nothing is marked, and the light verdict stands.
+  } finally {
+    await page.emulateMedia({ colorScheme: "light" }).catch(() => undefined);
+  }
+}
+
 async function readGroup(
   browser: Browser,
   pageUrl: string,
@@ -2642,6 +2668,8 @@ async function readGroup(
             fresh = viewports.slice(step);
             break;
           }
+          // The theme check of this viewport: its hidden elements are re-read on this same page with the dark colour scheme.
+          if (!light) await markThemeAtStep(page, seen.images);
           // What the page shows, once it has settled (the resource analyzers read it; a light read takes none).
           const pageContext = captureResources && !light ? await measure("page context", () => readPageContext(page)) : undefined;
           // The document's response HTML, read once per page at the fresh load: the LCP image the markup does not name is inserted
@@ -2804,6 +2832,13 @@ export interface Instance {
   pixelWidth: number;
   renderedWidth: number;
   needed: number;
+  /**
+   * The device pixels the layout wants, whole (never capped). For a plain image this is the need the file is judged against (see
+   * baseline); for a srcset it is the layout need before the cap at the largest candidate. Absent for a skipped or hidden element.
+   */
+  wanted?: number;
+  /** The source's width, when it is known: an Astro href's origWidth, the file itself when it is an original, or a fetched original. */
+  sourcePx?: number;
   /**
    * "hidden": the browser loaded the file but the element is not shown here (img.hidden). Its bytes count per view; it has no
    * saving, sizes or quality of its own.
@@ -3158,6 +3193,23 @@ function approxEst(saving: number, approx: true | undefined): Pick<Instance, "es
   return approx ? { est: saving, estAggressive: saving, estimate: "approx" } : { est: saving, estAggressive: saving };
 }
 
+/**
+ * The width of the source a plain image was made from, when it is known. An Astro dev href says it (origWidth). A served file with
+ * no transform mark is an original, so its own width is the source. A derivative with a known original is measured from it (one fetch,
+ * cached by the fetcher). A derivative with no known original has no known source (undefined).
+ */
+async function plainSourceWidth(ctx: AnalysisContext, img: ObservedImage, servedWidth: number): Promise<number | undefined> {
+  const fromHref = origWidthOf(img.currentSrc, ctx.pageUrl);
+  if (fromHref !== undefined) return fromHref;
+  const reference = referenceUrl(img.currentSrc, ctx.pageUrl);
+  if (!isDerivativeUrl(img.currentSrc, ctx.pageUrl, reference !== undefined)) return servedWidth;
+  if (reference === undefined) return undefined;
+  const buffer = await measure("fetch: plain reference", () => ctx.fetcher.get(reference, { allowPrivate: ctx.allowPrivate })).catch(() => undefined);
+  if (buffer === undefined) return undefined;
+  const pixels = await pixelSize(buffer as Buffer);
+  return pixels !== undefined && pixels.width > 0 ? pixels.width : undefined;
+}
+
 async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: ObservedImage): Promise<Instance> {
   const dpr = obs.viewport.dpr;
   const needed = Math.ceil(img.renderedWidth * dpr);
@@ -3180,6 +3232,9 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   };
   const skip = (reason: string): Instance => ({ ...instance, skipped: reason });
 
+  // A theme image is shown in the dark colour scheme (see markThemeAtStep): hidden here in the light one, and not a never-shown
+  // element, so it gets no "remove it" fix. Its light bytes are not a saving.
+  if (img.theme === true) return skip("theme: shown in the dark colour scheme");
   // A hidden element is measured whatever its box: its file was downloaded, and that is what the page spends (see hidden).
   if (img.renderedWidth < MIN_RENDERED_PX && img.hidden === undefined) return skip("under 16 px");
   if (!img.currentSrc || img.currentSrc.startsWith("data:")) return skip("data URI");
@@ -3240,11 +3295,21 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     return instance;
   }
 
-  // No w-descriptor srcset: a wider file than needed is estimated by a local resize at its own format (est.). An animated
-  // file gets no resize estimate: its saving is an encode.
+  // No w-descriptor srcset. The layout's need is kept whole (wanted), and the file is undersized when the browser gets fewer pixels
+  // than that (the rule backgrounds use). The source width, when known, caps the need the estimate and the variants use (neededPx):
+  // a derivative served smaller than its source is not capped at its own width.
   instance.kind = "plain";
-  if (ctx.estimates !== false && instance.animated === undefined && served.width > PLAIN_RESIZE_RATIO * needed && served.format) {
-    const resized = await measure("plain resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, needed));
+  instance.wanted = needed;
+  instance.undersized = served.width < UNDERSIZED_RATIO * needed;
+  const sourcePx = await plainSourceWidth(ctx, img, served.width);
+  if (sourcePx !== undefined) instance.sourcePx = sourcePx;
+  instance.needed = sourcePx !== undefined ? Math.min(needed, sourcePx) : needed;
+  // A wider file than the variant is estimated by a local resize at its own format (est.), to the variant width the hint would serve
+  // (plainVariantNeed): the variants are whole steps, so the exact need predicts the wrong bytes. An animated file gets no resize
+  // estimate: its saving is an encode.
+  const variant = plainVariantNeed(needed, sourcePx);
+  if (ctx.estimates !== false && instance.animated === undefined && served.width > PLAIN_RESIZE_RATIO * variant && served.format) {
+    const resized = await measure("plain resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, variant));
     if (resized) Object.assign(instance, approxEst(Math.max(0, response.bytes - resized.bytes), resized.approx));
   }
   return instance;
@@ -3815,8 +3880,8 @@ export function groupReports(instances: Instance[], viewportCount: number, frame
     const sizes = members[0].img.sizes;
     // Plain images with no srcset: a sizes proposal does nothing there, so the group is told the variant widths instead.
     const plainGroup = members.every((m) => isPlainNoSrcset(m.kind, m.img.srcset, m.loader, framework));
-    const naturals = members.map((m) => m.pixelWidth).filter((w) => w > 0);
-    const srcsetWidths = plainGroup ? srcsetWidthsOf(members.map((m) => m.needed), naturals.length > 0 ? Math.min(...naturals) : undefined) : [];
+    const sources = members.map((m) => m.sourcePx).filter((w): w is number => w !== undefined);
+    const srcsetWidths = plainGroup ? srcsetWidthsOf(members.map((m) => m.needed), sources.length > 0 ? Math.min(...sources) : undefined) : [];
     const points: SizePoint[] = members
       .filter((m) => m.renderedWidth >= 1)
       .map((m) => ({ viewportWidth: m.viewport.width, renderedWidth: m.renderedWidth, mobile: m.viewport.mobile }));
@@ -5489,13 +5554,17 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
     }
   }
   // Resources (see resources/): the totals, then the largest findings. They are not in the image totals above.
-  const resourceRows = results.filter((r) => r.status === "ok").flatMap((r) => r.resources ?? []);
+  // A favicon is one finding per site: the same URL on several pages is counted and listed once.
+  const resourceRows = dedupeOncePerSite(results.filter((r) => r.status === "ok").flatMap((r) => r.resources ?? []));
   const resourceTotals = resourceTotalsLine(resourceRows);
   if (resourceTotals !== undefined) {
-    lines.push("", mdText(resourceTotals));
+    // Written by imgtune (no page text in it): not escaped, or the colon and tilde show as entities.
+    lines.push("", resourceTotals);
     const largest = [...resourceRows].sort(compareByRank).slice(0, RESOURCE_MARKDOWN_ROWS);
     for (const finding of largest) {
-      const saved = finding.savedBytes > 0 ? ` saves ${kbNumber(finding.savedBytes)} KB${finding.estimate ? APPROX_MARK : ""}` : "";
+      // A favicon's saving is per first visit (see resources/report.ts), not a number of KB like the per-view ones.
+      const saving = isOncePerSite(finding) ? savingOf(finding) : `saves ${kbNumber(finding.savedBytes)} KB`;
+      const saved = finding.savedBytes > 0 ? ` ${saving}${finding.estimate ? APPROX_MARK : ""}` : "";
       lines.push(`- ${mdCode(`${finding.kind}: ${safeText(finding.title)}`)}${saved}`);
     }
   }

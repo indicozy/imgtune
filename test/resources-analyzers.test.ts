@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import sharp from "sharp";
 import { analyzer as compression, MIN_BYTES, SAMPLE_BYTES, TYPICAL_BROTLI_RATIO } from "../src/resources/compression.js";
-import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, largestPngFrame } from "../src/resources/favicon.js";
+import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, icoExportStep, largestPngFrame } from "../src/resources/favicon.js";
 import { analyzeResources, labelFinding, REFETCH_MAX_BYTES, runPhaseWith } from "../src/resources/phase.js";
 import { completeFontFaces, fontFaceRulesOf } from "../src/resources/capture.js";
-import { findingTier, resourceLinesOf, resourceTotalsLine } from "../src/resources/report.js";
+import { dedupeOncePerSite, findingTier, resourceLinesOf, resourceTotalsLine } from "../src/resources/report.js";
 import { ANALYZERS } from "../src/resources/index.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceRecord } from "../src/resources/types.js";
 import type { Viewport } from "../src/types.js";
@@ -279,6 +279,25 @@ describe("favicon analyzer", () => {
     expect(finding?.details).toMatchObject({ source: "256x256" });
   });
 
+  it("starts an ICO's fix from the frame it reads, since sharp cannot read an ICO", async () => {
+    const png = await noisyPng(256);
+    const body = icoOf(png, 256);
+    const url = `${page}favicon.ico`;
+    const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/x-icon", body, bytes: body.length, resourceType: "other" })], contextOf());
+    const first = finding?.fix[0] ?? "";
+    expect(first).toContain("export the largest frame first (256x256, directory entry 0");
+    expect(first).toContain("magick 'favicon.ico[0]' favicon-frame.png");
+    // The export comes before the sharp step, which reads the exported PNG.
+    expect(first.indexOf("magick")).toBeLessThan(first.indexOf("sharp: resize 32"));
+  });
+
+  it("names a directory entry, and quotes a file name with spaces, in the ICO export step", () => {
+    const step = icoExportStep("https://site.example/My%20icon.ico", { index: 1, width: 48, height: 48 });
+    expect(step).toContain("directory entry 1");
+    expect(step).toContain("magick 'My icon.ico[1]' favicon-frame.png");
+    expect(step).toContain("magick identify 'My icon.ico'");
+  });
+
   it("flags an apple-touch-icon over 30 KB against 180 px, and leaves a small icon alone", async () => {
     const big = await noisyPng(1024);
     const small = await noisyPng(16, 5);
@@ -470,6 +489,36 @@ describe("resource report lines", () => {
     expect(lines[1]).toMatch(/^ {4}compression: 1 text\/javascript/);
     expect(lines[2]).toMatch(/^ {6}fix: enable brotli/);
     expect(resourceLinesOf([], (text) => text)).toEqual([]);
+  });
+
+  it("counts a favicon once per site: the same URL on several pages is one saving in the totals", () => {
+    const icon: ResourceFinding = { id: "favicon:z", kind: "favicon", url: `${page}favicon.ico`, bytes: 15_052, savedBytes: 14_500, estimate: false, title: "favicon", fix: [] };
+    const total = resourceTotalsLine([icon, { ...icon }, { ...icon }]) ?? "";
+    expect(total).toMatch(/~14\.2 KB once per first visit \(favicon\)/);
+    expect(total).not.toMatch(/42\.5 KB|28\.4 KB/);
+    expect(dedupeOncePerSite([icon, { ...icon }, finding])).toHaveLength(2);
+  });
+
+  it("gives a favicon's saving per first visit, in the row and in the totals, never per view", () => {
+    const icon: ResourceFinding = {
+      id: "favicon:abc",
+      kind: "favicon",
+      url: `${page}favicon.ico`,
+      bytes: 15_052,
+      savedBytes: 14_500,
+      estimate: false,
+      title: "favicon /favicon.ico: 48x48, 14.7 KB per first visit; a 32 px PNG is 1.1 KB",
+      fix: ["replace with a 32x32 PNG"],
+    };
+    const row = resourceLinesOf([icon], (text) => text).join("\n");
+    expect(row).toContain("saves 14.2 KB per first visit");
+    expect(row).not.toMatch(/\/view/);
+    const total = resourceTotalsLine([icon]) ?? "";
+    expect(total).toMatch(/^resources: 1 finding\(s\), ~14\.2 KB once per first visit \(favicon\)/);
+    expect(total).not.toMatch(/\/view/);
+    // Mixed with a per-view saving, the per-view total carries only that finding's bytes.
+    const mixed = resourceTotalsLine([icon, finding]) ?? "";
+    expect(mixed).toMatch(/saves ~49 KB\/view, ~14\.2 KB once per first visit/);
   });
 });
 

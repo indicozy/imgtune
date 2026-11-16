@@ -200,14 +200,47 @@ export function joinUrl(url: string, pageUrl: string): string {
   return url.startsWith(origin) ? url.slice(origin.length) : url;
 }
 
+/** The image extensions an Astro build names its assets with (the ones a locate joins). */
+// The hashes are base64url: they may hold "-" and "_" (an 8-character hash, then an optional second part after "_").
+const ASTRO_BUILT_IMAGE = /^\/_astro\/(.+?)\.[A-Za-z0-9_-]{8}(?:_[A-Za-z0-9_-]+)?\.(?:avif|webp|png|jpe?g|gif|svg)$/i;
+
+/**
+ * The join key of an Astro image, by its source file's base name, or undefined for any other URL. The dev server serves an image
+ * as /_image/?href=<source path>&w=..&h=..&f=..; the production build names it /_astro/<name>.<hash>[_<hash2>].<ext>. Both carry the
+ * source's base name (its file name without the extension), so the dev element and the built one share the key.
+ */
+export function astroImageKey(url: string, pageUrl: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url, pageUrl);
+  } catch {
+    return undefined;
+  }
+  if (parsed.pathname === "/_image" || parsed.pathname === "/_image/") {
+    const href = parsed.searchParams.get("href");
+    if (href === null) return undefined;
+    const file = href.split("?")[0].split("/").filter((s) => s !== "").pop() ?? "";
+    const base = file.replace(/\.[^./]+$/, "");
+    return base === "" ? undefined : `astro-image:${base}`;
+  }
+  const built = ASTRO_BUILT_IMAGE.exec(parsed.pathname);
+  return built === null ? undefined : `astro-image:${built[1]}`;
+}
+
 /**
  * The join key of a set of image URLs: each URL's pattern (origin taken out), without repeats, sorted. The key is of the
  * whole srcset, not of the file the browser chose: a sizes edit makes the browser choose another candidate, and the element
- * is still the same one. A next/image srcset collapses to one pattern (its widths and qualities are taken out).
+ * is still the same one. A next/image srcset collapses to one pattern (its widths and qualities are taken out). An Astro
+ * image (dev /_image/ or built /_astro/) is keyed by its source's base name (astroImageKey).
  */
 export function joinKeyOfUrls(urls: string[], pageUrl: string): string {
   const patterns = new Set<string>();
   for (const url of urls) {
+    const astro = astroImageKey(url, pageUrl);
+    if (astro !== undefined) {
+      patterns.add(astro);
+      continue;
+    }
     const pattern = urlPattern(url, pageUrl);
     if (pattern !== undefined) patterns.add(joinUrl(sanitizeText(pattern, 300), pageUrl));
   }

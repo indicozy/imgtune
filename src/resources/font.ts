@@ -278,6 +278,18 @@ function weightRange(weight: string, info: FontInfo): [number, number] {
   return [fallback, fallback];
 }
 
+/**
+ * A font served by Astro's built-in fonts API: its files are written under /_astro/fonts/. Its formats come from the Astro config
+ * (the `formats` of the font), so the hint names that setting rather than a converter.
+ */
+export function isAstroFontApi(url: string): boolean {
+  try {
+    return new URL(url).pathname.includes("/_astro/fonts/");
+  } catch {
+    return false;
+  }
+}
+
 function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
   const out: ResourceFinding[] = [];
   for (const item of items) {
@@ -343,9 +355,21 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
       const fix: string[] = [];
       const stem = name.replace(/\.(woff2?|ttf|otf|eot)$/i, "");
       if (item.woff2Bytes !== undefined && format !== "woff2") {
-        fix.push(
-          `Serve WOFF2 instead of ${label}: \`woff2_compress ${name}\` (expected ${kb(item.woff2Bytes)} per view${item.woff2Estimate ? ", estimate" : ""}).`,
-        );
+        const expected = `expected ${kb(item.woff2Bytes)} per view${item.woff2Estimate ? ", estimate" : ""}`;
+        if (isAstroFontApi(r.url)) {
+          // Astro's fonts API writes every format its config lists: a woff2 added beside ttf and woff leaves the other two served.
+          fix.push(
+            `Astro fonts API (served from /_astro/fonts/): in astro.config set formats: ["woff2"] on the ${displayFamily} font (its entry in the fonts list). ` +
+              `That removes the ttf and woff sources, so the page fetches WOFF2 only (${expected}). Do not keep ttf or woff beside it: the browser then downloads the larger TTF.`,
+          );
+        } else {
+          // woff2_compress is Google's tool (the google/woff2 project), not always installed: the hint says where to get it.
+          // It reads a TTF or OTF, so a WOFF is exported to its TTF or OTF first.
+          fix.push(
+            `Serve WOFF2 instead of ${label}: \`woff2_compress ${name}\` (Google's woff2 tools, from the google/woff2 project, if it is not installed; ` +
+              `it reads a TTF or OTF, so from a WOFF export the TTF or OTF first) (${expected}).`,
+          );
+        }
       }
       if (item.subset) {
         const blocks = item.subset.blocks;

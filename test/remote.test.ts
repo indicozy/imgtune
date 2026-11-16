@@ -544,7 +544,7 @@ describe("mdText, mdCode and the Markdown summary", () => {
     });
     const md = renderMarkdown([withResources], false);
     // mdText escapes ":" and "~" as entities (as in the other Markdown lines).
-    expect(md).toContain("resources&#58; 1 finding(s), saves &#126;39 KB/view, 1 informational, not in the image totals");
+    expect(md).toContain("resources: 1 finding(s), saves ~39 KB/view, 1 informational, not in the image totals");
     expect(md).toContain("- `compression: text/javascript on shop.example: 90 KB` saves 39 KB");
     // The image columns are unchanged by the resource findings.
     expect(md).toContain("| `shop.example/` | ok | 3235 |");

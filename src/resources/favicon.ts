@@ -6,6 +6,7 @@
 import sharp from "sharp";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceRecord } from "./types.js";
 import { cachedValue, digestOf } from "./cache.js";
+import { shellWord } from "../text.js";
 
 export const FAVICON_BYTES = 10 * 1024;
 export const APPLE_BYTES = 30 * 1024;
@@ -40,12 +41,14 @@ export interface RawFrame {
 export type Frame = { encoded: Buffer } | RawFrame;
 
 interface IcoEntry {
+  /** The frame's position in the ICO directory (0 is the first entry), as ImageMagick numbers the frames of a file. */
+  index: number;
   width: number;
   height: number;
   data: Buffer;
 }
 
-/** The frames of an ICO file that are in bounds: their directory size (0 is 256) and their bytes. */
+/** The frames of an ICO file that are in bounds: their directory position, size (0 is 256) and their bytes. */
 function icoEntriesOf(ico: Buffer): IcoEntry[] {
   if (ico.length < 6 || ico.readUInt16LE(0) !== 0 || ico.readUInt16LE(2) !== 1) return [];
   const count = ico.readUInt16LE(4);
@@ -57,6 +60,7 @@ function icoEntriesOf(ico: Buffer): IcoEntry[] {
     const offset = ico.readUInt32LE(at + 12);
     if (offset + size > ico.length || size < 8) continue;
     entries.push({
+      index: i,
       width: ico[at] === 0 ? ICO_MAX_PX : ico[at],
       height: ico[at + 1] === 0 ? ICO_MAX_PX : ico[at + 1],
       data: ico.subarray(offset, offset + size),
@@ -151,12 +155,21 @@ function bitDepthOf(frame: Frame): number {
   return frame.encoded.length > 24 ? frame.encoded[24] : 0;
 }
 
+/** A frame of an ICO that the re-encode reads: its directory position, its size and the frame itself. */
+export interface PickedFrame {
+  index: number;
+  width: number;
+  height: number;
+  frame: Frame;
+}
+
 /**
- * The frame of an ICO to read: the largest frame that can be decoded here (a PNG frame, or a BMP frame decodeIcoBmp accepts).
- * On equal area the frame with the higher bit depth wins, so a 32-bit frame is read in place of an 8-bit one of the same size.
+ * The frame of an ICO to read: the largest frame that can be decoded here (a PNG frame, or a BMP frame decodeIcoBmp accepts),
+ * with its directory position. On equal area the frame with the higher bit depth wins, so a 32-bit frame is read in place of an
+ * 8-bit one of the same size.
  */
-export function decodableFrameOf(ico: Buffer): Frame | undefined {
-  let best: { area: number; depth: number; frame: Frame } | undefined;
+export function pickIcoFrame(ico: Buffer): PickedFrame | undefined {
+  let best: { area: number; depth: number; picked: PickedFrame } | undefined;
   for (const entry of icoEntriesOf(ico)) {
     const frame: Frame | undefined = entry.data.subarray(0, 4).equals(PNG_MAGIC)
       ? { encoded: entry.data }
@@ -164,16 +177,55 @@ export function decodableFrameOf(ico: Buffer): Frame | undefined {
     if (frame === undefined) continue;
     const area = entry.width * entry.height;
     const depth = bitDepthOf(frame);
-    if (best === undefined || area > best.area || (area === best.area && depth > best.depth)) best = { area, depth, frame };
+    if (best === undefined || area > best.area || (area === best.area && depth > best.depth)) {
+      best = { area, depth, picked: { index: entry.index, width: entry.width, height: entry.height, frame } };
+    }
   }
-  return best?.frame;
+  return best?.picked;
 }
 
-/** The image the browser decodes from an icon response: the decodable frame of an ICO, else the body itself. */
-function decodableOf(record: ResourceRecord, body: Buffer): Frame | undefined {
-  const isIco = record.contentType === "image/x-icon" || record.contentType === "image/vnd.microsoft.icon" || body.subarray(0, 4).equals(Buffer.from([0, 0, 1, 0]));
-  if (!isIco) return { encoded: body };
-  return decodableFrameOf(body);
+/** The frame of an ICO to read (see pickIcoFrame). */
+export function decodableFrameOf(ico: Buffer): Frame | undefined {
+  return pickIcoFrame(ico)?.frame;
+}
+
+/** Whether a response is an ICO file (by its content type, or its magic bytes). */
+function isIcoRecord(record: ResourceRecord, body: Buffer): boolean {
+  return record.contentType === "image/x-icon" || record.contentType === "image/vnd.microsoft.icon" || body.subarray(0, 4).equals(Buffer.from([0, 0, 1, 0]));
+}
+
+/**
+ * The image the browser decodes from an icon response: the decodable frame of an ICO (with its directory position, so the fix
+ * can name it), else the body itself.
+ */
+function decodableOf(record: ResourceRecord, body: Buffer): { frame: Frame; ico?: PickedFrame } | undefined {
+  if (!isIcoRecord(record, body)) return { frame: { encoded: body } };
+  const picked = pickIcoFrame(body);
+  return picked === undefined ? undefined : { frame: picked.frame, ico: picked };
+}
+
+/** The file name of an icon URL, for a printed command (decoded; a name that does not decode is used as it is). */
+function iconNameOf(url: string): string {
+  let name = new URL(url).pathname.split("/").filter((s) => s !== "").pop() ?? "favicon.ico";
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // Kept as the URL spells it.
+  }
+  return name.replace(/[\r\n]/g, "");
+}
+
+/**
+ * The step that turns an ICO into a PNG the re-encode can read: the picked frame is exported first (sharp cannot read an ICO,
+ * and imgtune writes no file). ImageMagick reads each frame of a file by its index, and `magick identify` lists them.
+ */
+export function icoExportStep(url: string, picked: { index: number; width: number; height: number }): string {
+  const name = iconNameOf(url);
+  const frame = shellWord(`${name}[${picked.index}]`);
+  return (
+    `export the largest frame first (${picked.width}x${picked.height}, directory entry ${picked.index}, the frame imgtune reads): ` +
+    `magick ${frame} favicon-frame.png (ImageMagick; \`magick identify ${shellWord(name)}\` lists the frames)`
+  );
 }
 
 interface Reencode {
@@ -222,11 +274,11 @@ export const analyzer: ResourceAnalyzer = {
         const label = role === "apple-touch" ? "apple-touch-icon" : "favicon";
         const path = new URL(r.url).pathname;
         const isSvg = r.contentType === "image/svg+xml";
-        const frame = isSvg ? undefined : decodableOf(r, r.body);
+        const decoded = isSvg ? undefined : decodableOf(r, r.body);
         let measured: Reencode | undefined;
-        if (frame !== undefined) {
+        if (decoded !== undefined) {
           try {
-            measured = await reencode(frame, px);
+            measured = await reencode(decoded.frame, px);
           } catch {
             measured = undefined;
           }
@@ -237,9 +289,11 @@ export const analyzer: ResourceAnalyzer = {
         if (isSvg) {
           fix.push("serve it as an optimised SVG (svgo, default preset) or a 32 px PNG; an SVG icon scales at every size");
         } else {
+          // An ICO is read through its frame, so the command has to start from that frame: sharp cannot read an ICO.
+          const toPng = decoded?.ico !== undefined ? `${icoExportStep(r.url, decoded.ico)}, then re-encode it` : "re-encode it";
           fix.push(
             measured !== undefined
-              ? `replace with a ${px}x${px} PNG (sharp resize ${px}, fit cover, PNG compression 9): ${kb(measured.bytes)} (from ${kb(r.bytes)})`
+              ? `replace with a ${px}x${px} PNG: ${toPng} (sharp: resize ${px}, fit cover, PNG compression 9): ${kb(measured.bytes)} (from ${kb(r.bytes)})`
               : `replace with a ${px}x${px} PNG: not measured here (an ICO with no PNG frame and no 8, 24 or 32-bit BMP frame, or not an image)`,
           );
           if (role === "favicon") fix.push(`or an SVG favicon when the logo is vector: <link rel="icon" type="image/svg+xml" href="/icon.svg">`);
@@ -252,6 +306,7 @@ export const analyzer: ResourceAnalyzer = {
           bytes: r.bytes,
           savedBytes: saved,
           estimate: false,
+          // Fetched once per site: the bytes and the saving are per first visit, never per view (see resources/report.ts).
           title: `${label} ${path}: ${source}${isSvg ? " SVG" : ""}, ${kb(r.bytes)} per first visit${measured !== undefined ? `; a ${px} px PNG is ${kb(measured.bytes)}` : ""}`,
           fix,
           details: { role, source, px, bytes: r.bytes, rebuiltBytes: measured?.bytes ?? null },

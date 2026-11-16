@@ -29,6 +29,9 @@ import {
   encoderRecipe,
   sourceCapLine,
   videoSourceCapLine,
+  srcsetLineOf,
+  isLimitedSrcset,
+  isServedShortSrcset,
 } from "../src/hints.js";
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
@@ -1074,6 +1077,17 @@ describe("markdown and the hints command with media", () => {
       steps: { audio: 100 * 1024, resolution: 500 * 1024, codec: 1000 * 1024, quality: 0 },
     });
     const withMedia = okPage("https://shop.example/bags", 200, 25, { viewports: ["desktop"], videos: [hero], mediaNote: "ffmpeg not found" });
+    const resourcePage = okPage("https://shop.example/r", 80, 40, {
+      resources: [
+        { id: "favicon:a", kind: "favicon", url: "https://shop.example/favicon.ico", bytes: 15052, savedBytes: 14500, estimate: false, title: "favicon /favicon.ico: 48x48, 14.7 KB per first visit", fix: [] },
+        { id: "compression:b", kind: "compression", url: "https://shop.example/app.js", bytes: 60000, savedBytes: 50000, estimate: true, title: "app.js sent uncompressed", fix: [] },
+      ],
+    } as Partial<PageResult>);
+    const resourceMd = renderMarkdown([resourcePage], false);
+    expect(resourceMd).toMatch(/^resources: 2 finding\(s\), saves ~49 KB\/view \(est\. in part\), ~14\.2 KB once per first visit \(favicon\)/m);
+    expect(resourceMd).toContain("saves 14.2 KB per first visit");
+    expect(resourceMd).not.toContain("&#58;");
+    expect(resourceMd).not.toContain("&#126;");
     const md = renderMarkdown([withMedia, okPage("https://shop.example/c/x", 80, 40, { mediaNote: "ffmpeg not found" })], false);
     expect(md).toContain("video: 2000 KB/view, 2000 KB/play, saveable 1600 KB/view (1600 KB/play) est.");
     expect(md).toContain('- `"Hero": 2000 KB/view, 2000 KB/play; av1 CRF 32, 960px, 400 KB est.`');
@@ -1355,10 +1369,51 @@ describe("plain images with no srcset: resized variants, booked as resize", () =
     expect(text).not.toMatch(/set sizes|sizes .* -> /);
   });
 
+  it("does not repeat a capped width when the srcset line gives the file's width and the display need", () => {
+    const limited = plain("p1");
+    limited.fix.width = 96;
+    limited.fix.srcset = { widths: [70, 96], largest: 96, source: 96, display: 168, displayDpr: 3 };
+    const [hint] = hintsOf(page([limited]));
+    const text = renderHint(hint, 1).join("\n");
+    expect(text).not.toContain("device pixels needed");
+    expect(text).toContain("the source is 96 px; the display needs up to 168 px at DPR 3; a larger source would be sharper");
+  });
+
   it("books the saving under resize, not quality, and keeps the format advice on its own line", () => {
     const [hint] = hintsOf(page([plain("p1")]));
     expect(savesText(hint)).toBe("saves 283 KB/view = resize 283 KB");
     expect(renderHint(hint, 1).join("\n")).toContain("format jpeg -> avif");
+  });
+
+  it("says the source is smaller than the display when the layout needs more pixels than the file has", () => {
+    const text = srcsetLineOf({ widths: [70, 96], largest: 96, sizes: "(max-width: 640px) 56px, 64px", source: 96, display: 168, displayDpr: 3 });
+    expect(text).toContain("serve variants at 70w, 96w and add srcset=");
+    expect(text).toContain("the source is 96 px; the display needs up to 168 px at DPR 3; a larger source would be sharper");
+    expect(text).toContain("the variants stop at 96 px, so they do not cover that need");
+    expect(text).not.toContain("largest needed");
+  });
+
+  it("tells a limited srcset from one whose variants cover the display", () => {
+    expect(isLimitedSrcset({ widths: [70, 96], largest: 96, source: 96, display: 168, displayDpr: 3 })).toBe(true);
+    expect(isLimitedSrcset({ widths: [190, 380], largest: 380 })).toBe(false);
+    expect(isLimitedSrcset({ widths: [190, 380], largest: 380, source: 380, display: 380 })).toBe(false);
+  });
+
+  it("does not say the source is N px when the source is unknown: it names the served width and asks for a larger request", () => {
+    const text = srcsetLineOf({ widths: [70, 112, 168], largest: 168, served: 96, display: 168, displayDpr: 3 });
+    expect(text).toContain("served at 96 px, the display needs up to 168 px at DPR 3: raise the requested width or add densities");
+    expect(text).not.toContain("the source is");
+    expect(text).not.toContain("so they do not cover");
+    expect(isServedShortSrcset({ widths: [70], largest: 96, served: 96, display: 96 })).toBe(false);
+    expect(isServedShortSrcset({ widths: [70], largest: 96, served: 96, display: 168 })).toBe(true);
+    // A known source is never the served-short case, even when the served file is smaller than the display.
+    expect(isServedShortSrcset({ widths: [70], largest: 96, source: 400, served: 96, display: 168 })).toBe(false);
+  });
+
+  it("keeps the plain largest-need wording when the file covers the display", () => {
+    const text = srcsetLineOf({ widths: [190, 270, 380], largest: 380 });
+    expect(text).toContain("(largest needed 380 px)");
+    expect(text).not.toContain("a larger source");
   });
 
   it("writes the group's head and its srcset line the same way", () => {

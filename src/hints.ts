@@ -74,7 +74,18 @@ export interface Hint {
    * A plain image with no srcset (see isPlainNoSrcset): serve variants at these device-pixel widths and add a srcset and a
    * sizes. `largest` is the largest device px any viewport needs; `sizes` is the measured value, when one passed the check.
    */
-  srcset?: { widths: number[]; largest: number; sizes?: string };
+  srcset?: {
+    widths: number[];
+    largest: number;
+    sizes?: string;
+    /** The source's width (device px), when it is known. The variants stop at it. */
+    source?: number;
+    /** The width of the file the browser gets (device px), when it was decoded. */
+    served?: number;
+    /** The largest device px the layout wants (whole), and the DPR of the viewport that wants it. */
+    display?: number;
+    displayDpr?: number;
+  };
   /** How the file:line was found (see ImageLocator.via). */
   via?: string;
   /** The project owner chain above the element, nearest first; its first entry is file:line (see ImageLocator.ownerChain). */
@@ -394,11 +405,44 @@ export function qualityTarget(quality: NonNullable<Hint["quality"]>): string {
   return quality.snapFrom !== undefined ? ` q${quality.snapFrom} -> ${quality.target}${allowed}` : ` -> ${quality.target}${allowed}`;
 }
 
+/**
+ * A srcset advice whose layout wants more device px than the KNOWN source has (its display need is above its source width): the
+ * variants stop at the source, so they do not cover the need, and the advice says so.
+ */
+export function isLimitedSrcset(srcset: Hint["srcset"] | undefined): boolean {
+  return srcset?.source !== undefined && srcset.display !== undefined && srcset.display > srcset.source;
+}
+
+/**
+ * A srcset advice with no known source, whose layout wants more device px than the served file has: the advice cannot say what the
+ * source holds, so it says the served width and asks for a larger request or more densities.
+ */
+export function isServedShortSrcset(srcset: Hint["srcset"] | undefined): boolean {
+  return srcset?.source === undefined && srcset?.served !== undefined && srcset.display !== undefined && srcset.display > srcset.served;
+}
+
 /** The srcset advice of a plain image with no srcset: the variants to serve, and the srcset and sizes to add. */
 export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>): string {
   const candidates = srcset.widths.map((w) => `… ${w}w`).join(", ");
   const sizes = srcset.sizes !== undefined ? safeText(srcset.sizes) : "the rendered CSS width per viewport";
-  return `srcset: no srcset today; serve variants at ${srcsetWidthLabel(srcset.widths)} (largest needed ${srcset.largest} px) and add srcset="${candidates}" sizes="${sizes}"`;
+  const head = `srcset: no srcset today; serve variants at ${srcsetWidthLabel(srcset.widths)}`;
+  const dpr = srcset.displayDpr !== undefined ? ` at DPR ${srcset.displayDpr}` : "";
+  if (isLimitedSrcset(srcset) && srcset.source !== undefined && srcset.display !== undefined) {
+    // The layout wants more pixels than the known source has: the variants stop at the source, so they do not cover the need.
+    return (
+      `${head} and add srcset="${candidates}" sizes="${sizes}"; ` +
+      `the source is ${srcset.source} px; the display needs up to ${srcset.display} px${dpr}; a larger source would be sharper ` +
+      `(the variants stop at ${srcset.source} px, so they do not cover that need)`
+    );
+  }
+  if (isServedShortSrcset(srcset)) {
+    // No known source: the served file is all there is to say, and the variants may need a larger request or more densities.
+    return (
+      `${head} and add srcset="${candidates}" sizes="${sizes}"; ` +
+      `served at ${srcset.served} px, the display needs up to ${srcset.display} px${dpr}: raise the requested width or add densities`
+    );
+  }
+  return `${head} (largest needed ${srcset.largest} px) and add srcset="${candidates}" sizes="${sizes}"`;
 }
 
 /**
@@ -410,7 +454,19 @@ export function groupSrcsetOf(group: { hints: Hint[] }): NonNullable<Hint["srcse
   if (all.length === 0 || all.length !== group.hints.length) return undefined;
   const widths = srcsetWidthsOf(all.flatMap((s) => s.widths), undefined);
   const sizes = all.find((s) => s.sizes !== undefined)?.sizes;
-  return { widths, largest: Math.max(...all.map((s) => s.largest)), ...(sizes !== undefined ? { sizes } : {}) };
+  // The widest layout of the group keeps its display need, DPR, and the source or served width it was judged against.
+  let top: NonNullable<Hint["srcset"]> | undefined;
+  for (const s of all) {
+    if (s.display !== undefined && (top?.display ?? 0) < s.display) top = s;
+  }
+  return {
+    widths,
+    largest: Math.max(...all.map((s) => s.largest)),
+    ...(sizes !== undefined ? { sizes } : {}),
+    ...(top?.source !== undefined ? { source: top.source } : {}),
+    ...(top?.served !== undefined ? { served: top.served } : {}),
+    ...(top?.display !== undefined ? { display: top.display, displayDpr: top.displayDpr } : {}),
+  };
 }
 
 /**
@@ -546,7 +602,8 @@ export function renderHint(hint: Hint, rank: number): string[] {
     lines.push(`   rung ${hint.rung}`);
     return lines;
   }
-  if (hint.width !== undefined) lines.push(`   width ${hint.width}px (device pixels needed)`);
+  // A limited srcset's line gives the file's width and the wanted width: the capped width line would repeat only one of them.
+  if (hint.width !== undefined && !isLimitedSrcset(hint.srcset)) lines.push(`   width ${hint.width}px (device pixels needed)`);
   if (hint.srcset !== undefined) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
   else if (hint.width === undefined && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
     lines.push(`   sizes ${safeText(hint.sizes.current ?? "none")} -> ${safeText(hint.sizes.proposed ?? "-")} (${hint.sizes.basis ?? "-"})`);
@@ -1307,16 +1364,19 @@ export function renderVideoHints(videos: VideoRecord[]): string {
  * The line that says where the sources of a file came from: the dev page it was located on, or, when hinted images still
  * have no file:line, the command that locates them. Undefined when every hint has its source.
  */
-export function locateNoteOf(result: PageResult, hints: Hint[]): string | undefined {
+export function locateNoteOf(result: PageResult, hints: Hint[], label?: string): string | undefined {
   const l = cleanLocate(result.locate);
-  if (l !== undefined) {
+  // A page with no flagged image has nothing to locate: no line (the "0 of 0" line used to repeat once per page).
+  if (l !== undefined && l.flagged > 0) {
     // Only a flagged image with a resolved project file and line counts: a joined element whose dev build gave no file is not located.
     const resolved = resolvedCountOf(result.images ?? []);
-    return `located on the dev page at ${safeText(l.viewport)}: ${resolved} of ${l.flagged} flagged image(s) have a file:line (the others: see scan --locate-only)`;
+    const where = label === undefined ? "" : ` (${safeText(label)})`;
+    return `located on the dev page at ${safeText(l.viewport)}${where}: ${resolved} of ${l.flagged} flagged image(s) have a file:line (the others: see scan --locate-only)`;
   }
   const without = hints.filter((h) => h.file === undefined).length;
   if (without === 0) return undefined;
-  return `${without} of ${hints.length} image(s) have no file:line: locate them on the dev server (scan <dev-url> --locate-only --from <this file>)`;
+  const where = label === undefined ? "" : `${safeText(label)}: `;
+  return `${where}${without} of ${hints.length} image(s) have no file:line: locate them on the dev server (scan <dev-url> --locate-only --from <this file>)`;
 }
 
 /** The site's images.qualities plan as JSON (null when there is none). The savings are per view, in bytes, and approximate. */
@@ -1376,7 +1436,8 @@ export async function hintsCommand(argv: string[], cwd: string): Promise<{ outpu
   const plan = args.qualities === undefined ? planQualityCap(results, args.maxQualities) : undefined;
   const perPage = results.map((result) => ({ result, hints: hintsOf(result, args.qualities, plan) }));
   const all = perPage.flatMap((p) => p.hints);
-  const notes = perPage.map((p) => locateNoteOf(p.result, p.hints)).filter((n): n is string => n !== undefined);
+  // Several pages: each page's line names the page, so two lines are never the same text.
+  const notes = perPage.map((p) => locateNoteOf(p.result, p.hints, results.length > 1 ? pathOf(p.result.url) : undefined)).filter((n): n is string => n !== undefined);
   if (plan !== undefined) notes.push(qualitiesLine(plan));
   // Sizes proposals the scan dropped because their predicted outcome adds bytes (or saves none): not hints, but counted.
   const dropped = results.reduce((sum, r) => sum + (r.images ?? []).filter((i) => i.fix?.noSaving !== undefined).length, 0);

@@ -132,6 +132,40 @@ describe("buildCheckReport", () => {
   };
   const report = buildCheckReport(input);
 
+  it("writes the resource totals line as plain text, not with an HTML entity for its colon or tilde", () => {
+    const saving = {
+      id: "compression:x",
+      kind: "compression",
+      url: `${SHOP}/app.js`,
+      bytes: 60_000,
+      savedBytes: 50_000,
+      estimate: false,
+      title: "1 text/javascript file(s) from shop.example sent uncompressed",
+      fix: ["enable brotli for text/javascript"],
+    };
+    const withResources = buildCheckReport({ ...input, deep: [{ ...deep[0], resources: [saving] } as PageResult, deep[1], deep[2]] });
+    expect(withResources).toMatch(/^resources: 1 finding\(s\), saves ~49 KB\/view, not in the image totals$/m);
+    expect(withResources).not.toContain("&#58;");
+    expect(withResources).not.toContain("&#126;");
+  });
+
+  it("counts and lists a favicon once for the site, however many pages load it", () => {
+    const icon = {
+      id: "favicon:ico",
+      kind: "favicon",
+      url: `${SHOP}/favicon.ico`,
+      bytes: 15_052,
+      savedBytes: 14_500,
+      estimate: false,
+      title: "favicon /favicon.ico: 48x48, 14.7 KB per first visit",
+      fix: ["replace with a 32x32 PNG"],
+    };
+    const withIcon = buildCheckReport({ ...input, deep: [{ ...deep[0], resources: [icon] } as PageResult, { ...deep[1], resources: [icon] } as PageResult, deep[2]] });
+    expect(withIcon).toMatch(/~14\.2 KB once per first visit \(favicon\)/);
+    expect(withIcon).not.toMatch(/28\.4 KB|~29 KB/);
+    expect(withIcon.split("- favicon:").length - 1).toBe(1);
+  });
+
   it("opens with the site, the counts and the time per phase", () => {
     expect(report.split("\n")[0]).toBe("# imgtune check: `https://shop.example`");
     expect(report).toMatch(/9 URL\(s\) listed, 9 surveyed, \d+ route type\(s\)/);

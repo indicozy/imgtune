@@ -41,6 +41,82 @@ describe("file-level unused share", () => {
   });
 });
 
+describe("framework runtime is not a saving", () => {
+  const ENTRY = `${SITE}/assets/entry.client-CfK99vGw.js`;
+
+  it("names a framework runtime file (no map, bundler name) as not counted, with no split or lazy-load hint", async () => {
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: ENTRY, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBe(0);
+    expect(found.title).toMatch(/^likely framework runtime \(no source map\): entry\.client-CfK99vGw\.js: 70% unused on this page \(/);
+    expect(found.fix.join("\n")).not.toContain("split or lazy-load");
+    expect(found.fix[0]).toMatch(/^framework runtime:/);
+    expect(found.details).toMatchObject({ frameworkRuntime: true });
+    // The line is kept (not dropped), and it is informational, so it is not in the totals.
+    expect(found.kind).toBe("js");
+  });
+
+  it("matches the bundler names of a runtime with no map, under the path each one needs", async () => {
+    const cases = [
+      `${SITE}/assets/jsx-runtime-X1rQYlcj.js`,
+      `${SITE}/_next/static/chunks/framework-8f2a1c.js`,
+      `${SITE}/_next/static/chunks/main-app-19c3.js`,
+    ];
+    for (const url of cases) {
+      const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+      expect(found.savedBytes, url).toBe(0);
+    }
+  });
+
+  it("does not judge framework- or main-app- outside the Next.js chunks folder, nor an inline block or another origin", async () => {
+    const outside = `${SITE}/assets/framework-8f2a1c.js`;
+    const [a] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: outside, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(a.savedBytes).toBeGreaterThan(0);
+    // An inline block whose page URL names a runtime: the page's own URL, not a .js file.
+    const inline = `${SITE}/main-app-page`;
+    const [b] = await findingsOf([page(inline, "home", [chunk({ url: inline, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(b.savedBytes).toBeGreaterThan(0);
+    // A vendor's widget under a Next.js chunks path on its own host: its saving stays.
+    const vendor = "https://widgets.vendor.test/_next/static/chunks/framework-x.js";
+    const [c] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: vendor, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(c.savedBytes).toBeGreaterThan(0);
+    expect(c.title).not.toMatch(/framework runtime/);
+  });
+
+  it("counts a file whose name is not a runtime name, even when it is mostly unused", async () => {
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/assets/root-Dptfg7dO.js`, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBeGreaterThan(0);
+    expect(found.fix[0]).toMatch(/^split or lazy-load/);
+  });
+
+  it("uses the map's module attribution: a chunk whose unused bytes are all react-dom is not a saving", async () => {
+    const modules = [mod("pkg:react-dom", 600, 500, { package: "react-dom", version: "19.1.0" }), mod(ENTRY, 400, 0)];
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: ENTRY, hasMap: true, modules, usedBytes: 500, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBe(0);
+    expect(found.title).toMatch(/^framework runtime: not counted/);
+  });
+
+  it("keeps the saving when any app module has unused bytes in the same chunk", async () => {
+    const modules = [mod("pkg:react-dom", 600, 200, { package: "react-dom" }), mod("src/routes/home.tsx", 400, 300)];
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: ENTRY, hasMap: true, modules, usedBytes: 500, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBeGreaterThan(0);
+    expect(found.fix[0]).toMatch(/^split or lazy-load/);
+  });
+
+  it("does not treat a package that only starts with a framework name as the framework", async () => {
+    const modules = [mod("pkg:react-hook-form", 600, 500, { package: "react-hook-form" })];
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: ENTRY, hasMap: true, modules, usedBytes: 500, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBeGreaterThan(0);
+  });
+
+  it("a runtime-named file on a third-party host is not framework runtime: its saving stays", async () => {
+    const vendorRuntime = "https://cdn.vendor.test/jsx-runtime-1.js";
+    const found = await findingsOf([{ ...page(`${SITE}/`, "home", [chunk({ url: vendorRuntime, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })]), scripts: [{ url: vendorRuntime, transferBytes: 4000 }] }]);
+    const file = found.find((f) => f.url === vendorRuntime && !f.id.includes(":vendor:"));
+    expect(file?.savedBytes).toBeGreaterThan(0);
+    expect(file?.title).not.toMatch(/framework runtime/);
+  });
+});
+
 describe("vendor bytes reconcile with the script responses", () => {
   it("sums the wire bytes of every script response of the vendor, once per URL, including one with no captured text", async () => {
     const vendorA = "https://cdn.vendor.test/a.js";
