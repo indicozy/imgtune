@@ -15,6 +15,7 @@ import { indexCommand, DEFAULT_INDEX_MAX_PAGES, INDEX_USAGE } from "./index-comm
 import { ALLOW_THIRD_PARTY_NOTE } from "./third-party.js";
 import { svgBudgetNoteOf } from "./checks.js";
 import { summaryCommand } from "./summary.js";
+import { UsageError } from "./usage-error.js";
 import { ChromiumMissingError } from "./browser.js";
 import { IMGTUNE_VERSION } from "./version.js";
 
@@ -656,6 +657,11 @@ async function main(): Promise<void> {
 main().catch((err: unknown) => {
   if (err instanceof ChromiumMissingError) {
     console.error(err.message);
+    process.exitCode = 2;
+    return;
+  }
+  if (err instanceof UsageError) {
+    console.error(`imgtune: ${err.message}`);
     process.exitCode = 2;
     return;
   }

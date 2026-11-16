@@ -5,6 +5,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { pagesCommand, splitFormat, textOf } from "../../src/diff/pages-command.js";
+import { UsageError } from "../../src/usage-error.js";
 
 const run = promisify(execFile);
 const ORIGIN = "https://shop.example";
@@ -59,6 +60,14 @@ describe("imgtune pages", () => {
   it("refuses a run without a change source, and a bad --format value", async () => {
     await expect(pagesCommand(["--urls-from", "sitemap.xml"], repo)).rejects.toThrow("pages needs --since");
     expect(() => splitFormat(["--format", "xml"])).toThrow("--format needs text or json");
+  });
+
+  it("names the URL sources pages accepts when no URL is given, as a usage error (not check's usage line)", async () => {
+    const err = await pagesCommand(["--since", "HEAD~1"], repo).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(UsageError);
+    expect((err as Error).message).toContain("pages needs a URL source");
+    expect((err as Error).message).toContain("<origin | sitemap-url | page-url> or --urls-from <file|sitemap-url>");
+    expect((err as Error).message).not.toContain("usage: imgtune check");
   });
 
   it("names a capped page and a site-wide file in the text", () => {
