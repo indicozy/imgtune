@@ -68,3 +68,18 @@ describe("third-party compression findings", () => {
     expect(own?.details?.thirdParty).toBeUndefined();
   });
 });
+
+describe("first-party compression of dynamic responses (val4 nuxt-com 3, 4)", () => {
+  it("names a response-middleware or host fix for a JSON or HTML response, not a static-file setting", async () => {
+    const findings = await phase([
+      text("https://www.site.test/_payload.json", "application/json", 60),
+      text("https://www.site.test/own.css", "text/css", 40),
+    ]);
+    const json = findings.find((f) => f.details?.contentType === "application/json");
+    expect(json?.fix[0]).toMatch(/probably dynamic/);
+    expect(json?.fix[0]).toMatch(/response middleware or the host's setting/);
+    expect(json?.fix[0]).not.toMatch(/gzip_types/);
+    const css = findings.find((f) => f.details?.contentType === "text/css");
+    expect(css?.fix[0]).toMatch(/gzip_types text\/css/);
+  });
+});

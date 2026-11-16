@@ -275,6 +275,12 @@
   font row and the preload row no longer contradict each other (svelte-dev 6, 9). Open: the after scan of svelte-dev still transfers
   the dm-serif face, so that row's bytes are real transfer; why the browser fetches it after the preload is gone is not yet explained.
 
+- A compression finding on HTML or JSON says the response is probably dynamic (a rendered page or a server route): a static-file
+  setting does not reach it, so the fix is the response middleware or the host's setting, and the re-scan shows whether it applied
+  (nuxt-com 3). The per-view saving is per page view, not summed over viewports: the analyzer runs once per view. Open: a Vercel
+  deploy already compresses responses, so the saving may be counted twice there; the scan does not record the response's server
+  header, so this is not yet detected (nuxt-com 4).
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

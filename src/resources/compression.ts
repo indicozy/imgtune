@@ -169,7 +169,15 @@ export const analyzer: ResourceAnalyzer = {
           estimate,
           title: firstPartyTitle({ count: list.length, contentType, host, bytes, brotli, saved }),
           fix: [
-            `enable brotli (or gzip) for ${contentType} responses from ${host} at the server or CDN (nginx: \`brotli on; brotli_types ${contentType};\` or \`gzip on; gzip_types ${contentType};\`)`,
+            // HTML and JSON are often dynamic responses (rendered pages, server routes): a static-file setting (nginx's gzip_types for
+            // files on disk, a build's public-assets option) does not reach them. The fix is the response middleware or the host's setting.
+            ...(/html|json/.test(contentType)
+              ? [
+                  `these ${contentType} responses from ${host} are probably dynamic (rendered pages or server routes): a static-file setting does not compress them; enable compression in the server's response middleware or the host's setting, then re-scan (the measured change shows whether it applied)`,
+                ]
+              : [
+                  `enable brotli (or gzip) for ${contentType} responses from ${host} at the server or CDN (nginx: \`brotli on; brotli_types ${contentType};\` or \`gzip on; gzip_types ${contentType};\`)`,
+                ]),
             `expected: ${kb(brotli)} per view for these files (brotli 11), from ${kb(bytes)}`,
           ],
           details: {
