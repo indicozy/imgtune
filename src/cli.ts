@@ -26,7 +26,7 @@ const progress = (message: string) => {
 const OPTION_HELP = {
   out: ["--out <dir>", "directory for the JSON files (default: .imgtune/scan)"],
   noCache: ["--no-cache", "do not read or write the result cache in .imgtune/cache (the numbers are computed again)"],
-  noResources: ["--no-resources", "skip the resource phase: no capture of the non-image responses, so none of the resource findings (compression, favicons, fonts, SVG, Lottie, 3D, audio)"],
+  noResources: ["--no-resources", "skip the resource phase: no capture of the non-image responses, so none of the resource findings (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS)"],
   checks: [
     "--checks <list>",
     "turn on the opt-in checks: audio (measure the audio re-encode and lazy load), vector (trace flat images to SVG, see --svg-budget), or all. A comma list, e.g. audio,vector. Off by default; an unknown name is an error",
@@ -245,7 +245,7 @@ Options:
   --block-third-party             abort the requests to other sites (off by default; can drop images a page loads from its API)
   --allow-host <h1,h2>            with --block-third-party: keep the requests to these hosts
   --no-cache                      do not read or write the result cache
-  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
+  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
@@ -294,7 +294,7 @@ Options:
   --block-third-party             abort the requests to other sites (off by default; can drop images a page loads from its API)
   --allow-host <h1,h2>            with --block-third-party: keep the requests to these hosts
   --no-cache                      do not read or write the result cache
-  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
+  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
@@ -368,7 +368,7 @@ Options:
   --checks <list>                 opt-in checks: audio, vector, or all (comma list; off by default)
   --svg-budget <N>                with --checks vector: trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
   --no-cache                      do not read or write the result cache
-  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
+  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --root <dir>                    the source folder for --dev (a monorepo sub-folder)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
@@ -484,12 +484,13 @@ Commands:
   compare   the per-image before and after of two scans of one page (saved and sharpness bytes)
   report    a Markdown run report from the ledger (and the compare JSON)
   index     the dev-server index of a site: each page's owner files, chunk files and assets, for the diff check (--index)
+  pages     the pages a change can affect (--since or --changed-files), with the reason of each; nothing is scanned
   check     the production check: survey, heaviest page per route type, deep scan, a Markdown report (browser only)
   audit     the deep mode for a Next.js app: check, plus the route files, the qualities and --dev locate of the sources
   run       the whole flow: survey, heaviest pages, deep scan, locate (--dev), hints, one run directory and summary
   summary   the one-screen summary of a run directory or of scan files
 
-Run "imgtune audit --help", "imgtune check --help", "imgtune run --help", "imgtune summary --help", "imgtune scan --help", "imgtune hints --help", "imgtune image --help", "imgtune compare --help" or "imgtune report --help" for the options of each command.
+Run "imgtune audit --help", "imgtune check --help", "imgtune run --help", "imgtune summary --help", "imgtune scan --help", "imgtune hints --help", "imgtune image --help", "imgtune compare --help", "imgtune report --help", "imgtune index --help" or "imgtune pages --help" for the options of each command.
 
 Options:
   --version           print the version

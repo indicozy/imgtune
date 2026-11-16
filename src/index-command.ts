@@ -33,7 +33,7 @@ export function indexPathsOf(cwd: string, outIndex: string | undefined): { folde
 export const DEFAULT_INDEX_MAX_PAGES = 50;
 
 export const INDEX_USAGE =
-  "usage: imgtune index <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> [--out-index <file>] [--max-pages N] [--out dir] [--route-map file] [--storage-state file] [--ignore-robots] [--no-cache]";
+  "Usage: imgtune index <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> [--out-index <file>] [--max-pages N] [--out dir] [--route-map file] [--storage-state file] [--ignore-robots] [--no-cache]";
 
 /** The index's own flags, and the check's flags for the URL source. */
 export interface IndexArgs {
