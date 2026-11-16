@@ -654,10 +654,10 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const served = member.format;
     const animatedMember = members.find((m) => m.animated !== undefined);
     const lossless = losslessServed(served, animatedMember !== undefined);
-    // A format change is proposed only where a format saving was measured or estimated (a right candidate's sweep). A plain image
-    // with no right candidate has only a same-format resize estimate: its saving is a resize, not a format change (val3 bugs 6b, 7).
+    // A plain image with no right candidate has only a same-format resize estimate: its saving is booked as a resize (below), and the
+    // AVIF proposal for a lossless file stays the advice it always was. The saving is never booked as the format change (val3 bugs 6b, 7).
     const resizeOnly = member.kind === "plain" && member.right === undefined;
-    const best = lossless && saved > 0 && !resizeOnly ? "avif" : served;
+    const best = lossless ? (saved > 0 ? "avif" : served) : served;
 
     // A hidden fix first: an element never shown on load gets no animated encode either (its bytes are not a saving).
     const hiddenFix = hiddenFixOf(members, viewportCount);

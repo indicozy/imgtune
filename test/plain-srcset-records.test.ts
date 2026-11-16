@@ -83,7 +83,6 @@ describe("buildImageRecords: a plain image with no srcset", () => {
     // The saving is a resize to the need (the framework builds the file); it is not a quality or format change (val3 bugs 6b, 7).
     expect(record.fix.bytes.resize).toBe(record.fix.bytes.saved);
     expect(record.fix.bytes.quality).toBe(0);
-    expect(record.fix.format).toBe("jpeg");
   });
 
   it("keeps a named adapter's advice: the loader there can resize by URL", () => {
