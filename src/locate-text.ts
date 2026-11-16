@@ -13,14 +13,29 @@ import type { ImageRecord } from "./images.js";
 /** Bounds of the text search: files listed, bytes read, one file's size, and the whole search's time. */
 export const TEXT_LIMITS = { files: 20_000, bytes: 96 * 1024 * 1024, fileBytes: 2 * 1024 * 1024, ms: 15_000 } as const;
 
-/** Folders that hold no project source: dependencies, build output, caches, virtual environments, version control. */
+/** Folders that hold no project source: dependencies, build and framework output, caches, virtual environments, version control. */
 const SKIP_DIRS = new Set([
-  "node_modules", ".git", "dist", "build", "out", ".next", ".nuxt", ".output", ".astro", ".svelte-kit", ".vercel", ".netlify",
-  ".turbo", ".cache", ".parcel-cache", "coverage", "vendor", "__pycache__", ".venv", "venv", "target",
+  "node_modules", "dist", "build", "out", "_site", "storybook-static", "staticfiles", "coverage", "vendor", "__pycache__", "venv",
+  "target",
 ]);
+/** Dot-folders are skipped by default (.git, .next, .astro, .svelte-kit, .output, .docusaurus, ...), except these: a VitePress theme lives in .vitepress. */
+const DOT_DIRS_KEPT = new Set([".vitepress"]);
+/** Output folders inside a kept dot-folder. */
+const SKIP_PATHS = new Set([".vitepress/cache", ".vitepress/dist"]);
 
-/** The file names a text search reads: scripts, the component formats, and the server templates of the Python, PHP and Ruby stacks. */
-const SOURCE_NAME = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|mdx|html?|njk|twig|liquid|erb|php|hbs|ejs|jinja2?|j2|py)$/i;
+/** The file names a text search reads as source: scripts, the component formats, the server templates of the Python, PHP and Ruby stacks. */
+const SOURCE_NAME = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|html?|njk|twig|liquid|erb|php|hbs|ejs|jinja2?|j2|py)$/i;
+/**
+ * Data and style files: searched and counted toward ambiguity, so a URL that also sits in a markdown page or a JSON file makes a
+ * code hit ambiguous, but never returned as the locate (a locate names a source line that renders the image).
+ */
+const DATA_NAME = /\.(?:mdx?|json|ya?ml|css|scss|sass|less)$/i;
+/** A test, story, fixture or mock file: a hit there is a text match, never the image's render site. */
+const TEST_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|fixtures?)\/|\.(?:test|spec|stories)\.[^/]+$/;
+/** A line that is a comment (a commented-out render site is not one). */
+const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*|<!--|\{#|#(?!\[)|\{\{!--)/;
+/** Whether a file is data (counted, never returned). */
+export const isDataFile = (file: string): boolean => DATA_NAME.test(file);
 /** A project path the text search may name in a result (checked again when a saved scan is read). */
 const RESULT_PATH = /^[\w@.\-/[\]() +]+$/;
 const ASSET_EXT = "(?:png|jpe?g|webp|avif|gif|svg)";
@@ -110,8 +125,9 @@ export async function listSourceTexts(root: string, deadline: number): Promise<{
       const full = join(dir, entry.name);
       const path = rel === "" ? entry.name : `${rel}/${entry.name}`;
       if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name)) await walk(full, path);
-      } else if (entry.isFile() && SOURCE_NAME.test(entry.name)) {
+        const skipDot = entry.name.startsWith(".") && !DOT_DIRS_KEPT.has(entry.name);
+        if (!SKIP_DIRS.has(entry.name) && !skipDot && !SKIP_PATHS.has(path)) await walk(full, path);
+      } else if (entry.isFile() && (SOURCE_NAME.test(entry.name) || DATA_NAME.test(entry.name))) {
         files.push(path);
       }
     }
@@ -172,9 +188,11 @@ interface Candidate {
 function candidatesOf(key: TextKey, lines: Map<string, string[]>): Candidate[] {
   const out: Candidate[] = [];
   if (key.kind === "url") {
+    // A boundary either side: /images/hero.jpg is not the tail of /blog/images/hero.jpg, nor a longer file name.
+    const exact = new RegExp(`(?<![\\w\\-./])${escapeRe(key.needle)}(?![\\w\\-])`);
     for (const [file, rows] of lines) {
       rows.forEach((row, index) => {
-        if (row.includes(key.needle)) out.push({ file, index, basis: "its URL is written on this line" });
+        if (row.includes(key.needle) && exact.test(row)) out.push({ file, index, basis: "its URL is written on this line" });
       });
     }
     return out;
@@ -310,9 +328,13 @@ export async function locateByText(
       const left = narrow(all, lines, ownerSet, alt);
       if (left.length === 1) {
         const c = left[0];
+        if (isDataFile(c.file)) continue;
         const rows = lines.get(c.file) ?? [];
-        // An image only when the matched line itself names an image element: a URL written in a data entry is "text".
-        const kind = IMAGE_ON_LINE.test(rows[c.index] ?? "") ? "image" : "text";
+        // An image only when the matched line itself names an image element in a live source file, inside the owners when they are
+        // known. A URL in a data entry, a test or story, a comment, or a file outside the owners is a text match.
+        const outside = ownerSet !== undefined && ownerSet.size > 0 && !ownerSet.has(c.file);
+        const weak = outside || TEST_PATH.test(c.file) || COMMENT_LINE.test(rows[c.index] ?? "");
+        const kind = !weak && IMAGE_ON_LINE.test(rows[c.index] ?? "") ? "image" : "text";
         found = { file: c.file, line: c.index + 1, kind, basis: c.basis, via: key.kind };
         break;
       }

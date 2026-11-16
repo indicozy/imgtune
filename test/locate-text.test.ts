@@ -179,6 +179,59 @@ describe("locateByText", () => {
   });
 });
 
+describe("which hits count", () => {
+  it("a URL also written in a markdown page makes a code hit ambiguous, and a data-only hit is never the locate", async () => {
+    const root = await project({
+      "src/Card.tsx": "export const a = 'https://cdn.example.com/x/y.png'\n",
+      "docs/page.md": "![x](https://cdn.example.com/x/y.png)\n",
+    });
+    const both = await locateByText([record("d1", "https://cdn.example.com/x/y.png")], { root, owners: () => undefined });
+    expect(both.located).toBe(0);
+    expect(both.ambiguous).toBe(1);
+    const dataOnly = await project({ "docs/page.md": "![x](https://cdn.example.com/only/z.png)\n" });
+    const none = await locateByText([record("d2", "https://cdn.example.com/only/z.png")], { root: dataOnly, owners: () => undefined });
+    expect(none.located).toBe(0);
+    await rm(root, { recursive: true, force: true });
+    await rm(dataOnly, { recursive: true, force: true });
+  });
+
+  it("a hit in a test, a story or a commented-out line is a text match, not an image", async () => {
+    const test = await project({ "src/Card.test.tsx": "const a = 'https://cdn.example.com/t/one.png'\n" });
+    expect((await locateByText([record("t1", "https://cdn.example.com/t/one.png")], { root: test, owners: () => undefined })).finds.get("t1")).toMatchObject({ kind: "text" });
+    const commented = await project({ "src/Old.tsx": "// <img src='https://cdn.example.com/c/two.png' />\n" });
+    expect((await locateByText([record("c1", "https://cdn.example.com/c/two.png")], { root: commented, owners: () => undefined })).finds.get("c1")).toMatchObject({ kind: "text" });
+    await rm(test, { recursive: true, force: true });
+    await rm(commented, { recursive: true, force: true });
+  });
+
+  it("a lone hit outside the known owner files is a text match", async () => {
+    const root = await project({ "src/Other.vue": "<template><img src=\"/o/p.png\" /></template>\n" });
+    const out = await locateByText([record("o1", "/o/p.png")], { root, owners: () => ["src/Dashboard.vue"] });
+    expect(out.finds.get("o1")).toMatchObject({ file: "src/Other.vue", kind: "text" });
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("needles match on boundaries: /images/hero.jpg is not the tail of /blog/images/hero.jpg", async () => {
+    const root = await project({ "src/Blog.astro": "<img src=\"/blog/images/hero.jpg\" />\n" });
+    expect((await locateByText([record("b1", "/images/hero.jpg")], { root, owners: () => undefined })).located).toBe(0);
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("skips build and framework output and dot-folders, but keeps a VitePress theme and drops its cache", async () => {
+    const root = await project({
+      ".docusaurus/gen.tsx": "const a = 'https://cdn.example.com/s/k.png'\n",
+      "_site/index.html": "<img src='https://cdn.example.com/s/k.png'>\n",
+      "storybook-static/x.js": "const a = 'https://cdn.example.com/s/k.png'\n",
+      ".svelte-kit/out.js": "const a = 'https://cdn.example.com/s/k.png'\n",
+      ".vitepress/cache/x.js": "const a = 'https://cdn.example.com/s/k.png'\n",
+      ".vitepress/theme/Hero.vue": "<img src=\"https://cdn.example.com/s/k.png\" />\n",
+    });
+    const out = await locateByText([record("s1", "https://cdn.example.com/s/k.png")], { root, owners: () => undefined });
+    expect(out.finds.get("s1")).toMatchObject({ file: ".vitepress/theme/Hero.vue", line: 1 });
+    await rm(root, { recursive: true, force: true });
+  });
+});
+
 describe("applyTextFinds and the round trip", () => {
   it("writes the find on the record, and a text-search result survives the saved-scan check", async () => {
     const root = await project({ "src/Gallery.vue": "<script>\nconst a = 'https://cdn.example.com/x/y.png'\n</script>\n" });
