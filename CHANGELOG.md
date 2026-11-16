@@ -281,6 +281,9 @@
   deploy already compresses responses, so the saving may be counted twice there; the scan does not record the response's server
   header, so this is not yet detected (nuxt-com 4).
 
+- The loaded-but-not-shown total of a CSS background file counts its bytes once per viewport (not once per layer that draws it), so the
+  hidden total is at most the page's image bytes again (val4, with the sprite fix above).
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

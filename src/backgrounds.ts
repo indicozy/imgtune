@@ -427,15 +427,19 @@ export function buildBackgroundRecords(input: {
     }
     // A layer's entries: the viewports it is shown at, and those it is hidden at with its file downloaded (a hidden layer that
     // was not downloaded is not an entry: there are no bytes to report).
-    const entries: HiddenEntry[] = members
-      .filter((m) => m.hidden !== undefined || m.skipped !== "hidden")
-      .map((m) => ({
+    // One entry per viewport: layers that share a file load its bytes once there, not once per layer.
+    const entries: HiddenEntry[] = [];
+    for (const view of viewports) {
+      const m = members.find((x) => x.viewport.name === view.name && (x.hidden !== undefined || x.skipped !== "hidden"));
+      if (m === undefined) continue;
+      entries.push({
         viewport: { name: m.viewport.name, width: m.viewport.width },
         bytes: m.bytes,
         hidden: m.hidden,
         inPanel: m.inPanel === true,
         hover: m.hover === true,
-      }));
+      });
+    }
     const hiddenFix = hiddenFixCore(entries, viewportCount);
     // The file is resized once, to the widest need: its saving is that resize's, counted once for each page view where it is shown.
     const shownViews = perViewport.filter(shownEntry).length;
