@@ -34,6 +34,7 @@ import {
   isLimitedSrcset,
   isServedShortSrcset,
   makeFileLine,
+  urlParamsOf,
 } from "../src/hints.js";
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
@@ -1513,3 +1514,33 @@ describe("makeFileLine: how the agent makes a new file (val3 bug 4)", () => {
     expect(makeFileLine({ ...base, vendor: { host: "cdn.vendor.example", saved: 1 }, format: { current: "jpeg", best: "avif" } })).toBeUndefined();
   });
 });
+
+describe("makeFileLine: a URL that resizes on request names the parameter, not a sharp command (val3 review 9)", () => {
+  const base: Hint = {
+    id: "u1", page: "https://shop.example/", component: [], selector: "img", sizes: { current: "100vw", proposed: "100vw", basis: "layout-formula" },
+    bytes: { saved: 1024, addedForSharpness: 0 }, rung: "measured-page", notes: [], src: "https://images.unsplash.com/photo-1?w=720&q=80",
+    format: { current: "jpeg", best: "avif" }, srcset: { widths: [320, 640], largest: 640 },
+  };
+
+  it("names the URL parameters (w=, fm=) for a URL that carries them, and no sharp command", () => {
+    expect(urlParamsOf("cdn:images.unsplash.com", base.src ?? "")).toBe("params");
+    const line = makeFileLine({ ...base, urlParams: "params" }) as string;
+    expect(line).toContain("w=320&fm=avif or w=640&fm=avif");
+    expect(line).not.toMatch(/sharp/);
+  });
+
+  it("names Cloudinary's transformation syntax for a Cloudinary image", () => {
+    expect(urlParamsOf("cloudinary", "https://res.cloudinary.com/demo/image/upload/hero.jpg")).toBe("cloudinary");
+    const line = makeFileLine({ ...base, urlParams: "cloudinary" }) as string;
+    expect(line).toContain("w_320 and w_640");
+    expect(line).toContain("f_avif");
+    expect(line).not.toMatch(/sharp/);
+  });
+
+  it("keeps the sharp command for a plain file on a host with no resize parameter", () => {
+    expect(urlParamsOf("plain-img", "https://example.test/a.jpg")).toBeUndefined();
+    expect(urlParamsOf("cdn:cdn.example.net", "https://cdn.example.net/a.jpg")).toBeUndefined();
+    expect(makeFileLine({ ...base, src: "https://example.test/a.jpg" })).toMatch(/sharp-cli/);
+  });
+});
+

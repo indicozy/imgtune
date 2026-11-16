@@ -129,6 +129,11 @@ export interface Hint {
   /** The framework whose component builds the variant files, from the loader or the file (see makeFileLine). */
   framework?: "next" | "astro";
   /**
+   * The image's URL already resizes or converts on request (a named adapter, or a width or format parameter in the URL): the variant
+   * is a URL parameter to change, not a file to make (see makeFileLine). `cloudinary` names its own transformation syntax.
+   */
+  urlParams?: "cloudinary" | "params";
+  /**
    * The browser loaded the file but the element is not shown at some viewports (see HiddenFix). Its bytes are not in the
    * saving (bytes.saved counts the shown viewports' fixes only).
    */
@@ -295,6 +300,8 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     if (record.fix.vendor !== undefined) hint.vendor = { ...record.fix.vendor };
     if ((record.locator.loader ?? "").startsWith("next")) hint.framework = "next";
     else if (hint.file?.endsWith(".astro")) hint.framework = "astro";
+    const urlParams = urlParamsOf(record.locator.loader ?? "", record.current.src ?? "");
+    if (urlParams !== undefined) hint.urlParams = urlParams;
     const cdn = record.fix.cdnQuality;
     if (cdn !== undefined) {
       hint.qualityNote = cdn.handled
@@ -675,6 +682,17 @@ export function renderHint(hint: Hint, rank: number): string[] {
 }
 
 /**
+ * Whether the image's own URL already resizes or converts on request: Cloudinary, or a named adapter (imgix, Unsplash and the like,
+ * whose loader is not a plain or unknown host), or a width or format parameter in the URL. Undefined for a plain file on a host.
+ */
+export function urlParamsOf(loader: string, src: string): "cloudinary" | "params" | undefined {
+  if (loader === "cloudinary") return "cloudinary";
+  const named = loader !== "" && loader !== "plain-img" && loader !== "generic" && loader !== "unknown" && !loader.startsWith("cdn:");
+  if (named) return "params";
+  return /[?&](w|width|h|fm|format|auto|f|q)=/.test(src) ? "params" : undefined;
+}
+
+/**
  * How an agent makes the new files a hint asks for (variant widths, a new format): the framework prop that builds them where the
  * component is Next.js or Astro, else a command on the source file (sharp, the library the image step already uses). Undefined
  * when the hint asks for no new file (a vendor image, or a format already in use with no variants).
@@ -687,6 +705,15 @@ export function makeFileLine(hint: Hint): string | undefined {
   const ext = best ?? hint.format?.current ?? "webp";
   if (hint.framework === "next") {
     return `make it: next/image builds the variants from the width and sizes props (no file to make); the format comes from next.config images.formats (avif, webp)`;
+  }
+  // A URL that already resizes on request: the variant is a parameter of its URL, not a sharp file (val3 review 9).
+  if (hint.urlParams === "cloudinary") {
+    const transforms = widths.length > 0 ? widths.map((w) => `w_${w}`).join(" and ") : "";
+    return `make it: no file to make: request the image through its transformation URL with ${transforms ? `${transforms}, ` : ""}f_${ext} (Cloudinary's transformation syntax in the path)`;
+  }
+  if (hint.urlParams === "params") {
+    const params = widths.length > 0 ? widths.map((w) => `w=${w}&fm=${ext}`).join(" or ") : `fm=${ext}`;
+    return `make it: no file to make: change the image URL's parameters to ${params} (the host resizes or converts on request; check the host supports them)`;
   }
   if (hint.framework === "astro") {
     const formats = ext === "avif" ? '["avif", "webp"]' : `["${ext}"]`;
