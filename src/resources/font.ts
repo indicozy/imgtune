@@ -443,7 +443,9 @@ function familyFindings(items: Inspected[]): ResourceFinding[] {
       // Keyed by the family, not by a file: a family seen in two viewports whose first file differs is still one finding.
       id: `font:${hashOf(family)}-family`,
       kind: "font",
-      url: first.url,
+      // The family's own label: the origin of its files with the family as the fragment (not the first file, whose name would label
+      // the sum of all the faces). The origin keeps the first-party or third-party label.
+      url: `${new URL(first.url).origin}/#font-family=${encodeURIComponent(family)}`,
       bytes,
       savedBytes: 0,
       estimate: false,
