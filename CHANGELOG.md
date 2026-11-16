@@ -206,6 +206,7 @@
 - A font from Astro's fonts API (served from `/_astro/fonts/`) gets the Astro fix: set `formats: ["woff2"]` on that font in the Astro config, which removes its ttf and woff sources. Before, the WOFF2 hint was applied as one config line that kept ttf, and the browser downloaded the larger TTF. The generic WOFF2 hint now says where to get `woff2_compress` (Google's woff2 tools) and that it reads a TTF or OTF.
 - The hints command prints the locate line once per page that has flagged images, and names the page when several are given. Before, a page with no flagged image printed "located on the dev page at <viewport>: 0 of 0 flagged image(s)", so the line appeared twice for two pages.
 - The resource totals line in the check summary is plain text. Before, `summary.md` showed `resources&#58;` and `&#126;145 KB`.
+- A "split or lazy-load" finding on a framework runtime file is labelled "framework runtime: not counted" and saves nothing, so it is not in the totals. A file is framework runtime when its unused bytes are all react, react-dom, react-router, scheduler, next, astro, svelte, vue or nuxt code (the source map's module attribution), or, with no source map, when its name is a bundler's runtime name (`entry.client`, `jsx-runtime`, `framework-`, `main-app`). Before, the react-router runtime chunks were counted as about 71 KB per view of savings that the site cannot act on.
 
 ## 0.3.0 (2026-11-15)
 

@@ -92,12 +92,68 @@ function fileOf(url: string): string {
 const ratioOf = (c: ChunkInput): number => (c.totalBytes > 0 ? c.transferBytes / c.totalBytes : 0);
 
 /**
+ * The packages of a framework's runtime (react, react-dom, react-router, scheduler, next, astro, svelte, vue, nuxt). Their code is
+ * what the framework ships to every page: the site owner cannot split or lazy-load it, so it is not a saving (see isFrameworkRuntime).
+ */
+export const FRAMEWORK_PACKAGES = ["react", "react-dom", "react-router", "scheduler", "next", "astro", "svelte", "vue", "nuxt"];
+/**
+ * The file names of a framework's runtime when there is no source map to attribute its modules: the bundlers' names for the client
+ * entry, the JSX runtime, the framework chunk and the app entry of the router. Kept short on purpose: a name that is not listed is app code.
+ */
+export const FRAMEWORK_FILE = /^(?:entry\.client|jsx-runtime|framework-|main-app)/i;
+
+const isFrameworkPackage = (name: string): boolean => FRAMEWORK_PACKAGES.some((p) => name === p || name.startsWith(`${p}/`));
+
+/**
+ * Whether every unused byte of a chunk is framework runtime, so the chunk's "split or lazy-load" line is informational, not a saving.
+ * With a source map, the unused bytes of each module decide: at least one framework module is unused, and the unused bytes of every
+ * other module (and of the bytes no module claims) are boundary noise (NEVER_RUNS_MAX_USED of the file). Without a map, the file name
+ * decides (FRAMEWORK_FILE). A chunk with any app code unused is not framework runtime.
+ */
+export function isFrameworkRuntime(c: ChunkInput): boolean {
+  if (c.kind !== "js" || c.totalBytes - c.usedBytes <= 0) return false;
+  const attributed = c.modules.filter((m) => m.unusedBytes > 0);
+  if (c.hasMap && attributed.length > 0) {
+    const framework = attributed.filter((m) => m.package !== undefined && isFrameworkPackage(m.package));
+    const other = attributed.filter((m) => !(m.package !== undefined && isFrameworkPackage(m.package)));
+    const frameworkUnused = framework.reduce((sum, m) => sum + m.unusedBytes, 0);
+    const otherUnused = other.reduce((sum, m) => sum + m.unusedBytes, 0);
+    return frameworkUnused > 0 && otherUnused <= NEVER_RUNS_MAX_USED * c.totalBytes;
+  }
+  const name = basenameOf(c.url);
+  return FRAMEWORK_FILE.test(name);
+}
+
+/** The last path segment of a URL, undecoded (empty for a URL with none). */
+function basenameOf(url: string): string {
+  try {
+    return new URL(url).pathname.split("/").filter((s) => s !== "").pop() ?? "";
+  } catch {
+    return url;
+  }
+}
+
+/**
  * The file-level finding: the share of the file unused on the page, applied to its transfer bytes. `inline`: the file is one of the
  * page's inline blocks (its URL is the page's), so its saving is a share of the document's transfer bytes (see page-input.ts).
+ * A framework runtime file (isFrameworkRuntime) is informational: no saving, the unused bytes are named in the details.
  */
 function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: boolean): ResourceFinding {
   const file = fileOf(c.url);
   const saved = unusedShare * c.transferBytes;
+  if (isFrameworkRuntime(c)) {
+    return {
+      id: `${c.kind}:${hash(key)}`,
+      kind: c.kind,
+      url: c.url,
+      bytes: c.transferBytes,
+      savedBytes: 0,
+      estimate: true,
+      title: `framework runtime: not counted: ${file}: ${pct(unusedShare)} unused on this page (${kib(saved)} of transfer)`,
+      fix: [`framework runtime: the framework ships this code to every page; no project change is named (not a saving)`],
+      details: { unusedShare, decodedBytes: c.totalBytes, usedBytes: c.usedBytes, frameworkRuntime: true, unusedTransfer: saved, ...(inline ? { inline: true } : {}) },
+    };
+  }
   return {
     id: `${c.kind}:${hash(key)}`,
     kind: c.kind,
@@ -110,6 +166,11 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: bo
     // The sizes are of the captured text (decoded); the saving is the unused share of the transfer bytes.
     details: { unusedShare, decodedBytes: c.totalBytes, usedBytes: c.usedBytes, ...(inline ? { inline: true } : {}) },
   };
+}
+
+/** The bytes a finding claims of a file, for the vendor line: a framework runtime line claims its unused bytes, though it saves none. */
+function claimedBytesOf(f: ResourceFinding): number {
+  return f.details?.frameworkRuntime === true && typeof f.details.unusedTransfer === "number" ? f.details.unusedTransfer : f.savedBytes;
 }
 
 /** A CSS or minify saving too small to act on: under 1 KB, or under 5% of the file's transfer bytes. Not reported. */
@@ -376,7 +437,7 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
       const url = urlOf.get(row.vendor);
       if (url === undefined) continue;
       const vendorUrls = new Set(itemsPerPage[i].filter((item) => item.key === row.vendor).map((item) => item.url));
-      const claimed = out.reduce((total, f) => (vendorUrls.has(f.url) ? total + f.savedBytes : total), 0);
+      const claimed = out.reduce((total, f) => (vendorUrls.has(f.url) ? total + claimedBytesOf(f) : total), 0);
       const bytes = row.bytesPerView;
       out.push({
         id: `js:vendor:${hash(row.vendor)}`,

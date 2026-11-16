@@ -41,6 +41,65 @@ describe("file-level unused share", () => {
   });
 });
 
+describe("framework runtime is not a saving", () => {
+  const ENTRY = `${SITE}/assets/entry.client-CfK99vGw.js`;
+
+  it("names a framework runtime file (no map, bundler name) as not counted, with no split or lazy-load hint", async () => {
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: ENTRY, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBe(0);
+    expect(found.title).toMatch(/^framework runtime: not counted: entry\.client-CfK99vGw\.js: 70% unused on this page \(/);
+    expect(found.fix.join("\n")).not.toContain("split or lazy-load");
+    expect(found.fix[0]).toMatch(/^framework runtime:/);
+    expect(found.details).toMatchObject({ frameworkRuntime: true });
+    // The line is kept (not dropped), and it is informational, so it is not in the totals.
+    expect(found.kind).toBe("js");
+  });
+
+  it("matches the bundler names of a runtime with no map: jsx-runtime, framework-, main-app", async () => {
+    for (const name of ["jsx-runtime-X1rQYlcj.js", "framework-8f2a1c.js", "main-app-19c3.js"]) {
+      const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/assets/${name}`, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+      expect(found.savedBytes, name).toBe(0);
+    }
+  });
+
+  it("counts a file whose name is not a runtime name, even when it is mostly unused", async () => {
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/assets/root-Dptfg7dO.js`, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBeGreaterThan(0);
+    expect(found.fix[0]).toMatch(/^split or lazy-load/);
+  });
+
+  it("uses the map's module attribution: a chunk whose unused bytes are all react-dom is not a saving", async () => {
+    const modules = [mod("pkg:react-dom", 600, 500, { package: "react-dom", version: "19.1.0" }), mod(ENTRY, 400, 0)];
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: ENTRY, hasMap: true, modules, usedBytes: 500, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBe(0);
+    expect(found.title).toMatch(/^framework runtime: not counted/);
+  });
+
+  it("keeps the saving when any app module has unused bytes in the same chunk", async () => {
+    const modules = [mod("pkg:react-dom", 600, 200, { package: "react-dom" }), mod("src/routes/home.tsx", 400, 300)];
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: ENTRY, hasMap: true, modules, usedBytes: 500, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBeGreaterThan(0);
+    expect(found.fix[0]).toMatch(/^split or lazy-load/);
+  });
+
+  it("does not treat a package that only starts with a framework name as the framework", async () => {
+    const modules = [mod("pkg:react-hook-form", 600, 500, { package: "react-hook-form" })];
+    const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: ENTRY, hasMap: true, modules, usedBytes: 500, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(found.savedBytes).toBeGreaterThan(0);
+  });
+
+  it("a framework runtime file on a third-party host claims its unused bytes on the vendor line, so they are counted once", async () => {
+    // The runtime is not a saving, so the vendor line may not count its unused bytes again.
+    const vendorRuntime = "https://cdn.vendor.test/jsx-runtime-1.js";
+    const found = await findingsOf([{ ...page(`${SITE}/`, "home", [chunk({ url: vendorRuntime, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })]), scripts: [{ url: vendorRuntime, transferBytes: 4000 }] }]);
+    const runtime = found.find((f) => f.url === vendorRuntime && f.id.startsWith("js:") && !f.id.includes(":vendor:"));
+    expect(runtime?.savedBytes).toBe(0);
+    const vendor = found.find((f) => f.id.includes(":vendor:"));
+    expect(vendor).toBeDefined();
+    expect(vendor?.savedBytes).toBe(0);
+  });
+});
+
 describe("vendor bytes reconcile with the script responses", () => {
   it("sums the wire bytes of every script response of the vendor, once per URL, including one with no captured text", async () => {
     const vendorA = "https://cdn.vendor.test/a.js";
