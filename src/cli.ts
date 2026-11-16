@@ -484,7 +484,7 @@ Options:
 
 const USAGE = `Usage: imgtune <command> [options]
 
-imgtune measures page weight on live pages (images, video, hidden downloads, fonts, compression, 3D, audio, Lottie, SVG) and prints the fix for each.
+imgtune measures page weight on live pages (images, video, hidden downloads, fonts, compression, loading, JavaScript and CSS, 3D, audio, Lottie, SVG) and prints the fix for each. The diff check (check or audit with --since or --changed-files, and pages) reports what a pull request adds.
 
 Commands:
   scan      measure live pages by URL, with no source, config or dev server (writes JSON to --out)
