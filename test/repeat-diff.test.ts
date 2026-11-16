@@ -1,9 +1,12 @@
 // The repeat comparison (repeat-diff.ts): two scan folders of the same URLs, compared page by page. The folders are
 // fixtures in test/fixtures/repeat-diff, page JSONs as scan --out writes them, read with readPages.
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { compareRuns, summarizePage, type PageSummary } from "../src/repeat-diff.js";
-import { readPages } from "../src/summary.js";
+import { readPages, readRunPages } from "../src/summary.js";
 import type { PageResult } from "../src/remote.js";
 
 const FIXTURES = join(import.meta.dirname, "fixtures", "repeat-diff");
@@ -113,5 +116,25 @@ describe("the fallback URL set has the hash's scope", () => {
       resources: [],
     } as unknown as PageResult;
     expect(summarizePage(page).imageUrls).toEqual(["/hidden.jpg", "/shown.jpg"]);
+  });
+});
+
+describe("readRunPages: failed pages in a scan folder", () => {
+  it("lists a failed or blocked page with its status and reads the ok page, without an error", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "imgtune-repeat-"));
+    const ok = JSON.parse(readFileSync(join(FIXTURES, "run-a", (await readdir(join(FIXTURES, "run-a"))).find((n) => n.endsWith(".json"))!), "utf8"));
+    writeFileSync(join(dir, "ok.json"), JSON.stringify(ok));
+    const failed = { url: "https://example.com/failed/", status: "failed", complete: true, error: "page.goto: net::ERR_FAILED\nCall log:\n  - navigating" };
+    writeFileSync(join(dir, "failed.json"), JSON.stringify(failed));
+    const blocked = { url: "https://example.com/blocked/", status: "blocked", complete: true, error: "challenge at iphone-15 (HTTP 202)" };
+    writeFileSync(join(dir, "blocked.json"), JSON.stringify(blocked));
+
+    const run = await readRunPages(dir);
+    expect(run.pages.map((p) => p.url)).toEqual([ok.url]);
+    // In file-name order (blocked.json, then failed.json).
+    expect(run.failed).toEqual([
+      { url: "https://example.com/blocked/", status: "blocked", error: "challenge at iphone-15 (HTTP 202)" },
+      { url: "https://example.com/failed/", status: "failed", error: "page.goto: net::ERR_FAILED" },
+    ]);
   });
 });
