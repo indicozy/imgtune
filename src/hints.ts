@@ -351,7 +351,8 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
       // target's bytes already holds the width change. Adding the record's sizes part would count it twice. A real sizes
       // proposal is still printed as information (renderHint), but it adds nothing to the saving.
       const encoded = animatedSavingOf(record.fix.animated);
-      hint.bytes = { saved: encoded, addedForSharpness: record.fix.bytes.addedForSharpness, quality: encoded };
+      // The loaded-but-not-shown bytes (notShown) are not the encode's saving, but they stay in the JSON (val3 review 10).
+      hint.bytes = { saved: encoded, addedForSharpness: record.fix.bytes.addedForSharpness, quality: encoded, ...(hint.bytes.notShown !== undefined ? { notShown: hint.bytes.notShown } : {}) };
     }
     return hint;
   });

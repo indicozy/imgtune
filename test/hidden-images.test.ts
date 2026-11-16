@@ -447,3 +447,19 @@ describe("revealed by an interaction is load-on-demand, never remove, and apart 
     expect(text).not.toMatch(/shown on interaction/);
   });
 });
+
+describe("an animated hidden image keeps its notShown bytes in the JSON (val3 review 10)", () => {
+  it("the animated branch of hintsOf keeps bytes.notShown next to its encode saving", () => {
+    const record = {
+      id: "anim1", page: "https://example.test/", locator: { component: [], selector: "img#gif", classes: "", loader: "plain-img" },
+      tunable: { width: true, quality: true }, current: { src: "https://example.test/a.gif", srcsetCandidates: [], quality: 75 },
+      lazy: false, lcpViewports: [], perViewport: [], fix: { bytes: { saved: 0, addedForSharpness: 0 }, animated: { info: { format: "gif", frames: 3, durationMs: 1000, loop: 0 }, context: "img", perViewBytes: 50_000 } },
+      hidden: { reasons: ["clipped"], inPanel: false, viewports: ["mobile"], shownIn: [], of: 1, widths: { mobile: 390 }, action: "lazy", perViewBytes: 12_000 },
+      evidence: { rung: "measured-page", notes: [] },
+    };
+    const [hint] = hintsOf({ url: "https://example.test/", images: [record] } as never);
+    expect(hint.animated).toBeDefined();
+    expect(hint.bytes.notShown).toBe(12_000);
+  });
+});
+
