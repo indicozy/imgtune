@@ -132,10 +132,14 @@ describe("the measured, locate and sizes-only flow on a local server", () => {
       expect(result.output).toMatch(/text search of the project/);
       const out = JSON.parse(await readFile(join(dir, "extra.json"), "utf8")) as PageResult;
       expect(out.locate?.joined).toBe(0);
-      // The text-located image is no longer "not located", so its join reason is not counted.
+      // The text-located image is no longer "not located", but its join reason stays visible as text-located, not joined.
       expect(out.locate?.reasons).toEqual({});
-      expect(out.images?.[0].locator.via).toBe("text-search");
-      expect(out.images?.[0].locator.file).toBe("src/components/ProductCard.tsx");
+      expect(out.locate?.textNotJoined).toEqual({ "count-differs": 1 });
+      const located = out.images?.[0].locator;
+      const fixture = (await readFile(join(dir, "src/components/ProductCard.tsx"), "utf8")).split("\n");
+      expect(located).toMatchObject({ via: "text-search", file: "src/components/ProductCard.tsx", kind: "image", verified: false });
+      expect(located?.line).toBe(fixture.findIndex((row) => row.includes('src="/img/p1-1280.jpg"')) + 1);
+      expect(result.output).toMatch(/located by text, not joined, 1: .*different number/);
     } finally {
       devState.extra = false;
     }

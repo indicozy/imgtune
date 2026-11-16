@@ -39,6 +39,11 @@ export interface LocateSummary {
   noOrder: number;
   /** How many flagged images were not joined, by reason. */
   reasons: Record<string, number>;
+  /**
+   * Flagged images that a text search located although their dev element did not join, by the join reason (the reason the dev
+   * page did not match them). Kept visible: a mismatched dev page is still a mismatch, even when the text search finds the file.
+   */
+  textNotJoined?: Record<string, number>;
 }
 
 /** An image element of the dev page at the locate viewport, with its source when the dev build resolved one. */
@@ -528,6 +533,15 @@ export function cleanLocate(raw: unknown): LocateSummary | undefined {
     if (!LOCATE_REASON_CODES.includes(code) || !isCount(count)) return undefined;
     reasons[code] = count;
   }
+  let textNotJoined: Record<string, number> | undefined;
+  if (block.textNotJoined !== undefined) {
+    if (block.textNotJoined === null || typeof block.textNotJoined !== "object" || Array.isArray(block.textNotJoined)) return undefined;
+    textNotJoined = {};
+    for (const [code, count] of Object.entries(block.textNotJoined as Record<string, unknown>)) {
+      if (!LOCATE_REASON_CODES.includes(code) || !isCount(count)) return undefined;
+      textNotJoined[code] = count;
+    }
+  }
   return {
     url,
     viewport: block.viewport,
@@ -540,6 +554,7 @@ export function cleanLocate(raw: unknown): LocateSummary | undefined {
     devLeft: block.devLeft as number,
     noOrder: block.noOrder as number,
     reasons,
+    ...(textNotJoined !== undefined ? { textNotJoined } : {}),
   };
 }
 

@@ -6,7 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic.js";
 import { DEFAULT_VIEWPORTS } from "./config.js";
-import { applyLocate, applyLocateVideos, devImagesOf, devVideosOf, isFlagged, isFlaggedVideo, joinLocate, joinKeyOfImage, joinKeyOfRecord, joinVideos, locateReasons, readMeasuredScan, resolvedCountOf, resolvedVideoCountOf, type DevImage, type LocateSummary, type MeasuredPage } from "./locate-join.js";
+import { applyLocate, applyLocateVideos, devImagesOf, devVideosOf, isFlagged, isFlaggedVideo, joinLocate, joinKeyOfImage, joinKeyOfRecord, joinVideos, locateReasons, readMeasuredScan, resolvedCountOf, resolvedVideoCountOf, type DevImage, type LocateJoin, type LocateSummary, type MeasuredPage } from "./locate-join.js";
 import { observeLight, rootOf } from "./remote.js";
 import { applyTextFinds, locateByText, projectRelative, TEXT_LIMITS } from "./locate-text.js";
 import { parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
@@ -124,6 +124,15 @@ export function locateCountLine(flagged: number, joined: number, resolved: numbe
   return `flagged images: ${flagged}; located (file:line): ${resolved}; joined to the dev page: ${joined}; not located: ${flagged - resolved}`;
 }
 
+/** The join reasons of the flagged images that a text search located without a join, counted by reason (undefined when none). */
+export function textNotJoinedOf(join: LocateJoin, finds: Map<string, unknown>): Record<string, number> | undefined {
+  const counts: Record<string, number> = {};
+  for (const [record, reason] of join.reasons) {
+    if (finds.has(record.id)) counts[reason.code] = (counts[reason.code] ?? 0) + 1;
+  }
+  return Object.keys(counts).length > 0 ? counts : undefined;
+}
+
 /** `imgtune scan <dev-url> --locate-only`: the text to print and the exit code (1 when nothing joined). */
 export async function locateCommand(argv: string[], cwd: string, log: (message: string) => void): Promise<{ output: string; exitCode: number }> {
   const args = parseLocateArgs(argv);
@@ -206,6 +215,7 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
     devLeft: join.devLeft.length,
     noOrder: join.noOrder,
     reasons: locateReasons(join, resolvedDev + textJoined, new Set(text.finds.keys())),
+    textNotJoined: textNotJoinedOf(join, text.finds),
   };
   const located: PageResult = {
     ...measured,
@@ -223,6 +233,9 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
     locateCountLine(summary.flagged, summary.joined, resolved),
   ];
   for (const [code, count] of Object.entries(summary.reasons)) lines.push(`  not located, ${count}: ${REASON_TEXT[code] ?? code}`);
+  for (const [code, count] of Object.entries(summary.textNotJoined ?? {})) {
+    lines.push(`  located by text, not joined, ${count}: ${REASON_TEXT[code] ?? code} (the dev page did not match these images; the file is a text match)`);
+  }
   if (text.searched > 0) {
     lines.push(
       text.complete
