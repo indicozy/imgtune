@@ -290,6 +290,8 @@ export function joinLocate(
   for (const record of records) {
     // A poster never joins an <img> (see isFlagged): skipped, so it can never take another element's file:line.
     if (record.poster === true) continue;
+    // A CSS background is no <img> of the dev page and has no element order (it is never located, see isFlagged): not counted.
+    if (record.kind === "css-background") continue;
     const entry: ImagePerViewport | undefined = record.perViewport.find((p) => p.viewport === viewport);
     if (!entry) {
       if (flagged(record)) notMeasured.push(record);

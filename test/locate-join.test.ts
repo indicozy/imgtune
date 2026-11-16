@@ -142,6 +142,17 @@ describe("joinLocate", () => {
     expect(join.noOrder).toBe(1);
   });
 
+  it("does not count a CSS background as an element without an order: it has none, and is never located", () => {
+    // A background layer that was saved (flagged) and has no element order: the stale-scan count must not include it, but an
+    // <img> with no order still does.
+    const background = { ...measured("bg", { domIndex: undefined, saved: 40_000 }), kind: "css-background" } as ImageRecord;
+    const img = measured("old", { domIndex: undefined });
+    const join = joinLocate([background, img], "iphone-15", [dev(1)], always);
+    expect(join.noOrder).toBe(1);
+    const onlyBackground = joinLocate([background], "iphone-15", [], always);
+    expect(onlyBackground.noOrder).toBe(0);
+  });
+
   it("only pairs flagged records, but counts every measured element in the groups", () => {
     const records = [measured("unflagged", { domIndex: 1, saved: 0 }), measured("flagged", { domIndex: 2 })];
     const join = joinLocate(records, "iphone-15", [dev(1), dev(2, { file: "src/D.tsx", line: 7 })], (r) => isFlagged(r));
