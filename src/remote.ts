@@ -79,7 +79,7 @@ import {
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
-import { replayActive, replayHarPath } from "./replay.js";
+import { replayActive, replayHarPath, transferSizesOfHar } from "./replay.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
@@ -2458,6 +2458,8 @@ async function readGroup(
       // Replay for development (IMGTUNE_REPLAY_HAR, see replay.ts): registered last, so the recorded page answers first.
       const replayHar = replayHarPath(pageUrl, first.name);
       if (replayHar !== undefined) await context.routeFromHAR(replayHar, { notFound: "abort" });
+      // The recorded wire sizes of this replay's responses (see transferSizesOfHar): a replay serves decoded bodies.
+      const replayTransfer = replayHar !== undefined ? transferSizesOfHar(replayHar) : undefined;
       context.on("requestfailed", (request) => {
         if (request.resourceType() === "stylesheet") failedSheets.add(request.url());
       });
@@ -2513,7 +2515,7 @@ async function readGroup(
         if (captureResources && !light) {
           const record = resourceRecordOf(response, pageUrl, "", contentType);
           others.set(response.url(), record);
-          resourceReads.push(readResourceBody(record, response, captureResources).catch(() => {}));
+          resourceReads.push(readResourceBody(record, response, captureResources, replayTransfer?.get(response.url())).catch(() => {}));
         }
         // A font's body is read for its digest only (the index's asset join); the resource analyzers read their own copy.
         if (indexOn && !light && isFontResponse(response.url(), contentType)) {
