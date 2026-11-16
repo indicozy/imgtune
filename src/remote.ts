@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Page, Response as BrowserResponse } from "playwright";
 import { launchChromium } from "./browser.js";
+import { trackContext } from "./scan-scope.js";
 import sharp, { type Sharp } from "sharp";
 import { writeFileAtomic, sha1 } from "./atomic.js";
 import { MAX_INPUT_PIXELS, openImage } from "./image-open.js";
@@ -2417,6 +2418,7 @@ async function readGroup(
       proxy: { server: egress.url, bypass: "<-loopback>" },
       ...(storageState !== undefined ? { storageState } : {}),
     }));
+    trackContext(context);
     // The LCP observer is in place before the page's own scripts (a light read takes no LCP).
     if (!light) await installLcpObserver(context);
     try {
@@ -4084,11 +4086,11 @@ export interface ScanPlan {
 }
 
 /** The settings of a scan. An explicit flag always wins over the --survey preset, and --no-quality is the same as the preset's. */
-export function scanPlan(args: ScanArgs): ScanPlan {
+export function scanPlan(args: Partial<ScanArgs>): ScanPlan {
   const survey = args.survey === true;
   return {
     viewports: args.viewports ?? (survey ? [...SURVEY_VIEWPORTS] : undefined),
-    quality: args.quality && !survey,
+    quality: args.quality === true && !survey,
     pageConcurrency: args.pageConcurrency ?? (survey ? SURVEY_PAGE_CONCURRENCY : 1),
     idleTimeoutMs: args.idleTimeoutMs ?? (survey ? SURVEY_IDLE_TIMEOUT_MS : NETWORK_IDLE_TIMEOUT_MS),
     survey,
@@ -4267,6 +4269,10 @@ async function scanPage(
     log: (message: string) => void;
     /** The GPU scorer of this run, when --gpu was given and it started. */
     gpu?: GpuScorer;
+    /** Aborts the scan (the engine): checked between the steps and by the contexts it opened (see scan-scope.ts). */
+    signal?: AbortSignal;
+    /** Progress events (see ScanProgress). Undefined: none. */
+    progress?: (event: ScanProgress) => void;
   },
   pageUrl: string,
   robotsFor: (origin: string, allowPrivate: boolean) => Promise<string | undefined>,
@@ -4335,12 +4341,18 @@ async function scanPage(
   const groupOutcomes = await settleLimit(groups, run.viewportConcurrency, (group) => {
     count("page loads");
     count("viewport loads", group.length);
+    for (const viewport of group) run.progress?.({ step: "load", message: `${viewport.name}: load started`, url: pageUrl, viewport: viewport.name });
     return observeLoads(browser, pageUrl, group, guard, run.loadCapMs, run.storageState, false, undefined, run.idleTimeoutMs, false, run.resources, run.indexOn);
   });
   const outcomes = run.viewports.map((viewport) => {
     const index = groups.findIndex((group) => group.includes(viewport));
     const groupOutcome = groupOutcomes[index];
     return groupOutcome.ok ? groupOutcome.value[groups[index].indexOf(viewport)] : groupOutcome;
+  });
+  outcomes.forEach((outcome, index) => {
+    const name = run.viewports[index].name;
+    const shown = outcome.ok ? `loaded, ${outcome.value.images?.length ?? 0} image element(s)` : "failed";
+    run.progress?.({ step: "load", message: `${name}: ${shown}`, url: pageUrl, viewport: name });
   });
   const observations: ViewportObservation[] = [];
   let finalUrl: string | undefined;
@@ -4664,98 +4676,187 @@ async function resumeStaged(run: PageRun, url: string): Promise<{ page: Measured
 
 const isMeasured = (outcome: PageResult | MeasuredPage): outcome is MeasuredPage => "analyse" in outcome;
 
-/** The run's shared state: the browser's fetcher, the scorer, the robots cache and the options each page reads. */
+/** A progress event of a scan. `load` is per viewport; `images` and `score` are per page; `log` carries a run message. */
+export interface ScanProgress {
+  step: "load" | "images" | "score" | "log" | "done";
+  message: string;
+  /** The share done, 0 to 100, when the step counts its work. */
+  pct?: number;
+  url?: string;
+  viewport?: string;
+}
+
+/**
+ * The options of one scan with no file writes: what scanOnce and the engine share. `projectDir` is the folder source
+ * files are read from (undefined: none is read, so every image stays unread). `resultCache` is the scan's cache (undefined:
+ * none). `userAgent` is probed per scan when undefined. `progress` gets the events of ScanProgress.
+ */
+export type CoreScanOptions = Omit<ScanOptions, "outDir" | "cwd" | "cache" | "resume" | "maxPages" | "maxImages" | "report" | "expectImages"> & {
+  projectDir?: string;
+  resultCache?: ResultCache;
+  userAgent?: string;
+  progress?: (event: ScanProgress) => void;
+};
+
+type RobotsFor = (origin: string, allowPrivate: boolean) => Promise<string | undefined>;
+
+/**
+ * The state of one scan, built per call: the fetcher, the scorer, the flat-image buffers, the source maps, the robots
+ * cache and the options each page reads. Nothing here is shared with another scan; the browser is the caller's.
+ */
+export function runStateOf(opts: CoreScanOptions, userAgent: string, gpu: GpuScorer | undefined): { run: PageRun; robotsFor: RobotsFor } {
+  const resolver = opts.resolver ?? systemResolver;
+  const liveFetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
+  // Under replay every body (a srcset candidate, a media file, a vector input) comes from the recorded HARs, never the network.
+  const recorded = recordedBodies();
+  const fetcher = recorded !== undefined ? replayFetcher(recorded, liveFetcher) : liveFetcher;
+  const deps: QualityDeps = {
+    score: makeScorer("ssimulacra2", { projectDir: opts.projectDir, gpu }),
+    cache: opts.resultCache,
+    resourceRun: newResourceRun((opts.resourceTime ?? DEFAULT_RESOURCE_TIME_S) * 1000),
+    jsCss: new Map(),
+    checks: opts.checks,
+    embedVendors: opts.embedVendors,
+    scorerId: gpu !== undefined ? `gpu:${gpu.deviceName}` : "cpu",
+    cpuScored: gpu !== undefined ? () => gpu.cpuScores : undefined,
+  };
+  const run: PageRun = {
+    viewports: opts.viewports,
+    aggressive: opts.aggressive,
+    quality: opts.quality,
+    fetcher,
+    deps,
+    loadCapMs: opts.loadCapMs ?? LOAD_EVENT_CAP_MS,
+    resolver,
+    connectAddress: opts.connectAddress,
+    ignoreRobots: opts.ignoreRobots === true,
+    harness: opts.harness === true,
+    sourceMaps: new Map(),
+    sourceMapCap: opts.index === true ? INDEX_MAPS_PER_SCAN : MAX_MAPS_PER_SCAN,
+    indexOn: opts.index === true,
+    // The browser's own bytes of the flat images the vector check may trace (see FlatBuffers); none without the check.
+    flatBuffers: new FlatBuffers(opts.quality && opts.survey !== true && opts.checks?.has("vector") === true ? (opts.svgBudget ?? DEFAULT_SVG_BUDGET) : 0),
+    storageState: opts.storageState,
+    thirdParty: opts.thirdParty ?? DEFAULT_THIRD_PARTY,
+    qualityFor: opts.qualityFor,
+    maxVideoWidths: opts.maxVideoWidths,
+    projectDir: opts.projectDir,
+    projectRoot: opts.root,
+    viewportConcurrency: opts.viewportConcurrency ?? VIEWPORT_CONCURRENCY,
+    idleTimeoutMs: opts.idleTimeoutMs ?? NETWORK_IDLE_TIMEOUT_MS,
+    sharedLoads: opts.sharedLoads === true,
+    // The analyzers of the run's checks: a check that is off keeps no body for its files (see capture.ts).
+    resources: opts.resources !== false ? analyzersFor(opts.checks) : (false as const),
+    estimates: opts.survey !== true,
+    log: opts.log,
+    gpu,
+    signal: opts.signal,
+    progress: opts.progress,
+  };
+  const robotsCache = new Map<string, Promise<string | undefined>>();
+  const robotsFor: RobotsFor = (origin, allowPrivate) => {
+    let pending = robotsCache.get(origin);
+    if (!pending) {
+      pending = fetcher
+        .get(`${origin}/robots.txt`, { maxBytes: MAX_ROBOTS_BYTES, allowPrivate })
+        .then((body) => body?.toString("utf8"));
+      robotsCache.set(origin, pending);
+    }
+    return pending;
+  };
+  return { run, robotsFor };
+}
+
+/** The AbortError a cancelled scan rejects with. Callers test the name. */
+export function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new DOMException("The scan was aborted.", "AbortError");
+}
+
+/** The viewports named (the CLI's --viewports names), in the default order; undefined means all of them. Throws on an unknown name. */
+export function viewportsOf(names: readonly string[] | undefined): Viewport[] {
+  if (names === undefined) return DEFAULT_VIEWPORTS.map((v) => ({ ...v }));
+  const unknown = names.filter((name) => !DEFAULT_VIEWPORTS.some((v) => v.name === name));
+  if (unknown.length > 0) throw new Error(`unknown viewport: ${unknown.map((name) => safeText(name)).join(", ")}`);
+  if (names.length === 0) throw new Error("no viewport given");
+  return DEFAULT_VIEWPORTS.filter((v) => names.includes(v.name)).map((v) => ({ ...v }));
+}
+
+/** The user agent of a browser's fresh context: the one the fetches send (see runStateOf). */
+export async function probeUserAgent(browser: Browser): Promise<string> {
+  const probe = await browser.newContext();
+  try {
+    return await (await probe.newPage()).evaluate(() => navigator.userAgent);
+  } finally {
+    await probe.close();
+  }
+}
+
+/** The core options of a CLI-style run: the options as given, the project folder, and the cache under the scan's folder. */
+async function coreOf(opts: ScanOptions): Promise<CoreScanOptions> {
+  let resultCache: ResultCache | undefined;
+  if (opts.cache !== false) {
+    resultCache = new ResultCache(opts.cacheDir ?? join(opts.cwd, CACHE_DIR));
+    await resultCache.trim();
+  }
+  return { ...opts, projectDir: opts.cwd, resultCache };
+}
+
+/**
+ * One page measured and analysed in memory on `browser`, with the run's estimates: the core that scanOnce and the engine
+ * share. Writes nothing. Throws an AbortError when the run's signal is aborted (checked between the steps).
+ */
+export async function measureInMemory(browser: Browser, run: PageRun, robotsFor: RobotsFor, pageUrl: string): Promise<PageResult> {
+  throwIfAborted(run.signal);
+  const outcome = await scanPage(browser, run, pageUrl, robotsFor);
+  throwIfAborted(run.signal);
+  if (!isMeasured(outcome)) return { ...outcome, scorer: scorerOf(run.gpu) };
+  const { value, fallbacks } = await withEstimates((store) => outcome.analyse(store), QUALITY_PARALLEL, {
+    collected: (provisional) => run.progress?.({ step: "images", url: pageUrl, message: `${provisional.counts?.images ?? 0} images found` }),
+    job: (done, total) =>
+      run.progress?.({ step: "score", url: pageUrl, message: `estimate ${done} of ${total}`, pct: Math.round((done / total) * 100) }),
+    stop: () => run.signal?.aborted === true,
+  });
+  throwIfAborted(run.signal);
+  return { ...value, scorer: scorerOf(run.gpu, fallbacks) };
+}
+
+/**
+ * The run's shared state of a CLI-style run: the GPU scorer (started once and closed however the run ends), the browser
+ * (launched and closed here unless the caller gave one), and the result cache. The CLI's timing report prints here.
+ */
 async function withScanRun<T>(
   opts: ScanOptions,
-  body: (browser: Browser, run: Parameters<typeof scanPage>[1], robotsFor: (origin: string, allowPrivate: boolean) => Promise<string | undefined>) => Promise<T>,
+  body: (browser: Browser, run: PageRun, robotsFor: RobotsFor) => Promise<T>,
 ): Promise<T> {
   resetTiming();
-  // The GPU program is started once per run and closed however the run ends: a left-open child keeps the CLI alive.
-  const gpu = opts.gpu !== undefined ? await startGpuScorer(opts.gpu.device, opts.log) : undefined;
   try {
-    return await withBrowser(opts, gpu, body);
+    const core = await coreOf(opts);
+    // The GPU program is started once per run and closed however the run ends: a left-open child keeps the CLI alive.
+    const gpu = opts.gpu !== undefined ? await startGpuScorer(opts.gpu.device, opts.log) : undefined;
+    try {
+      return await withBrowser(core, gpu, body);
+    } finally {
+      gpu?.close();
+    }
   } finally {
-    gpu?.close();
+    for (const line of renderTiming()) process.stderr.write(`${line}\n`);
   }
 }
 
 async function withBrowser<T>(
-  opts: ScanOptions,
+  opts: CoreScanOptions,
   gpu: GpuScorer | undefined,
-  body: (browser: Browser, run: Parameters<typeof scanPage>[1], robotsFor: (origin: string, allowPrivate: boolean) => Promise<string | undefined>) => Promise<T>,
+  body: (browser: Browser, run: PageRun, robotsFor: RobotsFor) => Promise<T>,
 ): Promise<T> {
   const shared = opts.browser;
   const browser = shared ?? (await measure("browser launch", () => launchChromium()));
   try {
     // The fetches send the desktop viewport's user agent: the default one of a fresh context.
-    const probe = await browser.newContext();
-    const userAgent = await (await probe.newPage()).evaluate(() => navigator.userAgent);
-    await probe.close();
-    const resolver = opts.resolver ?? systemResolver;
-    const liveFetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
-    // Under replay every body (a srcset candidate, a media file, a vector input) comes from the recorded HARs, never the network.
-    const recorded = recordedBodies();
-    const fetcher = recorded !== undefined ? replayFetcher(recorded, liveFetcher) : liveFetcher;
-    // The result cache (see result-cache.ts): under the scan's folder, bounded, and off with --no-cache.
-    const cache = opts.cache === false ? undefined : new ResultCache(opts.cacheDir ?? join(opts.cwd, CACHE_DIR));
-    await cache?.trim();
-    const deps: QualityDeps = {
-      score: makeScorer("ssimulacra2", { projectDir: opts.cwd, gpu }),
-      cache,
-      resourceRun: newResourceRun((opts.resourceTime ?? DEFAULT_RESOURCE_TIME_S) * 1000),
-      jsCss: new Map(),
-      checks: opts.checks,
-      embedVendors: opts.embedVendors,
-      scorerId: gpu !== undefined ? `gpu:${gpu.deviceName}` : "cpu",
-      cpuScored: gpu !== undefined ? () => gpu.cpuScores : undefined,
-    };
-    const run = {
-      viewports: opts.viewports,
-      aggressive: opts.aggressive,
-      quality: opts.quality,
-      fetcher,
-      deps,
-      loadCapMs: opts.loadCapMs ?? LOAD_EVENT_CAP_MS,
-      resolver,
-      connectAddress: opts.connectAddress,
-      ignoreRobots: opts.ignoreRobots === true,
-      harness: opts.harness === true,
-      sourceMaps: new Map(),
-      sourceMapCap: opts.index === true ? INDEX_MAPS_PER_SCAN : MAX_MAPS_PER_SCAN,
-      indexOn: opts.index === true,
-      // The browser's own bytes of the flat images the vector check may trace (see FlatBuffers); none without the check.
-      flatBuffers: new FlatBuffers(opts.quality && opts.survey !== true && opts.checks?.has("vector") === true ? (opts.svgBudget ?? DEFAULT_SVG_BUDGET) : 0),
-      storageState: opts.storageState,
-      thirdParty: opts.thirdParty ?? DEFAULT_THIRD_PARTY,
-      qualityFor: opts.qualityFor,
-      maxVideoWidths: opts.maxVideoWidths,
-      projectDir: opts.cwd,
-      projectRoot: opts.root,
-      viewportConcurrency: opts.viewportConcurrency ?? VIEWPORT_CONCURRENCY,
-      idleTimeoutMs: opts.idleTimeoutMs ?? NETWORK_IDLE_TIMEOUT_MS,
-      sharedLoads: opts.sharedLoads === true,
-      // The analyzers of the run's checks: a check that is off keeps no body for its files (see capture.ts).
-      resources: opts.resources !== false ? analyzersFor(opts.checks) : (false as const),
-      estimates: opts.survey !== true,
-      log: opts.log,
-      gpu,
-    };
-
-    const robotsCache = new Map<string, Promise<string | undefined>>();
-    const robotsFor = (origin: string, allowPrivate: boolean) => {
-      let pending = robotsCache.get(origin);
-      if (!pending) {
-        pending = fetcher
-          .get(`${origin}/robots.txt`, { maxBytes: MAX_ROBOTS_BYTES, allowPrivate })
-          .then((body) => body?.toString("utf8"));
-        robotsCache.set(origin, pending);
-      }
-      return pending;
-    };
+    const userAgent = opts.userAgent ?? (await probeUserAgent(browser));
+    const { run, robotsFor } = runStateOf(opts, userAgent, gpu);
     return await body(browser, run, robotsFor);
   } finally {
     if (shared === undefined) await browser.close();
-    for (const line of renderTiming()) process.stderr.write(`${line}\n`);
   }
 }
 
@@ -5060,12 +5161,7 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
  * One page scanned in memory, with nothing written: the run recheck uses. Its images are the page's own records.
  */
 export async function scanOnce(pageUrl: string, opts: ScanOptions): Promise<PageResult> {
-  return withScanRun(opts, async (browser, run, robotsFor) => {
-    const outcome = await scanPage(browser, run, pageUrl, robotsFor);
-    if (!isMeasured(outcome)) return { ...outcome, scorer: scorerOf(run.gpu) };
-    const { value, fallbacks } = await withEstimates((store) => outcome.analyse(store), QUALITY_PARALLEL);
-    return { ...value, scorer: scorerOf(run.gpu, fallbacks) };
-  });
+  return withScanRun(opts, (browser, run, robotsFor) => measureInMemory(browser, run, robotsFor, pageUrl));
 }
 
 /** Options of a light observation (see observeLight). */
