@@ -15,7 +15,7 @@ import { completeFontFaces, fontFaceRulesOf, RESOURCE_BODY_MAX, type FontFaceRul
 import type { PageContextData } from "./capture.js";
 import { findingTier, LEAD_BYTES } from "./report.js";
 import { capClaimsPerFile } from "./claims.js";
-import { DEV_SERVER_URL } from "../js/findings.js";
+import { DEV_SERVER_URL, devServerFindings } from "../js/findings.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceKind, ResourceRecord } from "./types.js";
 
 /** The kinds that are weak for their cost: a small saving is a lead, not a headline (the spec: svg minify, lottie, favicon). */
@@ -41,40 +41,13 @@ export function labelFinding(finding: ResourceFinding, pageUrl: string, late = f
 }
 
 /**
- * One saving per file where two lines claim the same bytes under different bases (val3 excalidraw 1, radix-website 7):
- * a third-party script with a vendor line and a file line (both "third-party (ask the vendor)") keeps the larger saving; an SVG
- * with an SVGO line keeps that line and drops the compression line on the same bytes (its brotli basis is the same file).
+ * One saving per file where two resource lines claim the same bytes on different bases (val3 radix-website 7): an SVG's SVGO line
+ * and its compression line. Only that file's share is removed from its compression group (the group is summed over files; see
+ * compressionGroup), so the other files' saving stays.
  */
-/** The file of a URL without its `v` query (Vite's ?v=<hash>, which names one module twice). */
-const withoutViQuery = (url: string): string => url.replace(/([?&])v=[0-9a-f]{6,}(&|$)/, (_m, sep: string, end: string) => (end === "&" ? sep : "")).replace(/\?$/, "");
-
-/**
- * One saving per file where lines claim the same bytes (val3 excalidraw 1, radix-website 7, astro-bloomfolio 3):
- * a third-party script with a vendor line and a file line keeps the larger saving; an SVG keeps its SVGO line and drops the
- * compression line on the same bytes. A dev server (devServer) serves unminified, uncompressed modules: its minify and compression
- * savings are not a production saving, so they are dropped, and a module the dev server names twice (`?v=`) keeps one line.
- */
-export function oneSavingPerFile(findings: ResourceFinding[], devServer = false): ResourceFinding[] {
-  const live = devServer ? findings.filter((f) => !(f.kind === "compression" || f.id.includes(":minify:"))) : findings;
-  const svgUrls = new Set(live.filter((f) => f.kind === "svg").map((f) => f.url));
-  const best = new Map<string, ResourceFinding>();
-  const keyOf = (f: ResourceFinding): string | undefined => {
-    if (f.kind === "js" && f.title.startsWith("third-party") && f.url !== "") return `tp:${f.url}`;
-    if (devServer && f.kind === "js" && f.url !== "" && withoutViQuery(f.url) !== f.url) return `dev:${f.kind}:${withoutViQuery(f.url)}:${f.id.split(":")[1] ?? ""}`;
-    return undefined;
-  };
-  for (const f of live) {
-    if (f.kind === "compression" && svgUrls.has(f.url)) continue;
-    const key = keyOf(f);
-    if (key === undefined) continue;
-    const prev = best.get(key);
-    if (prev === undefined || f.savedBytes > prev.savedBytes) best.set(key, f);
-  }
-  return live.filter((f) => {
-    if (f.kind === "compression" && svgUrls.has(f.url)) return false;
-    const key = keyOf(f);
-    return key === undefined || best.get(key) === f;
-  });
+export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[] {
+  const svgUrls = new Set(findings.filter((f) => f.kind === "svg").map((f) => f.url));
+  return findings.filter((f) => !(f.kind === "compression" && svgUrls.has(f.url)));
 }
 
 /** The order of a page's findings: by tier (see findingTier), then by bytes saved, then by id. */
@@ -266,7 +239,8 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
     // A finding about what a viewport shows (details.perViewport "all", e.g. an unused font face) is kept only when every
     // viewport reports it. Savings come first (first-party, then third-party, then leads), informational findings last.
     const devServer = views.some((v) => (v.resources ?? []).some((r) => DEV_SERVER_URL.test(r.url)));
-    const kept = oneSavingPerFile([...byId.values()], devServer).filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
+    const deduped = oneSavingPerFile([...byId.values()]);
+    const kept = (devServer ? devServerFindings(deduped) : deduped).filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
     // One claim per byte across the kinds on a file (see claims.ts), so the page's total never counts a file's bytes twice.
     return sortFindings(capClaimsPerFile(kept));
   }, run);

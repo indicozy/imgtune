@@ -5243,7 +5243,11 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
         for (const entry of analysedPages) {
           const added = jsFindings.get(entry.url);
           if (added === undefined) continue;
-          if (added.findings.length > 0) entry.analysed = { ...entry.analysed, resources: mergeResources(entry.analysed.resources ?? [], added.findings) };
+          if (added.findings.length > 0) {
+            // The page's own dev-server flag (see PageJsCss.devServer): a dev page keeps no build-only minify or compression saving.
+            const devServer = jsInputs.find((input) => input.pageUrl === entry.url)?.devServer === true;
+            entry.analysed = { ...entry.analysed, resources: mergeResources(entry.analysed.resources ?? [], added.findings, devServer) };
+          }
           if (added.notes.length > 0) entry.analysed = { ...entry.analysed, jsNotes: added.notes };
         }
       }
