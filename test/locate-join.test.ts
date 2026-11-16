@@ -20,10 +20,11 @@ import {
   joinUrl,
   readMeasuredScan,
   reasonCounts,
+  resolvedCountOf,
   type DevImage,
 } from "../src/locate-join.js";
 import { judgeChoice, layoutDiffers, sizesRecheck } from "../src/sizes-recheck.js";
-import { parseLocateArgs, defaultLocateOut } from "../src/locate-only.js";
+import { locateCountLine, parseLocateArgs, defaultLocateOut } from "../src/locate-only.js";
 import { parseSizesArgs } from "../src/sizes-recheck.js";
 import { locateNoteOf, type Hint } from "../src/hints.js";
 import type { ImageRecord } from "../src/images.js";
@@ -354,6 +355,15 @@ describe("argument parsing", () => {
     expect(() => parseLocateArgs(["file:///a", "--from", "m.json"])).toThrow(/not an http or https URL/);
     expect(() => parseLocateArgs(["http://localhost/a", "--from", "m.json", "--out", "x"])).toThrow(/not an option of --locate-only/);
     expect(defaultLocateOut("out/scan.json")).toBe("out/scan.located.json");
+  });
+
+  it("counts the locate line's located images only when they have a file and line, with joined as its own count", () => {
+    // Three flagged images are joined to the dev page, but only two have a resolved file and line.
+    const flagged = (locator: object) => ({ kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator }) as unknown as ImageRecord;
+    const images = [flagged({ file: "src/a.tsx", line: 3 }), flagged({ file: "src/b.tsx", line: 7 }), flagged({ file: "src/c.tsx" })];
+    expect(resolvedCountOf(images)).toBe(2);
+    expect(locateCountLine(4, 3, resolvedCountOf(images))).toBe("flagged images: 4; located (file:line): 2; joined to the dev page: 3; not located: 2");
+    expect(locateCountLine(9, 8, 0)).toBe("flagged images: 9; located (file:line): 0; joined to the dev page: 8; not located: 9");
   });
 
   it("reads the sizes-only arguments", () => {

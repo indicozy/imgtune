@@ -6,7 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic.js";
 import { DEFAULT_VIEWPORTS } from "./config.js";
-import { applyLocate, applyLocateVideos, devImagesOf, devVideosOf, isFlagged, isFlaggedVideo, joinLocate, joinKeyOfImage, joinKeyOfRecord, joinVideos, readMeasuredScan, reasonCounts, type LocateSummary, type MeasuredPage } from "./locate-join.js";
+import { applyLocate, applyLocateVideos, devImagesOf, devVideosOf, isFlagged, isFlaggedVideo, joinLocate, joinKeyOfImage, joinKeyOfRecord, joinVideos, readMeasuredScan, reasonCounts, resolvedCountOf, type LocateSummary, type MeasuredPage } from "./locate-join.js";
 import { observeLight, rootOf } from "./remote.js";
 import { parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import type { PageResult } from "./remote.js";
@@ -98,6 +98,14 @@ const REASON_TEXT: Record<string, string> = {
   "alt-differs": "alt text differs and the URL is not unique",
 };
 
+/**
+ * The flagged-images count line of the locate command. "located" counts only the images with a resolved project file and line;
+ * the joined count (the dev element matched) is shown as its own count. Not located is the flagged images that lack a file:line.
+ */
+export function locateCountLine(flagged: number, joined: number, resolved: number): string {
+  return `flagged images: ${flagged}; located (file:line): ${resolved}; joined to the dev page: ${joined}; not located: ${flagged - resolved}`;
+}
+
 /** `imgtune scan <dev-url> --locate-only`: the text to print and the exit code (1 when nothing joined). */
 export async function locateCommand(argv: string[], cwd: string, log: (message: string) => void): Promise<{ output: string; exitCode: number }> {
   const args = parseLocateArgs(argv);
@@ -169,7 +177,7 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
 
   const lines = [
     `locate: ${safeText(args.url)} at ${viewport} in ${summary.seconds} s (no image bytes read, nothing decoded or scored)`,
-    `flagged images: ${summary.flagged}; located: ${summary.joined}; not located: ${summary.notJoined}`,
+    locateCountLine(summary.flagged, summary.joined, resolvedCountOf(located.images ?? [])),
   ];
   for (const [code, count] of Object.entries(summary.reasons)) lines.push(`  not located, ${count}: ${REASON_TEXT[code] ?? code}`);
   if (flaggedVideos > 0) lines.push(`flagged videos: ${flaggedVideos}; located: ${videoJoin.pairs.size}; not located: ${videoJoin.notJoined}`);

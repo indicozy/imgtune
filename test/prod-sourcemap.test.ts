@@ -78,7 +78,7 @@ describe("locate on a production build (prod-sourcemap)", () => {
 
     const { output, exitCode } = await locateCommand([`${base}/`, "--locate-only", "--from", measuredPath], project, () => {});
     expect(exitCode).toBe(0);
-    expect(output).toMatch(/located: 1/);
+    expect(output).toMatch(/located \(file:line\): 1; joined to the dev page: 1/);
     const located = JSON.parse(await readFile(join(out, "measured.located.json"), "utf8")) as PageResult;
     const [record] = located.images ?? [];
     // Line 3 is `function ProductCard(props) {`, the nearest owner's definition (the image is inside it).

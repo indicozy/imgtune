@@ -412,6 +412,14 @@ export function applyLocate(records: ImageRecord[], join: LocateJoin, viewport: 
   });
 }
 
+/**
+ * The flagged images with a resolved project file and line: the only ones that count as "located" in a text line or header.
+ * A joined element whose dev build gave no file is joined, not located.
+ */
+export function resolvedCountOf(images: ImageRecord[]): number {
+  return images.filter((r) => isFlagged(r) && r.locator.file !== undefined && r.locator.line !== undefined).length;
+}
+
 /** A text for the page-level line of a summary, with the counts. */
 export function locateLine(summary: LocateSummary): string {
   return `located ${summary.joined} of ${summary.flagged} flagged image(s) at ${summary.viewport}`;

@@ -7,7 +7,7 @@ import { hasFix, OWNER_PLACEHOLDERS, type HiddenAction, type HiddenFix, type Ima
 import { safeText } from "./text.js";
 import type { PageResult } from "./remote.js";
 import type { HiddenPage } from "./images.js";
-import { cleanLocate, isFlagged } from "./locate-join.js";
+import { cleanLocate, resolvedCountOf } from "./locate-join.js";
 import type { OwnerSource } from "./locate.js";
 import { DEFAULT_VIEWPORTS } from "./config.js";
 import { fitSizes, maxPerWidth, type SizePoint } from "./group-sizes.js";
@@ -1311,7 +1311,7 @@ export function locateNoteOf(result: PageResult, hints: Hint[]): string | undefi
   const l = cleanLocate(result.locate);
   if (l !== undefined) {
     // Only a flagged image with a resolved project file and line counts: a joined element whose dev build gave no file is not located.
-    const resolved = (result.images ?? []).filter((r) => isFlagged(r) && r.locator.file !== undefined && r.locator.line !== undefined).length;
+    const resolved = resolvedCountOf(result.images ?? []);
     return `located on the dev page at ${safeText(l.viewport)}: ${resolved} of ${l.flagged} flagged image(s) have a file:line (the others: see scan --locate-only)`;
   }
   const without = hints.filter((h) => h.file === undefined).length;
