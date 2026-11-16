@@ -315,12 +315,14 @@ export function netSavings(served: number, rightBytes: number, ratio: number): {
 }
 
 /**
- * A tracking beacon: an image element drawn at 2 by 2 CSS pixels or less whose file is a 2 by 2 pixel image or has no body (an
- * ad tag's pixel, a fingerprint GIF). A beacon is not a page's picture: it is left out of the image list, its findings and
- * totals, and the page's image URL set hash. Judged by size only, never by host. An image whose file was not read is not one.
+ * A tracking beacon: an image element drawn at 2 by 2 CSS pixels or less whose file is a 2 by 2 pixel image, has no body, or was
+ * never fetched (an ad tag's pixel, a fingerprint GIF). A beacon is not a page's picture: it is left out of the image list, its
+ * findings and totals, and the page's image URL set hash. Judged by size only, never by host.
  */
 export function isBeaconImage(img: { renderedWidth: number; renderedHeight: number }, record: ResponseRecord | undefined): boolean {
-  if (record === undefined || img.renderedWidth > 2 || img.renderedHeight > 2) return false;
+  if (img.renderedWidth > 2 || img.renderedHeight > 2) return false;
+  // Never fetched: the element draws nothing at 2x2 or less (a tag that never loads its pixel, or a hidden one).
+  if (record === undefined) return true;
   if (record.bytesKnown !== false && record.bytes === 0) return true;
   return record.pixels !== undefined && record.pixels.width <= 2 && record.pixels.height <= 2;
 }

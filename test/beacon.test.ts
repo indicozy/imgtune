@@ -1,5 +1,5 @@
 // Tracking beacons (isBeaconImage, remote.ts): a 2x2-or-less element whose file is a 2x2-or-less image, or has no body, is no
-// page image. A real small slot, a larger file, or a file not read is kept.
+// page image. A real small slot or a larger element is kept.
 import { describe, expect, it } from "vitest";
 import { isBeaconImage, type ResponseRecord } from "../src/remote.js";
 
@@ -22,7 +22,11 @@ describe("isBeaconImage", () => {
     expect(isBeaconImage({ renderedWidth: 300, renderedHeight: 1 }, record({}))).toBe(false);
   });
 
-  it("keeps an element whose file was not read", () => {
-    expect(isBeaconImage({ renderedWidth: 1, renderedHeight: 1 }, undefined)).toBe(false);
+  it("takes a 2x2-or-less element whose file was never fetched (drawn nothing)", () => {
+    expect(isBeaconImage({ renderedWidth: 0, renderedHeight: 0 }, undefined)).toBe(true);
+  });
+
+  it("keeps a larger element whose file was never fetched (a lazy picture not yet loaded)", () => {
+    expect(isBeaconImage({ renderedWidth: 320, renderedHeight: 200 }, undefined)).toBe(false);
   });
 });
