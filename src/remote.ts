@@ -315,6 +315,17 @@ export function netSavings(served: number, rightBytes: number, ratio: number): {
 }
 
 /**
+ * A tracking beacon: an image element drawn at 2 by 2 CSS pixels or less whose file is a 2 by 2 pixel image or has no body (an
+ * ad tag's pixel, a fingerprint GIF). A beacon is not a page's picture: it is left out of the image list, its findings and
+ * totals, and the page's image URL set hash. Judged by size only, never by host. An image whose file was not read is not one.
+ */
+export function isBeaconImage(img: { renderedWidth: number; renderedHeight: number }, record: ResponseRecord | undefined): boolean {
+  if (record === undefined || img.renderedWidth > 2 || img.renderedHeight > 2) return false;
+  if (record.bytesKnown !== false && record.bytes === 0) return true;
+  return record.pixels !== undefined && record.pixels.width <= 2 && record.pixels.height <= 2;
+}
+
+/**
  * The sha256 (hex) of a page's image URLs, query included: the sorted, unique currentSrc of every image element of every
  * viewport. Two runs that load the same images have the same hash, so a repeat comparison can flag a page whose images
  * differ (a page variant) without reading the image list. An empty page hashes the empty string.
@@ -2694,7 +2705,7 @@ async function readGroup(
               blockedRequests: blockedRequests - blockedBefore,
               thirdPartyBlocked: thirdPartyBlocked - thirdBefore,
               nextjs: seen.nextjs,
-              images: seen.images,
+              images: seen.images.filter((img) => !isBeaconImage(img, responses.get(img.currentSrc))),
               revealCapped: seen.revealCapped,
               backgrounds: seen.backgrounds,
               videos: seen.videos,
