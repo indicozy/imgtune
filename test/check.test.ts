@@ -22,6 +22,9 @@ describe("parseCheckArgs", () => {
     expect(() => parseCheckArgs(["https://a.example", "--urls-from", "urls.txt"])).toThrow(/not both/);
     expect(() => parseCheckArgs(["https://a.example", "https://b.example"])).toThrow(/one site, sitemap or page URL/);
     expect(() => parseCheckArgs([])).toThrow(/usage: imgtune check/);
+    // The usage line names the opt-in checks and the diff flags, as the help does.
+    expect(() => parseCheckArgs([])).toThrow(/--checks list/);
+    expect(() => parseCheckArgs([])).toThrow(/--since <ref> \| --changed-files <file\|->/);
   });
 
   it("reads the deep, sampling, quality, GPU, concurrency and idle options", () => {

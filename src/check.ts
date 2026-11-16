@@ -12,7 +12,7 @@ import { parseQualities } from "./hints.js";
 import { BROKEN_EXIT, surveyStop, type SurveyStop } from "./broken.js";
 import { DEFAULT_THIRD_PARTY, parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
-import { checkDiffOptions, DIFF_FLAGS, newDiffOptions, setDiffFlag, type DiffOptions } from "./diff/flags.js";
+import { checkDiffOptions, DIFF_FLAGS, DIFF_USAGE, newDiffOptions, setDiffFlag, type DiffOptions } from "./diff/flags.js";
 import { commentText, diffHintLines, diffJson, diffLines, overAddedLimit, summaryOf, type DiffRun } from "./diff/result.js";
 import { agentUrlsOf, baseUrlsOf, checkBaseSettings, diffRunOf, planDiff, repoRootOf, type DiffPlan } from "./diff/run.js";
 import { writeIndexOfPages } from "./diff/index-write.js";
@@ -88,7 +88,7 @@ export interface CheckArgs extends CheckSettings {
 }
 
 const CHECK_USAGE =
-  "usage: imgtune check <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--qualities list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--ignore-robots] [--storage-state file] [--block-third-party] [--allow-host h1,h2]";
+  `usage: imgtune check <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--qualities list] [--checks list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--no-resources] [--ignore-robots] [--storage-state file] [--block-third-party] [--allow-host h1,h2] ${DIFF_USAGE}`;
 
 /**
  * The flags of `check`, with the positional URL as the target. Does not check that a URL source was given: audit uses it

@@ -13,6 +13,26 @@ function cli(args: string[]) {
   return { code: out.status, stdout: out.stdout, stderr: out.stderr };
 }
 
+describe.skipIf(!BUILT)("help of the commands (built CLI)", () => {
+  it("prints an Options header and the -h row for every command that has options", () => {
+    for (const command of ["check", "audit", "pages", "index", "scan", "hints", "image", "compare", "report", "run", "summary"]) {
+      const out = cli([command, "--help"]);
+      expect(out.code, command).toBe(0);
+      expect(out.stdout, command).toContain("\nOptions:\n");
+      expect(out.stdout, command).toContain("-h, --help");
+    }
+  });
+
+  it("lists the opt-in checks and the diff flags in check and audit help", () => {
+    for (const command of ["check", "audit"]) {
+      const help = cli([command, "--help"]).stdout;
+      for (const flag of ["--checks <list>", "--since <ref>", "--changed-files <file|->", "--fail-on-added <KB>", "--diff-ignore <glob,...>"]) {
+        expect(help, `${command} ${flag}`).toContain(flag);
+      }
+    }
+  });
+});
+
 describe.skipIf(!BUILT)("imgtune pages, usage errors (built CLI)", () => {
   it("exits 2 with a pages message naming the URL sources when no URL is given", () => {
     const out = cli(["pages", "--since", "HEAD~1"]);

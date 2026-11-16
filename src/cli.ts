@@ -317,13 +317,17 @@ Scans the pages on a dev server (next dev, astro dev, vite) with all six viewpor
 inverted map of files to pages. A production build has no owner source: its index has the chunk and asset files only.
 The index's own files stay out of the app: the result cache and the asset digests go to cache/ in the index folder (the folder
 of --out-index, else .imgtune/index/ under the working directory).
+
+Options:
   --out-index <file>              where the index is written (default .imgtune/index/<commit>.json)
   --max-pages <N>                 the most pages scanned (default ${DEFAULT_INDEX_MAX_PAGES}), one per route type first
   --route-map <file>              route rules for the route types (see the docs)
   --out <dir>                     the per-page scan files (default .imgtune/index/scan/<timestamp>)
   --storage-state <file>          a logged-in session for every page (never commit it)
   --ignore-robots                 scan a page even when robots.txt disallows it
-  --no-cache                      do not read the result cache`;
+  --no-cache                      do not read the result cache
+  -h, --help                      show this help
+`;
 
 const PAGES_HELP = `Usage: imgtune pages <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> (--since <ref> | --changed-files <file|->) [options]
 
@@ -536,7 +540,7 @@ async function main(): Promise<void> {
     else if (argv[0] === "check") process.stdout.write(CHECK_HELP);
     else if (argv[0] === "audit") process.stdout.write(AUDIT_HELP);
     else if (argv[0] === "pages") process.stdout.write(PAGES_HELP);
-    else if (argv[0] === "index") process.stdout.write(`${INDEX_HELP}\n`);
+    else if (argv[0] === "index") process.stdout.write(INDEX_HELP);
     else if (argv[0] === "summary") process.stdout.write(SUMMARY_HELP);
     else process.stdout.write(argv.includes("scan") ? SCAN_HELP : USAGE);
     return;

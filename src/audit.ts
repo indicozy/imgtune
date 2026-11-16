@@ -14,6 +14,7 @@ import { learnedValues, matchRoute, routeFileOf, routesFromFiles, seedUrlsOf, st
 import { CRAWL_DEPTH, crawlSite } from "./crawl.js";
 import { nextQualities } from "./next-config.js";
 import { DEFAULT_CHECK_SAMPLE, diffResultOf, finishCheck, parseCheckFlags, routeMapOf, sampleUrls, scanCheckPages, writeRunIndex, type CheckArgs, type CheckSettings } from "./check.js";
+import { DIFF_USAGE } from "./diff/flags.js";
 import { planDiff, type DiffPlan } from "./diff/run.js";
 import { type DiffRun } from "./diff/result.js";
 import { groupRoutes, routeGrouping, type RouteGrouping, type RouteMapRule, type RouteOf } from "./routes.js";
@@ -30,7 +31,7 @@ export const DEFAULT_AUDIT_DIR = ".imgtune/audit";
 const SOURCE_DIRS = ["app", "src/app", "pages", "src/pages"];
 
 const AUDIT_USAGE =
-  "usage: imgtune audit --app <dir> --prod <origin> [--dev <origin>] [--urls-from <file|sitemap-url>] [--max-locales N] [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--qualities list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--ignore-robots] [--storage-state file] [--block-third-party] [--allow-host h1,h2]";
+  `usage: imgtune audit --app <dir> --prod <origin> [--dev <origin>] [--urls-from <file|sitemap-url>] [--max-locales N] [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--qualities list] [--checks list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--no-resources] [--ignore-robots] [--storage-state file] [--block-third-party] [--allow-host h1,h2] ${DIFF_USAGE}`;
 
 /** The values of a dynamic first segment (`[store]`, `[locale]`) the crawl expands, when --max-locales is not given. */
 export const DEFAULT_MAX_LOCALES = 3;
