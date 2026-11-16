@@ -411,3 +411,18 @@ describe("hiddenLines: a lazy hint says what lazy can and cannot defer (val3 ite
     expect(text).toMatch(/render the off-screen slides on demand/);
   });
 });
+
+describe("an element revealed by an interaction is load-on-demand, never remove (val3 radix-website 2)", () => {
+  it("a hidden element inside a tooltip, menu or popover (flagged hover) gets the lazy action and no remove line", () => {
+    const entries = [
+      { viewport: { name: "mobile", width: 390 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: true, lazy: false },
+      { viewport: { name: "desktop", width: 1280 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: true, lazy: false },
+    ];
+    const fix = hiddenFixCore(entries, 2);
+    expect(fix?.action).toBe("lazy");
+    expect(fix?.hover).toBe(true);
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/a hover swap/);
+    expect(text).not.toMatch(/remove it/);
+  });
+});
