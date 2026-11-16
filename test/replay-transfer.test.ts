@@ -37,4 +37,55 @@ describe("transferSizesOfHar", () => {
     expect(sizes.get("https://cdn.test/site.css")).toBe(1000);
     expect(sizes.get("https://cdn.test/unknown.js")).toBe(900);
   });
+
+  it("keeps the real transfer of a URL when a cache-hit repeat with 0 follows it", () => {
+    const file = join(dir, "repeat-after.har");
+    const cacheHit = entry("https://cdn.test/theme.css", { bodySize: -856, content: { size: 404163 }, headers: [{ name: "Content-Encoding", value: "br" }], _transferSize: 0 });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        log: {
+          entries: [
+            entry("https://cdn.test/theme.css", { bodySize: 60122, content: { size: 404163 }, headers: [{ name: "Content-Encoding", value: "br" }], _transferSize: 60122 }),
+            cacheHit,
+          ],
+        },
+      }),
+    );
+    expect(transferSizesOfHar(file).get("https://cdn.test/theme.css")).toBe(60122);
+  });
+
+  it("keeps the real transfer of a URL when a cache-hit repeat with 0 comes before it", () => {
+    const file = join(dir, "repeat-before.har");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        log: {
+          entries: [
+            entry("https://cdn.test/theme.css", { bodySize: -856, content: { size: 404163 }, headers: [{ name: "Content-Encoding", value: "br" }], _transferSize: 0 }),
+            entry("https://cdn.test/theme.css", { bodySize: 61606, content: { size: 404163 }, headers: [{ name: "Content-Encoding", value: "br" }], _transferSize: 61606 }),
+          ],
+        },
+      }),
+    );
+    expect(transferSizesOfHar(file).get("https://cdn.test/theme.css")).toBe(61606);
+  });
+
+  it("leaves a URL out when every entry is a 0 transfer (a cache hit only), so its size is the measured one", () => {
+    const file = join(dir, "zero-only.har");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        log: {
+          entries: [
+            entry("https://cdn.test/only-cached.css", { bodySize: -1171, content: { size: 240263 }, headers: [{ name: "Content-Encoding", value: "br" }], _transferSize: 0 }),
+            entry("https://cdn.test/only-cached.css", { bodySize: -1169, content: { size: 240263 }, headers: [{ name: "Content-Encoding", value: "br" }], _transferSize: 0 }),
+          ],
+        },
+      }),
+    );
+    const sizes = transferSizesOfHar(file);
+    expect(sizes.has("https://cdn.test/only-cached.css")).toBe(false);
+    expect(sizes.get("https://cdn.test/only-cached.css")).toBeUndefined();
+  });
 });
