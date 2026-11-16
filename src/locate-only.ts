@@ -176,7 +176,6 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
   // Videos are joined by URL (no element order): a flagged video (one that costs bytes per view) gets its dev file:line.
   const videoJoin = joinVideos(measured.videos ?? [], devVideosOf(observation, args.url, light.resolvedVideos), isFlaggedVideo);
   const flaggedVideos = (measured.videos ?? []).filter(isFlaggedVideo).length;
-  const seconds = (Date.now() - started) / 1000;
 
   const imagesJoined = applyLocate(measured.images, join, viewport);
   // A flagged image with no file:line after the join (none on the dev build, or not joined) is searched for in the project's
@@ -203,6 +202,8 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
   const resolvedDev = resolvedCountOf(imagesJoined);
   const textJoined = [...text.finds.keys()].filter((id) => devOf.has(id)).length;
   const resolved = resolvedCountOf(imagesLocated);
+  // The time of the whole locate, the text search included.
+  const seconds = (Date.now() - started) / 1000;
   const summary: LocateSummary = {
     url: args.url,
     viewport,

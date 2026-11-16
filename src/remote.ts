@@ -1791,6 +1791,8 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         const rect = img.getBoundingClientRect();
         const hidden = light ? undefined : hiddenReasonOf(img, rect);
         const listGroup = light ? undefined : listGroupOf(img);
+        // Read once per image, and only on a light read (a locate): a scan does not need the component files.
+        const frameworkFiles = light ? frameworkFilesOf(img) : [];
         return {
           index,
           currentSrc: img.currentSrc,
@@ -1813,7 +1815,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             alt: img.getAttribute("alt")?.slice(0, 120) ?? undefined,
             selector: cssPath(img),
             owners: ownersOf(fiberOf(img)),
-            ...(frameworkFilesOf(img).length > 0 ? { frameworkFiles: frameworkFilesOf(img) } : {}),
+            ...(frameworkFiles.length > 0 ? { frameworkFiles } : {}),
           },
         };
       });
