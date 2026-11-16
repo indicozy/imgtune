@@ -401,7 +401,10 @@ function familyFindings(items: Inspected[]): ResourceFinding[] {
     groups.set(family, [...(groups.get(family) ?? []), item]);
   }
   const out: ResourceFinding[] = [];
-  for (const [family, group] of groups) {
+  // The order the files arrived in (and so the order of the groups) varies between two scans of one page. Families are
+  // taken in name order and the files in URL order, so the finding's id, url and file list depend on the files alone.
+  for (const family of [...groups.keys()].sort()) {
+    const group = [...groups.get(family)!].sort((a, b) => (a.record.url < b.record.url ? -1 : a.record.url > b.record.url ? 1 : 0));
     // One face is a weight and a style: count distinct weight classes and italics, not files.
     const faces = new Map<string, number>();
     for (const g of group) {
@@ -413,7 +416,8 @@ function familyFindings(items: Inspected[]): ResourceFinding[] {
     const first = group[0].record;
     const bytes = group.reduce((sum, g) => sum + g.record.bytes, 0);
     out.push({
-      id: `font:${hashOf(first.url)}-family`,
+      // Keyed by the family, not by a file: a family seen in two viewports whose first file differs is still one finding.
+      id: `font:${hashOf(family)}-family`,
       kind: "font",
       url: first.url,
       bytes,
