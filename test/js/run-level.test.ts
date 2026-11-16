@@ -98,6 +98,22 @@ describe("mergeResources", () => {
     expect(merged.map((f) => f.id)).toEqual(["js-big", "font", "js-small", "js-third"]);
   });
 
+  it("drops an inline css or minify row whose claim is cut below the floor, and keeps the title number equal to the saving", () => {
+    const pageUrl = `${SITE}/`;
+    // A loading line claims all of the document's transfer bytes first (claim rank), so the inline css and minify rows are cut to 0.
+    const loading = finding("loading:doc", 5508, { kind: "loading", url: pageUrl, bytes: 5508 });
+    const inlineCss = finding("css:inline", 3600, { kind: "css", url: pageUrl, bytes: 5508, title: `${pageUrl}: 67% unused on this page (3.6 KB of transfer)` });
+    const inlineMinify = finding("js:minify:inline", 1000, { kind: "js", url: pageUrl, bytes: 5508, title: `${pageUrl} is not minified` });
+    const merged = mergeResources([loading], [inlineCss, inlineMinify]);
+    expect(merged.map((f) => f.id)).toEqual(["loading:doc"]);
+    // A row cut but still above the floor keeps a title that states the capped saving, not the claimed one.
+    const cover = finding("loading:doc2", 4000, { kind: "loading", url: pageUrl, bytes: 10000 });
+    const cut = finding("css:inline2", 6000, { kind: "css", url: pageUrl, bytes: 10000, title: `${pageUrl}: 60% unused on this page (5.9 KB of transfer)` });
+    const kept = mergeResources([cover], [cut]).find((f) => f.id === "css:inline2");
+    expect(kept?.savedBytes).toBe(6000);
+    expect(kept?.title).toContain("5.9 KB of transfer");
+  });
+
   it("recognises js and css findings", () => {
     expect(isJsCss(finding("a", 1))).toBe(true);
     expect(isJsCss(finding("b", 1, { kind: "css" }))).toBe(true);

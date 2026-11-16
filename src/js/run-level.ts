@@ -72,8 +72,27 @@ export function capClaimsPerFile(findings: ResourceFinding[]): ResourceFinding[]
       if (saved < f.savedBytes) capped.set(f, saved);
     }
   }
-  return findings.map((f) => (capped.has(f) ? { ...f, savedBytes: capped.get(f) ?? 0 } : f));
+  // A css or minify line cut by another line's claim is judged again on what it keeps: below the floor it is no finding, and
+  // above it the title states the kept saving (a css title says its saving in KB; a minify title says the file's share).
+  const out: ResourceFinding[] = [];
+  for (const f of findings) {
+    if (!capped.has(f)) {
+      out.push(f);
+      continue;
+    }
+    const saved = capped.get(f) ?? 0;
+    const isBlock = f.kind === "css" || (f.kind === "js" && f.id.includes(":minify:"));
+    if (isBlock && (saved < TINY_SAVING_BYTES || saved < TINY_SAVING_SHARE * f.bytes)) continue;
+    const title = f.title.replace(/\(\d+(?:\.\d)? KB of transfer\)/, `(${kibOf(saved)} of transfer)`);
+    out.push({ ...f, savedBytes: saved, title });
+  }
+  return out;
 }
+
+/** The floor of a CSS or minify saving: under 1 KB, or under 5% of the file's transfer bytes, is no finding (see findings.ts). */
+const TINY_SAVING_BYTES = 1024;
+const TINY_SAVING_SHARE = 0.05;
+const kibOf = (bytes: number): string => (bytes < 10 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${Math.round(bytes / 1024)} KB`);
 
 /** The page inputs with their route types. The route type of a page is the run's grouping of its URL (routes.ts). */
 export function withRouteTypes(inputs: PageJsCssInput[], routeTypeOf: (url: string) => string): PageJsCss[] {
