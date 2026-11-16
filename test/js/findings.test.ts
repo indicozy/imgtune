@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jsCssFindings, jsCssTextRows, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
+import { DEV_BUILD_NOTE, jsCssFindings, jsCssTextRows, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
 import type { ModuleUnused } from "../../src/js/attribute.js";
 import type { ResourceFinding, ResourceKind } from "../../src/resources/types.js";
 import { minifyVerdict } from "../../src/js/minify.js";
@@ -24,8 +24,7 @@ const mod = (module: string, totalBytes: number, unusedBytes: number, over: Part
 
 /** The findings of one page of a run, by their id prefix (the kind of check). */
 async function findingsOf(pages: PageJsCss[], index = 0): Promise<ResourceFinding[]> {
-  // The not-judged line (one per route type with a single page) is tested on its own; the rest of the tests skip it.
-  return (await jsCssFindings(pages))[index].findings.filter((f) => !f.id.startsWith("js:not-judged:"));
+  return (await jsCssFindings(pages))[index].findings;
 }
 
 describe("file-level unused share", () => {
@@ -96,8 +95,9 @@ describe("build and tooling code on a dev server", () => {
     const result = await jsCssFindings([devPage(`${SITE}/p/1`), devPage(`${SITE}/p/2`)]);
     const all = result.flatMap((r) => r.findings);
     expect(all.filter((f) => f.id.includes(":never:"))).toEqual([]);
-    const notes = all.filter((f) => f.title === "dev-server build code not judged; scan a production build");
-    expect(notes).toHaveLength(1);
+    // The dev-build note is a note of the run (once), not a finding.
+    expect(result.flatMap((r) => r.notes).filter((n) => n === DEV_BUILD_NOTE)).toHaveLength(1);
+    expect(all.some((f) => f.title === DEV_BUILD_NOTE)).toBe(false);
   });
 
   it("keeps the never-runs finding for the same build code in a production build", async () => {
@@ -199,19 +199,19 @@ describe("never runs", () => {
     expect(result[0].findings.filter((f) => f.id.includes(":never:"))).toEqual([]);
   });
 
-  it("does not judge a route type with one scanned page: no finding, one not-judged line for the route", async () => {
+  it("does not judge a route type with one scanned page: no finding, one not-judged note for the route", async () => {
     const pages = [page(`${SITE}/p/1`, "product", [withChart(heavy)])];
-    const found = (await jsCssFindings(pages))[0].findings;
-    expect(found.filter((f) => f.id.includes(":never:"))).toEqual([]);
-    const notJudged = found.filter((f) => f.id.startsWith("js:not-judged:"));
-    expect(notJudged.map((f) => f.title)).toEqual(["not judged: product has 1 scanned page (needs 2)"]);
-    expect(notJudged[0].savedBytes).toBe(0);
+    const [found] = await jsCssFindings(pages);
+    expect(found.findings.filter((f) => f.id.includes(":never:"))).toEqual([]);
+    // The note is not a resource: it is no finding, so no hint, total or saving can come from it.
+    expect(found.findings.some((f) => f.title.startsWith("not judged: "))).toBe(false);
+    expect(found.notes).toEqual(["not judged: product has 1 scanned page (needs 2)"]);
   });
 
-  it("writes the not-judged line once per route type, not once per file", async () => {
+  it("writes the not-judged note once per route type, not once per file", async () => {
     const pages = [page(`${SITE}/p/1`, "product", [withChart(heavy), chunk({ url: `${SITE}/other.js` }), chunk({ url: `${SITE}/third.js` })])];
-    const found = (await jsCssFindings(pages))[0].findings;
-    expect(found.filter((f) => f.id.startsWith("js:not-judged:"))).toHaveLength(1);
+    const [found] = await jsCssFindings(pages);
+    expect(found.notes.filter((n) => n.startsWith("not judged: "))).toHaveLength(1);
   });
 
   it("does not judge a module loaded on all pages of a route type with one scanned page", async () => {

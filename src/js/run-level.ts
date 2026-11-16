@@ -5,7 +5,7 @@
 import { EMBED_VENDORS, hostOfVendor } from "../embeds.js";
 import { findingTier, resourceTotalsLine } from "../resources/report.js";
 import type { ResourceFinding } from "../resources/types.js";
-import { jsCssFindings, JS_TEXT_ROWS, type PageJsCss } from "./findings.js";
+import { jsCssFindings, JS_TEXT_ROWS, type PageJsCss, type PageJsCssFindings } from "./findings.js";
 import type { PageJsCssInput } from "./page-input.js";
 
 /** Whether a finding is a JavaScript or CSS one (its own section in the text output). */
@@ -109,12 +109,12 @@ export async function runJsCssFindings(
   inputs: PageJsCssInput[],
   routeTypeOf: (url: string) => string,
   locate?: (findings: ResourceFinding[]) => Promise<void>,
-): Promise<Map<string, ResourceFinding[]>> {
+): Promise<Map<string, PageJsCssFindings>> {
   const pages = withRouteTypes(inputs, routeTypeOf);
   const perPage = await jsCssFindings(pages);
   const all = perPage.flatMap((p) => p.findings);
   if (locate !== undefined && all.length > 0) await locate(all);
-  return new Map(perPage.map((p) => [p.pageUrl, p.findings]));
+  return new Map(perPage.map((p) => [p.pageUrl, p]));
 }
 
 /**
