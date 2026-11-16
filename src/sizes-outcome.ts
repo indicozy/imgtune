@@ -80,10 +80,12 @@ export async function applySizesOutcome(
     const outcome = await sizesOutcomeOf(record, widths, viewportCount, bytesOf);
     if (outcome === undefined) continue;
     const quality = fix.bytes.quality ?? 0;
+    // A plain image's resize saving (see images.ts) is kept beside the sizes saving: the total includes it (val3 review 10).
+    const resize = fix.bytes.resize ?? 0;
     // A sharpness fix (the larger file is for an undersized image) is kept whatever its bytes: its cost is the sharpness bytes.
     const sharp = outcome.sharpAt.length > 0;
     if (sharp || (outcome.saved > outcome.grew && outcome.saved > 0)) {
-      fix.bytes = { ...fix.bytes, sizes: outcome.saved, quality, saved: outcome.saved + quality };
+      fix.bytes = { ...fix.bytes, sizes: outcome.saved, quality, saved: outcome.saved + resize + quality };
       if (outcome.grew > 0) {
         record.evidence.notes.push(
           `sizes: the proposed value saves ${Math.round(outcome.saved)} B/view and adds ${Math.round(outcome.grew)} B/view at ${outcome.biggerAt.join(", ")} (not a sharpness fix; reported, not netted)`,
@@ -97,7 +99,7 @@ export async function applySizesOutcome(
         : `no saving: proposed sizes ${fix.sizes.value} pick files of the same size as now`;
     delete fix.sizes;
     fix.noSaving = reason;
-    fix.bytes = { ...fix.bytes, saved: quality, sizes: 0, quality };
+    fix.bytes = { ...fix.bytes, saved: resize + quality, sizes: 0, quality };
     record.evidence.notes.push(reason);
   }
 }
