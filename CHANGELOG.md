@@ -216,6 +216,7 @@
 - The Astro fonts API check matches `/_astro/fonts/` anywhere in the path, so a site with an Astro `base` path is covered.
 - The Astro image key reads base64url hashes: names with `-` or `__` in the hash (for example `RmeetsH.MA7hy-4v_EpbEK.webp`) join now. Before, about one built starlight name in five did not join.
 - A favicon is counted once per site: the same icon URL on several pages is one finding in the site totals, the check report and summary.md. Before, ten pages with the same favicon printed ten times 14.7 KB. A favicon's bytes are also left out of the per-view resource sum of each page (repeat diff).
+- Without a source map, the framework-runtime name rule applies only to a same-origin, non-inline `.js` file: `framework-` and `main-app-` only under `/_next/static/chunks/`. A third-party widget or an inline block is never judged this way. Such a file is titled "likely framework runtime (no source map)", not "framework runtime: not counted".
 
 ## 0.3.0 (2026-11-15)
 

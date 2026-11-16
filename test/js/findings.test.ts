@@ -47,7 +47,7 @@ describe("framework runtime is not a saving", () => {
   it("names a framework runtime file (no map, bundler name) as not counted, with no split or lazy-load hint", async () => {
     const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: ENTRY, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
     expect(found.savedBytes).toBe(0);
-    expect(found.title).toMatch(/^framework runtime: not counted: entry\.client-CfK99vGw\.js: 70% unused on this page \(/);
+    expect(found.title).toMatch(/^likely framework runtime \(no source map\): entry\.client-CfK99vGw\.js: 70% unused on this page \(/);
     expect(found.fix.join("\n")).not.toContain("split or lazy-load");
     expect(found.fix[0]).toMatch(/^framework runtime:/);
     expect(found.details).toMatchObject({ frameworkRuntime: true });
@@ -55,11 +55,31 @@ describe("framework runtime is not a saving", () => {
     expect(found.kind).toBe("js");
   });
 
-  it("matches the bundler names of a runtime with no map: jsx-runtime, framework-, main-app", async () => {
-    for (const name of ["jsx-runtime-X1rQYlcj.js", "framework-8f2a1c.js", "main-app-19c3.js"]) {
-      const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/assets/${name}`, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
-      expect(found.savedBytes, name).toBe(0);
+  it("matches the bundler names of a runtime with no map, under the path each one needs", async () => {
+    const cases = [
+      `${SITE}/assets/jsx-runtime-X1rQYlcj.js`,
+      `${SITE}/_next/static/chunks/framework-8f2a1c.js`,
+      `${SITE}/_next/static/chunks/main-app-19c3.js`,
+    ];
+    for (const url of cases) {
+      const [found] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+      expect(found.savedBytes, url).toBe(0);
     }
+  });
+
+  it("does not judge framework- or main-app- outside the Next.js chunks folder, nor an inline block or another origin", async () => {
+    const outside = `${SITE}/assets/framework-8f2a1c.js`;
+    const [a] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: outside, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(a.savedBytes).toBeGreaterThan(0);
+    // An inline block whose page URL names a runtime: the page's own URL, not a .js file.
+    const inline = `${SITE}/main-app-page`;
+    const [b] = await findingsOf([page(inline, "home", [chunk({ url: inline, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(b.savedBytes).toBeGreaterThan(0);
+    // A vendor's widget under a Next.js chunks path on its own host: its saving stays.
+    const vendor = "https://widgets.vendor.test/_next/static/chunks/framework-x.js";
+    const [c] = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: vendor, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })])]);
+    expect(c.savedBytes).toBeGreaterThan(0);
+    expect(c.title).not.toMatch(/framework runtime/);
   });
 
   it("counts a file whose name is not a runtime name, even when it is mostly unused", async () => {
@@ -88,15 +108,12 @@ describe("framework runtime is not a saving", () => {
     expect(found.savedBytes).toBeGreaterThan(0);
   });
 
-  it("a framework runtime file on a third-party host claims its unused bytes on the vendor line, so they are counted once", async () => {
-    // The runtime is not a saving, so the vendor line may not count its unused bytes again.
+  it("a runtime-named file on a third-party host is not framework runtime: its saving stays", async () => {
     const vendorRuntime = "https://cdn.vendor.test/jsx-runtime-1.js";
     const found = await findingsOf([{ ...page(`${SITE}/`, "home", [chunk({ url: vendorRuntime, usedBytes: 300, totalBytes: 1000, transferBytes: 4000 })]), scripts: [{ url: vendorRuntime, transferBytes: 4000 }] }]);
-    const runtime = found.find((f) => f.url === vendorRuntime && f.id.startsWith("js:") && !f.id.includes(":vendor:"));
-    expect(runtime?.savedBytes).toBe(0);
-    const vendor = found.find((f) => f.id.includes(":vendor:"));
-    expect(vendor).toBeDefined();
-    expect(vendor?.savedBytes).toBe(0);
+    const file = found.find((f) => f.url === vendorRuntime && !f.id.includes(":vendor:"));
+    expect(file?.savedBytes).toBeGreaterThan(0);
+    expect(file?.title).not.toMatch(/framework runtime/);
   });
 });
 
