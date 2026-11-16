@@ -653,7 +653,7 @@ async function main(): Promise<void> {
   }
 
   if (argv[0] !== "scan") {
-    console.error(`imgtune: Unknown command "${argv[0]}": expected scan, check, audit, run, summary, hints, image, compare or report`);
+    console.error(`imgtune: Unknown command "${argv[0]}": expected scan, check, audit, pages, index, run, summary, hints, image, compare or report`);
     process.exitCode = 2;
     return;
   }
