@@ -434,7 +434,9 @@ export function buildBackgroundRecords(input: {
     }
     records.push(record);
   }
-  return records.filter((r) => r.perViewport.some((p) => p.loaded || p.skipped !== undefined));
+  // A layer with no file loaded at any viewport (its URL is empty: skipped as tiny, hidden, data: or vector), no hidden copy and
+  // no saving is no image finding: the images list and the located index keep the layers that have a file or a saving.
+  return records.filter((r) => r.perViewport.some((p) => p.loaded) || r.hidden !== undefined || r.fix.bytes.saved > 0);
 }
 
 /** The background layers of one viewport: the measured ones (served bytes, est. saving, undersized count). */
