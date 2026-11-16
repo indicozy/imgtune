@@ -62,7 +62,7 @@ export interface DevImage {
 
 /** Why a flagged record did not join: a code for the summary, and the text for the reader. */
 export interface Reason {
-  code: "not-measured" | "no-dev-image" | "count-differs" | "alt-differs";
+  code: "not-measured" | "no-dev-image" | "count-differs" | "alt-differs" | "no-order";
   text: string;
 }
 
@@ -287,6 +287,7 @@ export function joinLocate(
   const measured: Entry<ImageRecord>[] = [];
   const notMeasured: ImageRecord[] = [];
   let noOrder = 0;
+  const noOrderFlagged: ImageRecord[] = [];
   for (const record of records) {
     // A poster never joins an <img> (see isFlagged): skipped, so it can never take another element's file:line.
     if (record.poster === true) continue;
@@ -299,6 +300,7 @@ export function joinLocate(
     }
     if (entry.domIndex === undefined) {
       noOrder++;
+      if (flagged(record)) noOrderFlagged.push(record);
       continue;
     }
     measured.push({
@@ -343,6 +345,7 @@ export function joinLocate(
 
   const reasons = new Map<ImageRecord, Reason>();
   for (const record of notMeasured) reasons.set(record, { code: "not-measured", text: `not measured at ${viewport}` });
+  for (const record of noOrderFlagged) reasons.set(record, { code: "no-order", text: "no element order: the scan is older than this feature (scan again)" });
   const measuredByUrl = groupBy(measured, (e) => e.pattern);
   const devByUrlAll = groupBy(dev, (e) => e.pattern);
   for (const m of measured) {
@@ -375,6 +378,22 @@ export function reasonCounts(join: LocateJoin): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const reason of join.reasons.values()) counts[reason.code] = (counts[reason.code] ?? 0) + 1;
   return counts;
+}
+
+/**
+ * The reasons a flagged image is not located, by code: the joins' reasons, plus "joined-no-file" for an image whose dev element
+ * matched but whose dev build gave no project file and line. Together they add up to the flagged images that are not located.
+ */
+export function locateReasons(join: LocateJoin, resolved: number): Record<string, number> {
+  const counts = reasonCounts(join);
+  const noFile = join.pairs.size - resolved;
+  if (noFile > 0) counts["joined-no-file"] = noFile;
+  return counts;
+}
+
+/** The flagged videos with a resolved project file and line (the video counterpart of resolvedCountOf). */
+export function resolvedVideoCountOf(videos: VideoRecord[]): number {
+  return videos.filter((v) => isFlaggedVideo(v) && v.locator.file !== undefined && v.locator.line !== undefined).length;
 }
 
 /** The records with the dev page's source written on the joined ones. The rest are returned unchanged. */
@@ -420,15 +439,10 @@ export function resolvedCountOf(images: ImageRecord[]): number {
   return images.filter((r) => isFlagged(r) && r.locator.file !== undefined && r.locator.line !== undefined).length;
 }
 
-/** A text for the page-level line of a summary, with the counts. */
-export function locateLine(summary: LocateSummary): string {
-  return `located ${summary.joined} of ${summary.flagged} flagged image(s) at ${summary.viewport}`;
-}
-
 const VIEWPORT_NAMES: readonly string[] = DEFAULT_VIEWPORTS.map((v) => v.name);
 const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
-const LOCATE_REASON_CODES: readonly string[] = ["not-measured", "no-dev-image", "count-differs", "alt-differs"];
+const LOCATE_REASON_CODES: readonly string[] = ["not-measured", "no-dev-image", "count-differs", "alt-differs", "no-order", "joined-no-file"];
 const LOCATE_BY: readonly string[] = ["alt-order", "url-unique"];
 const LOCATOR_KINDS: readonly string[] = ["image", "owner", "unread", "unchecked"];
 /** Short labels from the scan file (dates, versions): printable, bounded, nothing that could format or inject text. */

@@ -608,7 +608,7 @@ describe("one claim per byte per file, in the resource phase", () => {
       kind,
       wants: () => true,
       analyze: async (records: ResourceRecord[]): Promise<ResourceFinding[]> =>
-        records.map((r) => ({ id: `${kind}:${r.url}`, kind, url: r.url, bytes: r.bytes, savedBytes: saved, estimate: false, title: `${kind} ${r.url}`, fix: [] })),
+        records.map((r) => ({ id: `${kind}:${r.url}`, kind: kind as ResourceFinding["kind"], url: r.url, bytes: r.bytes, savedBytes: saved, estimate: false, title: `${kind} ${r.url}`, fix: [] })),
     }) as unknown as ResourceAnalyzer;
 
   it("caps the claims of two kinds on one URL at the file's bytes, with no JavaScript findings", async () => {

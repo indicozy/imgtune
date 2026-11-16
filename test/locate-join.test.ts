@@ -21,10 +21,11 @@ import {
   readMeasuredScan,
   reasonCounts,
   resolvedCountOf,
+  locateReasons,
   type DevImage,
 } from "../src/locate-join.js";
 import { judgeChoice, layoutDiffers, sizesRecheck } from "../src/sizes-recheck.js";
-import { locateCountLine, parseLocateArgs, defaultLocateOut } from "../src/locate-only.js";
+import { locateCountLine, locateVerdictOf, parseLocateArgs, defaultLocateOut } from "../src/locate-only.js";
 import { parseSizesArgs } from "../src/sizes-recheck.js";
 import { locateNoteOf, type Hint } from "../src/hints.js";
 import type { ImageRecord } from "../src/images.js";
@@ -581,5 +582,40 @@ describe("video locate (the join of measured videos to the dev page's)", () => {
     const join = joinVideos([measuredVideo(HERO)], [devVideo("https://shop.example/other.mp4", "src/Other.tsx")], () => true);
     expect(join.pairs.size).toBe(0);
     expect(join.devLeft).toBe(1);
+  });
+});
+
+describe("the locate command's reasons and verdict", () => {
+  it("the not-located reasons add up to the flagged images that are not located, joined-no-file included", () => {
+    // Four flagged images: one joined to a dev element with a file (located); one joined to a dev element with no file; one with
+    // no element order; one whose URL is not on the dev page.
+    const records = [
+      measured("nofile", { domIndex: 1 }),
+      measured("located", { domIndex: 2, url: "/img/x.jpg" }),
+      measured("noorder", { domIndex: undefined }),
+      measured("gone", { domIndex: 4, url: "/img/gone.jpg" }),
+    ];
+    const devs = [dev(1), dev(2, { pattern: "/img/x.jpg", file: "src/X.tsx", line: 5 })];
+    const join = joinLocate(records, "iphone-15", devs, always);
+    const resolved = resolvedCountOf(applyLocate(records, join, "iphone-15"));
+    expect(resolved).toBe(1);
+    const reasons = locateReasons(join, resolved);
+    expect(reasons).toEqual({ "joined-no-file": 1, "no-order": 1, "no-dev-image": 1 });
+    expect(Object.values(reasons).reduce((a, b) => a + b, 0)).toBe(records.length - resolved);
+  });
+
+  it("with joined elements and none resolved, the verdict is a failure and never 'next: imgtune hints'", () => {
+    const verdict = locateVerdictOf({ flagged: 9, joined: 8, resolved: 0 }, "/x/located.json");
+    expect(verdict.exitCode).toBe(1);
+    expect(verdict.line).toMatch(/^nothing located with a project file and line/);
+    expect(verdict.line).not.toMatch(/next: imgtune hints/);
+    const none = locateVerdictOf({ flagged: 9, joined: 0, resolved: 0 }, "/x/located.json");
+    expect(none.exitCode).toBe(1);
+    expect(none.line).toMatch(/^nothing located: is this the dev page/);
+  });
+
+  it("with at least one resolved image, the verdict is a success and points at the hints", () => {
+    const verdict = locateVerdictOf({ flagged: 9, joined: 8, resolved: 3 }, "/x/located.json");
+    expect(verdict).toEqual({ exitCode: 0, line: "next: imgtune hints /x/located.json" });
   });
 });
