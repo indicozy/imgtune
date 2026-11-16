@@ -47,9 +47,29 @@ describe("textKeysOf", () => {
     expect(textKeysOf("/_next/image?url=%2Fimages%2Fa.png&w=64&q=75", PAGE)).toEqual([{ kind: "url", needle: "/images/a.png" }]);
   });
 
-  it("keys an Astro, Vite and Next built name by its source base name", () => {
+  it("a plain static name under /assets/ is a URL, not an asset: logo-inverted.png is not logo with hash inverted", () => {
+    expect(textKeysOf("/assets/logo-inverted.png", PAGE)).toEqual([{ kind: "url", needle: "/assets/logo-inverted.png" }]);
+    expect(textKeysOf("/assets/logo.png", PAGE)).toEqual([{ kind: "url", needle: "/assets/logo.png" }]);
+    expect(textKeysOf("/assets/tldraw_sdk_logo_light-ZH3sFs1a.png", PAGE)).toEqual([
+      { kind: "url", needle: "/assets/tldraw_sdk_logo_light-ZH3sFs1a.png" },
+      { kind: "asset", base: "tldraw_sdk_logo_light" },
+    ]);
+  });
+
+  it("a static logo.png and logo-inverted.png are told apart: the header logo is not the inverted one", async () => {
+    const root = await project({
+      "src/Header.astro": "<img src=\"/assets/logo.png\" alt=\"Site\" />\n",
+      "src/Footer.astro": "<img src=\"/assets/logo-inverted.png\" alt=\"Site\" />\n",
+    });
+    const out = await locateByText([record("inv", "/assets/logo-inverted.png")], { root, owners: () => undefined });
+    expect(out.finds.get("inv")).toMatchObject({ file: "src/Footer.astro", line: 1, via: "url" });
+    const header = await locateByText([record("hdr", "/assets/logo.png")], { root, owners: () => undefined });
+    expect(header.finds.get("hdr")).toMatchObject({ file: "src/Header.astro", line: 1 });
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("keys an Astro and Next built name by its source base name", () => {
     expect(textKeysOf("/_astro/hero-image.DomMquzz_ZCSEAq.webp", PAGE)).toEqual([{ kind: "asset", base: "hero-image" }]);
-    expect(textKeysOf("/assets/tldraw_sdk_logo_light-ZH3sFs1a.png", PAGE)).toEqual([{ kind: "asset", base: "tldraw_sdk_logo_light" }]);
     expect(textKeysOf("/_next/static/media/hero.0a1b2c3d4e.png", PAGE)).toEqual([{ kind: "asset", base: "hero" }]);
   });
 

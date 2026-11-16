@@ -28,9 +28,15 @@ const ASSET_EXT = "(?:png|jpe?g|webp|avif|gif|svg)";
 /** A bundler's built name of an image: Astro (`/_astro/name.HASH.ext`), Vite (`/assets/name-HASH.ext`), Next (`/_next/static/media/name.HASH.ext`). */
 const BUILT_ASSETS: readonly RegExp[] = [
   /^\/_astro\/(.+?)\.[A-Za-z0-9_-]{8}(?:_[A-Za-z0-9_-]+)?\.(?:avif|webp|png|jpe?g|gif|svg)$/i,
-  /^\/assets\/(.+?)-[A-Za-z0-9_-]{8}\.(?:png|jpe?g|webp|avif|gif|svg)$/i,
   /^\/_next\/static\/media\/(.+?)\.[0-9a-f]{8,}\.(?:png|jpe?g|webp|avif|gif|svg)$/i,
 ];
+/**
+ * Vite's built name (`/assets/name-HASH.ext`). Vite also serves a plain static file from /assets/, so the hash is taken only
+ * when it looks like one (see looksHashed): `logo-inverted.png` is a file name, not `logo` with hash `inverted`.
+ */
+const VITE_ASSET = /^\/assets\/(.+?)-([A-Za-z0-9_-]{8})\.(?:png|jpe?g|webp|avif|gif|svg)$/;
+/** A bundler hash has a digit, or both cases; a word of lowercase letters is a name. */
+export const looksHashed = (hash: string): boolean => /\d/.test(hash) || (/[A-Z]/.test(hash) && /[a-z]/.test(hash));
 /** A Wagtail rendition filter: fill-WxH[-cN], fit/min/max-WxH, width-N, height-N. */
 const RENDITION = /^(?:fill|fit|min|max)-\d+x\d+(?:-c\d+)?$|^(?:width|height)-\d+$/;
 /** A line that names an image element: an <img>, <Image>, <picture>, <source>, <video>, a srcset, or a server template image tag. */
@@ -67,6 +73,9 @@ export function textKeysOf(src: string, pageUrl: string, depth = 0): TextKey[] {
   const origin = url.origin === page.origin ? "" : url.origin;
   const needle = `${origin}${url.pathname}`;
   if (url.pathname.length > 1 && needle.length >= 8) keys.push({ kind: "url", needle });
+  // A Vite /assets/ file: its URL first; the asset name only when the suffix really is a hash.
+  const vite = VITE_ASSET.exec(url.pathname);
+  if (vite !== null && !vite[1].includes("/") && vite[1] !== "" && looksHashed(vite[2])) keys.push({ kind: "asset", base: vite[1] });
   if (url.pathname.startsWith("/media/images/")) {
     const token = (url.pathname.split("/").pop() ?? "").split(".").find((s) => RENDITION.test(s));
     if (token !== undefined) keys.push({ kind: "rendition", token });
