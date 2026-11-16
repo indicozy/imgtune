@@ -293,7 +293,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     if (record.fix.width !== undefined) hint.width = record.fix.width;
     if (record.fix.srcset !== undefined) hint.srcset = { ...record.fix.srcset };
     if (record.fix.vendor !== undefined) hint.vendor = { ...record.fix.vendor };
-    if (record.locator.loader.startsWith("next")) hint.framework = "next";
+    if ((record.locator.loader ?? "").startsWith("next")) hint.framework = "next";
     else if (hint.file?.endsWith(".astro")) hint.framework = "astro";
     const cdn = record.fix.cdnQuality;
     if (cdn !== undefined) {
