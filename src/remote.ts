@@ -80,6 +80,7 @@ import {
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
 import { replayActive, replayHarPath, transferSizesOfHar } from "./replay.js";
+import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
@@ -4848,6 +4849,8 @@ async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptio
  * starts, but the pages already in flight finish and are kept.
  */
 export async function runScan(urls: string[], opts: ScanOptions): Promise<PageResult[]> {
+  // A navigation Chromium aborts must not end the run (see unhandled.ts).
+  installRejectionPolicy();
   return withScanRun(opts, async (browser, run, robotsFor) => {
     await mkdir(opts.outDir, { recursive: true });
     // Whether ffmpeg is installed decides whether the media encodes run, so it is part of the record (see recordOptionsOf).
