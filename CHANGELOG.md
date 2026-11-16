@@ -185,6 +185,22 @@
 - A font face with no explicit weight now gets its URL from its `@font-face` rule. The page context matched the rule and the
   face by weight, but the browser spells a default weight "normal" and the rule side read "400", so such faces had no URL
   and their `font` findings and preloads could not be matched.
+- The `hints` header for a located page ("located on the dev page at ...: N of M flagged image(s) have a file:line") counts
+  only the flagged images with a resolved project file and line. It counted every joined element, so a page whose dev build
+  gave no file read "8 of 9" when none had one.
+- `scan --locate-only` no longer warns "the scan is older: scan again" for a CSS background layer. A background has no element
+  order and is never located, so it is not counted as a measured element without one.
+- A favicon that is an ICO with BMP frames is measured: its 8, 24 and 32-bit BMP frames are decoded, and the largest one is
+  re-encoded at 32 px (or 180 px for an apple-touch-icon). Before, the file was called "unreadable". A frame that cannot be
+  decoded here (a compressed or 4-bit BMP) is reported as "not measured".
+- A hint prints its format only when it changes ("format jpeg -> avif"). Before, an image already in the best format printed
+  "format avif", which read as a recommendation. A loader note such as "format handled by next/image (f_auto)" still shows.
+- A "not judged" line (a route type with too few scanned pages to judge "never runs") is a note of its page, not a resource
+  finding: it is no longer listed in the resources, the hints or the totals. The page's JSON has it in `jsNotes`, and the text
+  output prints it under the page. The dev-server build note moved the same way.
+- A CSS background layer with no file loaded at any viewport and no saving (a tiny, hidden, `data:` or SVG layer) is no image
+  record: it is left out of the images, the located index and the hints. A layer that has a file, a hidden copy of a file or
+  a saving is still listed.
 
 ## 0.3.0 (2026-11-15)
 
