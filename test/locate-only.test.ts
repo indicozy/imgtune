@@ -129,11 +129,11 @@ describe("the measured, locate and sizes-only flow on a local server", () => {
       // The join is refused, so the dev page gives no file. The project's source names the URL once, so the text search
       // (locate-text.ts) locates it, labelled as a text match: the run succeeds on that, never on a join.
       expect(result.exitCode).toBe(0);
-      expect(result.output).toMatch(/different number of this URL and alt/);
-      expect(result.output).toMatch(/located by text|text search of the project/);
+      expect(result.output).toMatch(/text search of the project/);
       const out = JSON.parse(await readFile(join(dir, "extra.json"), "utf8")) as PageResult;
       expect(out.locate?.joined).toBe(0);
-      expect(out.locate?.reasons).toEqual({ "count-differs": 1 });
+      // The text-located image is no longer "not located", so its join reason is not counted.
+      expect(out.locate?.reasons).toEqual({});
       expect(out.images?.[0].locator.via).toBe("text-search");
       expect(out.images?.[0].locator.file).toBe("src/components/ProductCard.tsx");
     } finally {

@@ -205,7 +205,7 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
     notJoined: flagged.length - join.pairs.size,
     devLeft: join.devLeft.length,
     noOrder: join.noOrder,
-    reasons: locateReasons(join, resolvedDev + textJoined),
+    reasons: locateReasons(join, resolvedDev + textJoined, new Set(text.finds.keys())),
   };
   const located: PageResult = {
     ...measured,

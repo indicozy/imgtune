@@ -421,8 +421,13 @@ export function reasonCounts(join: LocateJoin): Record<string, number> {
  * The reasons a flagged image is not located, by code: the joins' reasons, plus "joined-no-file" for an image whose dev element
  * matched but whose dev build gave no project file and line. Together they add up to the flagged images that are not located.
  */
-export function locateReasons(join: LocateJoin, resolved: number): Record<string, number> {
-  const counts = reasonCounts(join);
+export function locateReasons(join: LocateJoin, resolved: number, found: ReadonlySet<string> = new Set()): Record<string, number> {
+  // A record the text search located (`found`, by id) is no longer not located: its join reason does not count.
+  const counts: Record<string, number> = {};
+  for (const [record, reason] of join.reasons) {
+    if (found.has(record.id)) continue;
+    counts[reason.code] = (counts[reason.code] ?? 0) + 1;
+  }
   const noFile = join.pairs.size - resolved;
   if (noFile > 0) counts["joined-no-file"] = noFile;
   return counts;

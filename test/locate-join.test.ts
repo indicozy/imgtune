@@ -665,6 +665,21 @@ describe("the locate command's reasons and verdict", () => {
     expect(Object.values(reasons).reduce((a, b) => a + b, 0)).toBe(records.length - resolved);
   });
 
+  it("a record the text search located leaves the not-located reasons: only what is still not located counts", () => {
+    // The same four as above; the no-dev-image one and the joined-no-file one are located by a text search.
+    const records = [
+      measured("nofile", { domIndex: 1 }),
+      measured("located", { domIndex: 2, url: "/img/x.jpg" }),
+      measured("noorder", { domIndex: undefined }),
+      measured("gone", { domIndex: 4, url: "/img/gone.jpg" }),
+    ];
+    const devs = [dev(1), dev(2, { pattern: "/img/x.jpg", file: "src/X.tsx", line: 5 })];
+    const join = joinLocate(records, "iphone-15", devs, always);
+    const found = new Set(["nofile", "gone"]);
+    const reasons = locateReasons(join, 1 + 1, found);
+    expect(reasons).toEqual({ "no-order": 1 });
+  });
+
   it("with joined elements and none resolved, the verdict is a failure and never 'next: imgtune hints'", () => {
     const verdict = locateVerdictOf({ flagged: 9, joined: 8, resolved: 0 }, "/x/located.json");
     expect(verdict.exitCode).toBe(1);
