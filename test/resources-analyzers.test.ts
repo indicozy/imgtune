@@ -620,7 +620,9 @@ describe("one claim per byte per file, in the resource phase", () => {
       page,
       { fetcher: noFetch, allowPrivate: false },
     );
-    const total = findings.filter((f) => f.url === url).reduce((sum, f) => sum + f.savedBytes, 0);
+    // The page has only a note (no JavaScript findings, so no JavaScript pass ever merges): the phase's cap still holds.
+    const pageWithNote = { resources: findings, jsNotes: ["not judged: product has 1 scanned page (needs 2)"] };
+    const total = pageWithNote.resources.filter((f) => f.url === url).reduce((sum, f) => sum + f.savedBytes, 0);
     expect(total).toBe(10_000);
     // The higher-ranked kind keeps its claim; the other is cut to what the file has left.
     expect(findings.find((f) => f.kind === "svg")?.savedBytes).toBe(8000);

@@ -5340,7 +5340,7 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
   const srcsetHints = (result.images ?? []).some((r) => r.fix.srcset !== undefined);
   lines.push(...resourceLinesOf((result.resources ?? []).filter((finding) => !isJsCss(finding)), (text) => safeText(text), { srcsetHints }));
   lines.push(...jsCssLinesOf(result.resources ?? [], (text) => safeText(text)));
-  for (const note of result.jsNotes ?? []) lines.push(`  ${safeText(note)}`);
+  for (const note of result.jsNotes ?? []) lines.push(`  JavaScript: ${safeText(note)}`);
   return lines;
 }
 

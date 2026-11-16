@@ -388,7 +388,7 @@ describe("a page's JavaScript notes", () => {
   it("prints a not-judged note as a note of the page, and adds no JavaScript section for it", () => {
     const note = "not judged: product has 1 scanned page (needs 2)";
     const text = renderPage({ ...okPage(`${SITE}/p/1`, 25, 10), jsNotes: [note] }, false).join("\n");
-    expect(text).toContain(note);
+    expect(text).toContain(`JavaScript: ${note}`);
     expect(text).not.toContain("JavaScript and CSS");
   });
 });
