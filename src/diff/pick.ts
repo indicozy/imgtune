@@ -311,6 +311,14 @@ export async function pickPages(input: PickInput): Promise<PickResult> {
       siteWide.push({ file: path, reason: mapped.siteWide });
       continue;
     }
+    // The fan-out rule: a file that reaches 9 of 10 indexed pages through its importers (a data module in a layout, a shared
+    // stylesheet, an asset in every layout) is site-wide, whatever its kind. It is labelled as the component rule is, so the
+    // sampled check runs instead of a scan of every page as "imports ... via" hits.
+    const reached = new Set(mapped.hits.map((hit) => hit.url)).size;
+    if (index && indexTotal >= SITE_WIDE_MIN_PAGES && reached * SITE_WIDE_SHARE_DENOMINATOR >= indexTotal * SITE_WIDE_SHARE_NUMERATOR) {
+      siteWide.push({ file: path, reason: `in ${Math.round((100 * reached) / indexTotal)}% of indexed pages through its importers` });
+      continue;
+    }
     for (const hit of mapped.hits) addPage(hit.url, hit.reason);
 
     // Listed only when no picker mapped the file, once: an unresolved (alias) import is then its reason.

@@ -290,4 +290,41 @@ describe("pickPages on a Vite-style app with an index and no routes", () => {
     expect(rare.siteWide).toEqual([]);
     expect(rare.pages.map((p) => p.url)).toEqual(pages(10).slice(0, 8));
   });
+
+  it("makes a data module site-wide when its importers reach nine of ten indexed pages, and not when they reach eight", async () => {
+    // src/data/logos.ts is imported by a shared component that every page imports (the astro-docs logo case): the walk reaches
+    // the pages through "imports ... via", and that is labelled site-wide, not a scan of each page.
+    const pageFile = (i: number) => `src/pages/P${i}.tsx`;
+    const urlOf = (i: number) => `${ORIGIN}/p${i}`;
+    const index = new Map<string, Set<string>>(Array.from({ length: 10 }, (_, i) => [pageFile(i), new Set([urlOf(i)])] as const));
+    const texts = (pagesUsingNav: number): Record<string, string> => {
+      const out: Record<string, string> = { "src/data/logos.ts": "export const logos = [];", "src/shared/nav.tsx": 'import { logos } from "../data/logos";\nexport default () => logos;' };
+      for (let i = 0; i < 10; i++) out[pageFile(i)] = i < pagesUsingNav ? 'import Nav from "../shared/nav";\nexport default () => Nav;' : "export default () => null;";
+      return out;
+    };
+    const run = async (pagesUsingNav: number, changed: string) => {
+      const t = texts(pagesUsingNav);
+      const graph = await buildReverseGraph("/fake-vite", Object.keys(t), async (p) => t[p] ?? "", {});
+      return pickPages({ changed: changedOf([changed]), ignore: [], graph, routes: [], urls: Array.from({ length: 10 }, (_, i) => urlOf(i)), index, samplePerPattern: 2, maxPages: 30 });
+    };
+
+    const everyPage = await run(10, "src/data/logos.ts");
+    expect(everyPage.siteWide).toEqual([{ file: "src/data/logos.ts", reason: "in 100% of indexed pages through its importers" }]);
+    expect(everyPage.pages).toEqual([]);
+
+    const eightPages = await run(8, "src/data/logos.ts");
+    expect(eightPages.siteWide).toEqual([]);
+    expect(eightPages.pages.map((p) => p.url)).toEqual(Array.from({ length: 8 }, (_, i) => urlOf(i)));
+  });
+
+  it("never applies the fan-out rule below ten indexed pages", async () => {
+    const pageFile = (i: number) => `src/pages/P${i}.tsx`;
+    const index = new Map<string, Set<string>>(Array.from({ length: 9 }, (_, i) => [pageFile(i), new Set([`${ORIGIN}/p${i}`])] as const));
+    const t: Record<string, string> = { "src/data/logos.ts": "export const logos = [];", "src/shared/nav.tsx": 'import { logos } from "../data/logos";\nexport default () => logos;' };
+    for (let i = 0; i < 9; i++) t[pageFile(i)] = 'import Nav from "../shared/nav";\nexport default () => Nav;';
+    const graph = await buildReverseGraph("/fake-vite", Object.keys(t), async (p) => t[p] ?? "", {});
+    const r = await pickPages({ changed: changedOf(["src/data/logos.ts"]), ignore: [], graph, routes: [], urls: Array.from({ length: 9 }, (_, i) => `${ORIGIN}/p${i}`), index, samplePerPattern: 2, maxPages: 30 });
+    expect(r.siteWide).toEqual([]);
+    expect(r.pages).toHaveLength(9);
+  });
 });

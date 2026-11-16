@@ -5,7 +5,9 @@
 // touched. The rendered lines (the hint or the resource text) travel with the item for the report. Pure functions.
 import { joinKeyOfRecord } from "../locate-join.js";
 import { hintsOf, renderHint, videoLines, videoSavingOf } from "../hints.js";
+import type { ImageRecord } from "../images.js";
 import type { PageResult } from "../remote.js";
+import type { ResourceFinding } from "../resources/types.js";
 import type { DiffItem } from "./classify.js";
 
 /** The mean bytes per view of an image or video: the measured viewports' served bytes, averaged (0 when none). */
@@ -25,6 +27,48 @@ function assetPathOf(url: string | undefined, pageUrl: string, repoFiles: Readon
   }
   const candidate = `public${decodeURI(path)}`;
   return repoFiles.has(candidate) ? candidate : undefined;
+}
+
+/**
+ * The key of an image finding. Its join key when it has one. An image with no URL (no src, srcset or URL pattern) has the empty
+ * join key, and every such image would join the first base one, so it is keyed by its file and line instead (the same place in
+ * the base and the head). With neither, the key is "": the item is unjoinable (see classifyFindings) and pairs with nothing.
+ */
+export function imageKeyOf(record: ImageRecord): string {
+  const joined = joinKeyOfRecord(record);
+  if (joined !== "") return joined;
+  const { file, line } = record.locator;
+  return file !== undefined && line !== undefined ? `at:${file}:${line}` : "";
+}
+
+/**
+ * A finding the whole run judges, over the pages it scanned: "never runs" (`js:never:`, once per route type) and "loaded on all N
+ * pages" (`js:unused:` with a page count). Its verdict depends on the set of pages, so a diff that scanned fewer pages than the
+ * base cannot judge it (see classifyFindings).
+ */
+export function isRunLevel(finding: ResourceFinding): boolean {
+  if (finding.id.startsWith("js:never:")) return true;
+  return finding.id.startsWith("js:unused:") && finding.details?.pages !== undefined;
+}
+
+/**
+ * The key of a resource finding: its kind and URL, with the id suffix when the URL has several findings. Two kinds have no URL
+ * identity. An aggregate over several files (a font family, id `font:<hash>-family`) has the URL of its first file, which is also
+ * that file's own finding's URL: it is keyed by its id. A run-level finding (see isRunLevel) is keyed by its module identity (the
+ * id hashes it) and its route type, not by the chunk file it came from: a rebuilt chunk has another URL and the same module.
+ */
+export function resourceKeyOf(finding: ResourceFinding): string {
+  if (finding.id.endsWith("-family")) return `${finding.kind}:${finding.id}`;
+  if (isRunLevel(finding)) return `${finding.kind}:${finding.id}|${String(finding.details?.routeType ?? "")}`;
+  return `${finding.kind}:${finding.url}${suffixOf(finding.id)}`;
+}
+
+/**
+ * The content of a resource finding for pairing (its alt): its kind and title, with every chunk file name in the title replaced by
+ * `<chunk>`. A rebuilt chunk ("src_0il2s5b._.js: 33% unused") then has the same content as the chunk it replaced.
+ */
+export function resourceAltOf(finding: ResourceFinding): string {
+  return `${finding.kind}:${finding.title.replace(/\S+\.(?:js|css)\b/g, "<chunk>")}`;
 }
 
 /** The part of a resource id after its kind and hash (`:2` for the second finding of a URL), or "". */
@@ -50,8 +94,10 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
     if (record.poster === true) continue;
     const hint = hints.get(record.id);
     const served = record.perViewport.filter((p) => p.skipped === undefined).map((p) => p.servedBytes);
+    const key = imageKeyOf(record);
     items.push({
-      key: joinKeyOfRecord(record),
+      key,
+      ...(key === "" ? { unjoinable: true } : {}),
       page: ctx.page,
       bytesPerView: meanOf(served),
       saving: record.fix.bytes.saved,
@@ -64,7 +110,8 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
 
   for (const video of result.videos ?? []) {
     items.push({
-      key: `video:${video.src}`,
+      key: video.src ? `video:${video.src}` : "",
+      ...(video.src ? {} : { unjoinable: true }),
       page: ctx.page,
       bytesPerView: video.bytes.perView,
       saving: videoSavingOf(video).view,
@@ -77,7 +124,7 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
 
   for (const finding of result.resources ?? []) {
     items.push({
-      key: `${finding.kind}:${finding.url}${suffixOf(finding.id)}`,
+      key: resourceKeyOf(finding),
       page: ctx.page,
       bytesPerView: finding.bytes,
       saving: finding.savedBytes,
@@ -85,7 +132,8 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
       line: finding.locator?.line,
       assetPath: assetPathOf(finding.url, result.url, ctx.repoFiles),
       detail: [finding.title, ...finding.fix],
-      alt: `${finding.kind}:${finding.title}`,
+      alt: resourceAltOf(finding),
+      ...(isRunLevel(finding) ? { runLevel: true } : {}),
     });
   }
   return items;

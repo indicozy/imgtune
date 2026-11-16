@@ -204,4 +204,44 @@ describe("pairing by content when the URL changed (a rebuilt chunk)", () => {
     const rows = classifyFindings([js("js:a.js", "js:x", 90_000)], [js("js:b.js", "js:x", 120_000)], []);
     expect(rows[0]).toMatchObject({ class: "grew", delta: 30_000 });
   });
+
+  it("never pairs an unjoinable head item with a base item: it is not added, and a base one is not fixed", () => {
+    const u = (page: string, bytes: number, extra: Partial<DiffItem> = {}) => item(page, "", bytes, 0, { unjoinable: true, ...extra });
+    const rows = classifyFindings([u("/", 5314)], [u("/", 10948), u("/", 28258)], []);
+    expect(rows.map((r) => r.class)).toEqual(["untouched", "untouched"]);
+    expect(rows.every((r) => r.delta === 0)).toBe(true);
+  });
+
+  it("pairs duplicate keys in order: two head items with one key pair with the two base items of that key, not the first twice", () => {
+    const base = [item("/", "img", 10000), item("/", "img", 50000)];
+    const head = [item("/", "img", 10000), item("/", "img", 50000)];
+    expect(classifyFindings(base, head, []).map((r) => r.class)).toEqual(["untouched", "untouched"]);
+    const grown = classifyFindings(base, [item("/", "img", 10000), item("/", "img", 90000)], []);
+    expect(grown.map((r) => r.class)).toEqual(["untouched", "grew"]);
+  });
+
+  it("counts a head duplicate with no base partner as added, and a base duplicate with no head partner as fixed", () => {
+    const rows = classifyFindings([item("/", "img", 10000)], [item("/", "img", 10000), item("/", "img", 30000)], []);
+    expect(rows.map((r) => r.class)).toEqual(["untouched", "added"]);
+    const gone = classifyFindings([item("/", "img", 10000), item("/", "img", 30000)], [item("/", "img", 10000)], []);
+    expect(gone.map((r) => r.class)).toEqual(["untouched", "fixed"]);
+  });
+
+  it("pairs a renamed chunk with the same content and compares its bytes: unchanged is untouched, grown past the floor is grew", () => {
+    const named = (key: string, bytes: number) => item("/", key, bytes, 0, { alt: "js:<chunk>: 33% unused", });
+    const same = classifyFindings([named("js:a/src_0il2s5b._.js", 90_000)], [named("js:b/src_6bd6eb33._.js", 90_500)], []);
+    expect(same.map((r) => r.class)).toEqual(["untouched"]);
+    const grown = classifyFindings([named("js:a/src_0il2s5b._.js", 90_000)], [named("js:b/src_6bd6eb33._.js", 120_000)], []);
+    expect(grown[0]).toMatchObject({ class: "grew", delta: 30_000 });
+  });
+
+  it("never adds or fixes a run-level finding that has no partner, and still pairs one that has", () => {
+    const run = (key: string, extra: Partial<DiffItem> = {}) => item("/", key, 2_000, 2_000, { runLevel: true, ...extra });
+    const onlyHead = classifyFindings([], [run("js:never:x|/blog/*")], []);
+    expect(onlyHead).toEqual([{ item: run("js:never:x|/blog/*"), class: "untouched", delta: 0 }]);
+    const onlyBase = classifyFindings([run("js:never:y|/blog/*")], [], []);
+    expect(onlyBase).toEqual([]);
+    const both = classifyFindings([run("js:never:x|/blog/*")], [run("js:never:x|/blog/*")], []);
+    expect(both.map((r) => r.class)).toEqual(["untouched"]);
+  });
 });
