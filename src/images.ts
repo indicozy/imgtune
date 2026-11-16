@@ -14,7 +14,7 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
@@ -189,8 +189,8 @@ export interface ImageFix {
   format?: string;
   /**
    * An image on another site whose URL has no width parameter (`tunable.width` false, see vendorHostOf): the host serves its
-   * variants and format, so no srcset, sizes, width, format or quality change is ours. Its bytes are not a saving of the repo
-   * (the third-party rule of a resource: labelled, and counted apart). `saved` is the estimate the host would earn, kept apart.
+   * variants and format, so no srcset, sizes, width or format line is the repo's to apply. Its saving stays counted in the
+   * totals, as it was before (the owner can fix it at the host). `saved` is the same saving, kept here for the host line.
    */
   vendor?: { host: string; saved: number };
   /**
@@ -495,9 +495,10 @@ function tunableOf(member: Instance, pageUrl: string, loader: string): { width: 
 /** The sizes value of one element, per media branch, from its measured points and their layout chains. */
 /** The measured viewports of a group as the proposal check reads them. */
 function measuredPoints(members: Instance[]): ProposalPoint[] {
+  // The check covers every candidate of the picture (allSrcsetOf), so a <source> wider than the img's own srcset is not missed.
   return members
     .filter((m) => m.renderedWidth >= 1 && m.kind !== "hidden")
-    .map((m) => ({ viewport: m.viewport.name, viewportWidth: m.viewport.width, dpr: m.viewport.dpr, renderedWidth: m.renderedWidth, srcset: m.img.srcset }));
+    .map((m) => ({ viewport: m.viewport.name, viewportWidth: m.viewport.width, dpr: m.viewport.dpr, renderedWidth: m.renderedWidth, srcset: allSrcsetOf(m.img) }));
 }
 
 function sizesOf(measured: { viewportWidth: number; renderedWidth: number; chain?: LayoutNode[] }[]): SizesResult | undefined {
@@ -521,7 +522,9 @@ export function hasFix(record: ImageRecord): boolean {
  * known adapter with its own width parameters are left alone.
  */
 export function vendorHostOf(member: Instance, pageUrl: string, loader: string): string | undefined {
-  if (loader === "plain-img" || tunableOf(member, pageUrl, loader).width) return undefined;
+  // Only a host no adapter knows (cdn:<host>, generic, unknown): a named adapter (cloudinary, next-default, ...) resizes by its own URL rule.
+  const unknownHost = loader === "generic" || loader === "unknown" || loader.startsWith("cdn:");
+  if (!unknownHost || tunableOf(member, pageUrl, loader).width) return undefined;
   const url = member.img.currentSrc;
   if (!url || url.startsWith("data:") || isFirstParty(pageUrl, url)) return undefined;
   try {
@@ -650,7 +653,9 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     // 16 px there). An SVG is a vector file, so its bytes are never a resize into variant files.
     const plainNoSrcset =
       isPlainNoSrcset(members.some((m) => m.kind === "plain") ? "plain" : member.kind, member.img.srcset, locator.loader, input.nextjs === true) &&
-      member.format !== "svg";
+      member.format !== "svg" &&
+      // A <picture> whose sources carry candidates is not a no-srcset image: the advice would say "no srcset" of a picture that has one.
+      !members.some((m) => allSrcsetOf(m.img).trim() !== "");
     const served = member.format;
     const animatedMember = members.find((m) => m.animated !== undefined);
     const lossless = losslessServed(served, animatedMember !== undefined);
@@ -700,7 +705,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         };
         notes.push(`srcset: no srcset today; variants at ${widths.join("w, ")}w (the saving is a resize)`);
       }
-    } else if (keepSizes && candidates.length > 0) {
+    } else if (keepSizes && allSrcsetOf(member.img).trim() !== "") {
       // A sizes proposal needs a srcset to act on: without one the browser ignores sizes, so the proposal is never offered (a
       // no-srcset image gets the variant advice above, or nothing).
       fix.sizes = { value: sizes.value, basis: sizes.basis, rung, branches: sizes.branches };
@@ -775,14 +780,14 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     }
     const vendorHost = hiddenFix === undefined ? vendorHostOf(member, pageUrl, locator.loader) : undefined;
     if (vendorHost !== undefined) {
+      // The saving stays counted (the bytes are real; the owner can fix them at the host). Only the advice the repo cannot apply is dropped.
       record.fix.vendor = { host: vendorHost, saved: record.fix.bytes.saved };
-      record.fix.bytes = { saved: 0, addedForSharpness: 0, sizes: 0, quality: 0 };
       delete record.fix.srcset;
       delete record.fix.sizes;
       delete record.fix.width;
       delete record.fix.format;
       own.clear();
-      record.evidence.notes.push(`third-party image on ${vendorHost} with no width parameter: the host serves the variants (not counted)`);
+      record.evidence.notes.push(`third-party image on ${vendorHost} with no width parameter: the host serves the variants (saving counted, fix at the host)`);
     }
     targets.set(record, own);
     records.push(record);

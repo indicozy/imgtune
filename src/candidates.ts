@@ -240,12 +240,28 @@ export interface PictureSource {
  * JPEG fallback (a JPEG and an AVIF of one width differ by a third or more in bytes).
  */
 export function servedCandidatesOf(img: { currentSrc: string; srcset: string; sources?: PictureSource[] }, pageUrl: string): Candidate[] {
+  return parseSrcset(servedSrcsetOf(img, pageUrl), pageUrl);
+}
+
+/**
+ * The srcset text the browser chooses from for the served file (see servedCandidatesOf): the <source> that holds the served file,
+ * else the img's own srcset, else the first <source> that has one. Empty when the picture gives no candidates at all.
+ */
+export function servedSrcsetOf(img: { currentSrc: string; srcset: string; sources?: PictureSource[] }, pageUrl: string): string {
+  const sources = (img.sources ?? []).filter((s) => s.srcset.trim() !== "");
   const served = img.currentSrc;
   if (served !== "") {
-    for (const source of img.sources ?? []) {
-      const list = parseSrcset(source.srcset, pageUrl);
-      if (list.some((c) => c.url === served)) return list;
-    }
+    const holding = sources.find((source) => parseSrcset(source.srcset, pageUrl).some((c) => c.url === served));
+    if (holding !== undefined) return holding.srcset;
   }
-  return parseSrcset(img.srcset, pageUrl);
+  if (img.srcset.trim() !== "") return img.srcset;
+  return sources[0]?.srcset ?? "";
+}
+
+/**
+ * Every candidate the browser could choose from for this image: its own srcset and the srcset of each <source> of its picture,
+ * joined into one srcset text. A width check over these never misses a larger source the picture offers.
+ */
+export function allSrcsetOf(img: { srcset: string; sources?: PictureSource[] }): string {
+  return [img.srcset, ...(img.sources ?? []).map((s) => s.srcset)].filter((t) => t.trim() !== "").join(", ");
 }

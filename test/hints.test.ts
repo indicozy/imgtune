@@ -1467,7 +1467,7 @@ describe("renderHint: a third-party image with no width parameter (val3 bug 5)",
     selector: "img.card",
     sizes: { current: undefined, proposed: undefined, basis: undefined } as unknown as Hint["sizes"],
     vendor: { host: "cdn.vendor.example", saved: 40 * 1024 },
-    bytes: { saved: 0, addedForSharpness: 0 },
+    bytes: { saved: 40 * 1024, addedForSharpness: 0 },
     rung: "measured-page",
     notes: [],
   } as unknown as Hint;
@@ -1475,8 +1475,8 @@ describe("renderHint: a third-party image with no width parameter (val3 bug 5)",
   it("says the fix is at the image host, with no srcset, sizes or variant advice, and counts nothing here", () => {
     const text = renderHint(vendorHint, 1).join("\n");
     expect(text).toContain('fix at the image host "cdn.vendor.example"');
-    expect(text).toContain("Not counted in the totals; ~40 KB/view if it served smaller variants (estimate).");
-    expect(text).toContain("0 KB/view counted here (third-party: ask the vendor)");
+    expect(text).toContain("The saving below is counted in the totals.");
+    expect(text).toContain("saves 40 KB/view");
     expect(text).not.toMatch(/srcset|serve variants|sizes /);
   });
 });

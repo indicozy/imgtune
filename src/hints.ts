@@ -628,7 +628,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
     // A third-party image with no width parameter: no variant, sizes or format change is the repo's to make (ImageFix.vendor).
     lines.push(
       `   fix at the image host ${JSON.stringify(safeText(hint.vendor.host))}: the URL names no width, so the host serves the variants and the format. ` +
-        `Ask the vendor, or use its resize parameters. Not counted in the totals; ~${kb(hint.vendor.saved)}/view if it served smaller variants (estimate).`,
+        `Ask the vendor, or use its resize parameters. The saving below is counted in the totals.`,
     );
   }
   if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) lines.push(`   width ${hint.width}px (device pixels needed)`);
@@ -660,12 +660,9 @@ export function renderHint(hint: Hint, rank: number): string[] {
   if (hint.qualityNote !== undefined) lines.push(`   ${safeText(hint.qualityNote)}`);
   // An animated hint's saving is an estimate from the sample encodes, and its rung is that estimate, not the image measurement.
   const animated = hint.animated !== undefined;
-  if (hint.vendor !== undefined) lines.push(`   0 KB/view counted here (third-party: ask the vendor)  rung ${hint.rung}`);
-  else {
-    lines.push(
-      `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness (separate)  rung ${animated ? "estimate" : hint.rung}`,
-    );
-  }
+  lines.push(
+    `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness (separate)  rung ${animated ? "estimate" : hint.rung}`,
+  );
   const make = makeFileLine(hint);
   if (make !== undefined) lines.push(`   ${make}`);
   if (hint.vector !== undefined && hint.vector.wins !== true) lines.push(...vector);
