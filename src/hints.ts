@@ -1307,16 +1307,19 @@ export function renderVideoHints(videos: VideoRecord[]): string {
  * The line that says where the sources of a file came from: the dev page it was located on, or, when hinted images still
  * have no file:line, the command that locates them. Undefined when every hint has its source.
  */
-export function locateNoteOf(result: PageResult, hints: Hint[]): string | undefined {
+export function locateNoteOf(result: PageResult, hints: Hint[], label?: string): string | undefined {
   const l = cleanLocate(result.locate);
-  if (l !== undefined) {
+  // A page with no flagged image has nothing to locate: no line (the "0 of 0" line used to repeat once per page).
+  if (l !== undefined && l.flagged > 0) {
     // Only a flagged image with a resolved project file and line counts: a joined element whose dev build gave no file is not located.
     const resolved = resolvedCountOf(result.images ?? []);
-    return `located on the dev page at ${safeText(l.viewport)}: ${resolved} of ${l.flagged} flagged image(s) have a file:line (the others: see scan --locate-only)`;
+    const where = label === undefined ? "" : ` (${safeText(label)})`;
+    return `located on the dev page at ${safeText(l.viewport)}${where}: ${resolved} of ${l.flagged} flagged image(s) have a file:line (the others: see scan --locate-only)`;
   }
   const without = hints.filter((h) => h.file === undefined).length;
   if (without === 0) return undefined;
-  return `${without} of ${hints.length} image(s) have no file:line: locate them on the dev server (scan <dev-url> --locate-only --from <this file>)`;
+  const where = label === undefined ? "" : `${safeText(label)}: `;
+  return `${where}${without} of ${hints.length} image(s) have no file:line: locate them on the dev server (scan <dev-url> --locate-only --from <this file>)`;
 }
 
 /** The site's images.qualities plan as JSON (null when there is none). The savings are per view, in bytes, and approximate. */
@@ -1376,7 +1379,8 @@ export async function hintsCommand(argv: string[], cwd: string): Promise<{ outpu
   const plan = args.qualities === undefined ? planQualityCap(results, args.maxQualities) : undefined;
   const perPage = results.map((result) => ({ result, hints: hintsOf(result, args.qualities, plan) }));
   const all = perPage.flatMap((p) => p.hints);
-  const notes = perPage.map((p) => locateNoteOf(p.result, p.hints)).filter((n): n is string => n !== undefined);
+  // Several pages: each page's line names the page, so two lines are never the same text.
+  const notes = perPage.map((p) => locateNoteOf(p.result, p.hints, results.length > 1 ? pathOf(p.result.url) : undefined)).filter((n): n is string => n !== undefined);
   if (plan !== undefined) notes.push(qualitiesLine(plan));
   // Sizes proposals the scan dropped because their predicted outcome adds bytes (or saves none): not hints, but counted.
   const dropped = results.reduce((sum, r) => sum + (r.images ?? []).filter((i) => i.fix?.noSaving !== undefined).length, 0);

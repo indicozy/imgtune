@@ -400,6 +400,21 @@ describe("the hints note", () => {
     expect(locateNoteOf(none, [])).toMatch(/at iphone-15: 0 of 4 flagged image/);
     expect(locateNoteOf(result, [{ file: "a.tsx" } as unknown as Hint])).toBeUndefined();
   });
+
+  it("prints no locate line for a page with nothing flagged, and names the page when several are given", () => {
+    const result = { url: PAGE, images: [] } as unknown as PageResult;
+    const block = { url: "http://localhost:3300/list.html", viewport: "iphone-15", scannedAt: "2026-11-01T10:00:00.000Z", imgtuneVersion: "0.1.0", seconds: 1, flagged: 0, joined: 0, notJoined: 0, devLeft: 0, noOrder: 0, reasons: {} };
+    // "0 of 0 flagged image(s)" used to be printed once per page, so the same line appeared twice.
+    expect(locateNoteOf({ ...result, locate: block } as unknown as PageResult, [])).toBeUndefined();
+    const flagged = { ...block, flagged: 2, joined: 2 };
+    const images = [
+      { kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator: { file: "src/a.tsx", line: 3 } },
+      { kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator: { file: "src/b.tsx", line: 7 } },
+    ];
+    const one = { ...result, images, locate: flagged } as unknown as PageResult;
+    expect(locateNoteOf(one, [], "/products/1")).toBe("located on the dev page at iphone-15 (/products/1): 2 of 2 flagged image(s) have a file:line (the others: see scan --locate-only)");
+    expect(locateNoteOf(one, [], undefined)).toMatch(/^located on the dev page at iphone-15: 2 of 2/);
+  });
 });
 
 describe("the locate block of a scan file (untrusted)", () => {

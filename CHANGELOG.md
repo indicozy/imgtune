@@ -204,6 +204,8 @@
 - A favicon's saving is per first visit, not per view: a favicon is fetched once per site. The row says "saves 14.7 KB per first visit" (the same unit as its title), and the favicon bytes are summed apart from the per-view resource total. Before, the title said "per first visit" and the row said "saves 14 KB/view".
 - An ICO favicon's fix starts from the frame imgtune reads: it names the largest frame's directory entry and exports it to PNG with ImageMagick before the 32 px re-encode. Before, it named a sharp command that cannot read an ICO.
 - A font from Astro's fonts API (served from `/_astro/fonts/`) gets the Astro fix: set `formats: ["woff2"]` on that font in the Astro config, which removes its ttf and woff sources. Before, the WOFF2 hint was applied as one config line that kept ttf, and the browser downloaded the larger TTF. The generic WOFF2 hint now says where to get `woff2_compress` (Google's woff2 tools) and that it reads a TTF or OTF.
+- The hints command prints the locate line once per page that has flagged images, and names the page when several are given. Before, a page with no flagged image printed "located on the dev page at <viewport>: 0 of 0 flagged image(s)", so the line appeared twice for two pages.
+- The resource totals line in the check summary is plain text. Before, `summary.md` showed `resources&#58;` and `&#126;145 KB`.
 
 ## 0.3.0 (2026-11-15)
 

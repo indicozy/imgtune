@@ -132,6 +132,23 @@ describe("buildCheckReport", () => {
   };
   const report = buildCheckReport(input);
 
+  it("writes the resource totals line as plain text, not with an HTML entity for its colon or tilde", () => {
+    const saving = {
+      id: "compression:x",
+      kind: "compression",
+      url: `${SHOP}/app.js`,
+      bytes: 60_000,
+      savedBytes: 50_000,
+      estimate: false,
+      title: "1 text/javascript file(s) from shop.example sent uncompressed",
+      fix: ["enable brotli for text/javascript"],
+    };
+    const withResources = buildCheckReport({ ...input, deep: [{ ...deep[0], resources: [saving] } as PageResult, deep[1], deep[2]] });
+    expect(withResources).toMatch(/^resources: 1 finding\(s\), saves ~49 KB\/view, not in the image totals$/m);
+    expect(withResources).not.toContain("&#58;");
+    expect(withResources).not.toContain("&#126;");
+  });
+
   it("opens with the site, the counts and the time per phase", () => {
     expect(report.split("\n")[0]).toBe("# imgtune check: `https://shop.example`");
     expect(report).toMatch(/9 URL\(s\) listed, 9 surveyed, \d+ route type\(s\)/);

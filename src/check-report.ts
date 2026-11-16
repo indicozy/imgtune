@@ -332,7 +332,8 @@ export function buildCheckReport(input: CheckReportInput): string {
   const resourceRows = deepOk.flatMap((p) => (p.resources ?? []).map((finding) => ({ page: p.url, finding })));
   if (resourceRows.length > 0) {
     out("## Resources", "");
-    out(mdText(resourceTotalsLine(resourceRows.map((r) => r.finding)) ?? ""), "");
+    // The totals line is written by imgtune (no page text in it), so it is not escaped: an escaped colon or tilde is shown raw.
+    out(resourceTotalsLine(resourceRows.map((r) => r.finding)) ?? "", "");
     const ranked = [...resourceRows].sort((a, b) => compareByRank(a.finding, b.finding) || a.page.localeCompare(b.page));
     for (const row of ranked.slice(0, REPORT_FIXES)) {
       const saved = row.finding.savedBytes > 0 ? `, ${savingOf(row.finding)}${row.finding.estimate ? " (est.)" : ""}` : "";
