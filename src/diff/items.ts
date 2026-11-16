@@ -5,6 +5,7 @@
 // touched. The rendered lines (the hint or the resource text) travel with the item for the report. Pure functions.
 import { joinKeyOfRecord } from "../locate-join.js";
 import { hintsOf, renderHint, videoLines, videoSavingOf } from "../hints.js";
+import type { ImageRecord } from "../images.js";
 import type { PageResult } from "../remote.js";
 import type { DiffItem } from "./classify.js";
 
@@ -25,6 +26,18 @@ function assetPathOf(url: string | undefined, pageUrl: string, repoFiles: Readon
   }
   const candidate = `public${decodeURI(path)}`;
   return repoFiles.has(candidate) ? candidate : undefined;
+}
+
+/**
+ * The key of an image finding. Its join key when it has one. An image with no URL (no src, srcset or URL pattern) has the empty
+ * join key, and every such image would join the first base one, so it is keyed by its file and line instead (the same place in
+ * the base and the head). With neither, the key is "": the item is unjoinable (see classifyFindings) and pairs with nothing.
+ */
+export function imageKeyOf(record: ImageRecord): string {
+  const joined = joinKeyOfRecord(record);
+  if (joined !== "") return joined;
+  const { file, line } = record.locator;
+  return file !== undefined && line !== undefined ? `at:${file}:${line}` : "";
 }
 
 /** The part of a resource id after its kind and hash (`:2` for the second finding of a URL), or "". */
@@ -50,8 +63,10 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
     if (record.poster === true) continue;
     const hint = hints.get(record.id);
     const served = record.perViewport.filter((p) => p.skipped === undefined).map((p) => p.servedBytes);
+    const key = imageKeyOf(record);
     items.push({
-      key: joinKeyOfRecord(record),
+      key,
+      ...(key === "" ? { unjoinable: true } : {}),
       page: ctx.page,
       bytesPerView: meanOf(served),
       saving: record.fix.bytes.saved,
@@ -64,7 +79,8 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
 
   for (const video of result.videos ?? []) {
     items.push({
-      key: `video:${video.src}`,
+      key: video.src ? `video:${video.src}` : "",
+      ...(video.src ? {} : { unjoinable: true }),
       page: ctx.page,
       bytesPerView: video.bytes.perView,
       saving: videoSavingOf(video).view,

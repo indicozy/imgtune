@@ -26,6 +26,42 @@ const imageRecord = (over: Record<string, unknown> = {}) => ({
 const pageOf = (over: Partial<PageResult> = {}): PageResult =>
   ({ url: PAGE, status: "ok", images: [], videos: [], resources: [], ...over }) as unknown as PageResult;
 
+describe("diffItemsOf: images with no URL", () => {
+  // An image with no src, srcset or URL pattern has the empty join key: it must not join every other such image.
+  const noUrl = (line: number, file = "src/Card.tsx") =>
+    imageRecord({ id: `n-${line}`, locator: { component: ["Card"], file, line }, current: { src: "", srcsetCandidates: [] } });
+
+  it("keys an image with no URL by its file and line, so two such images get two keys", () => {
+    const items = diffItemsOf(pageOf({ images: [noUrl(75) as never, noUrl(84) as never] }), { page: PAGE, repoFiles: REPO });
+    expect(items.map((i) => i.key)).toEqual(["at:src/Card.tsx:75", "at:src/Card.tsx:84"]);
+    expect(items.every((i) => i.unjoinable !== true)).toBe(true);
+  });
+
+  it("marks an image with no URL and no file as unjoinable, with the empty key", () => {
+    const [item] = diffItemsOf(pageOf({ images: [imageRecord({ current: { src: "", srcsetCandidates: [] }, locator: { component: [] } }) as never] }), {
+      page: PAGE,
+      repoFiles: REPO,
+    });
+    expect(item).toMatchObject({ key: "", unjoinable: true });
+  });
+
+  it("marks a video with no source as unjoinable, and keys a video with a source by its URL", () => {
+    const video = (src: string) => ({
+      id: `v-${src || "none"}`,
+      page: PAGE,
+      locator: { component: [], file: "src/Clip.tsx", line: 3 },
+      src,
+      bytes: { perView: 10, perPlay: 10, perViewBasis: "observed", browserDependent: false, fullBytesKnown: true },
+      perViewport: [],
+      levers: { info: [] },
+    });
+    const items = diffItemsOf(pageOf({ videos: [video("") as never, video("https://shop.example/a.mp4") as never] }), { page: PAGE, repoFiles: REPO });
+    expect(items[0]).toMatchObject({ key: "", unjoinable: true });
+    expect(items[1]).toMatchObject({ key: "video:https://shop.example/a.mp4" });
+    expect(items[1].unjoinable).toBeUndefined();
+  });
+});
+
 describe("diffItemsOf: images", () => {
   it("keys an image by its join key, with the mean bytes per view and the saving, and its file and line", () => {
     const [item] = diffItemsOf(pageOf({ images: [imageRecord() as never] }), { page: PAGE, repoFiles: REPO });
