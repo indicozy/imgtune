@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- Programmatic engine API: `imgtune/engine` (createEngine, scanPage) for running scans in-process with a shared browser,
+  progress events and abort.
 - License: imgtune 0.4.0 and later is licensed under FSL-1.1-MIT (free to use, modify and run, including in companies and CI,
   except to offer a competing product or service; each release becomes MIT two years after it is published). Versions 0.3.0
   and earlier remain MIT.

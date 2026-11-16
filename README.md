@@ -278,6 +278,29 @@ self-hosted `<video>` elements with a plain file source. Static GIFs get the nor
 
 See [the Fonts guide](https://indicozy.github.io/imgtune/guide/fonts).
 
+## Use as a library
+
+`imgtune/engine` runs scans in-process on one shared Chromium. Pass your own browser, or let the engine launch one.
+
+```js
+import { createEngine } from "imgtune/engine";
+
+const engine = await createEngine();
+try {
+  const result = await engine.scanPage("https://example.com", {
+    quick: true,
+    onProgress: (event) => console.log(event.step, event.message ?? ""),
+  });
+  console.log(result.status, result.counts.images, "images");
+} finally {
+  await engine.close();
+}
+```
+
+`scanPage` takes `viewports`, `quick`, `noQuality`, `idleTimeoutMs`, `signal` (aborts the scan, which then rejects with an
+`AbortError`), `onProgress` and `cacheDir`. `close()` aborts the scans in flight and closes the browser only if the engine
+launched it.
+
 ## Commands
 
 | command | what it does |
