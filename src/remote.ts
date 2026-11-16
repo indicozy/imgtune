@@ -102,6 +102,7 @@ import { EstimateRegistry, hashOf, withEstimates, type EstimateStore } from "./e
 import { isFolder, projectRootFor, sourceRootOf, unreadSourceNote } from "./source-root.js";
 
 import { MAX_WIDTH, parseSrcset, type Candidate } from "./srcset-parse.js";
+import { isThemePair } from "./theme-pair.js";
 import { deriveSizes, type SizePoint } from "./sizes.js";
 import type { RawImage } from "./ssim.js";
 import type { Viewport } from "./types.js";
@@ -1225,6 +1226,8 @@ export interface ObservedImage {
    * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
    */
   theme?: true;
+  /** A hidden element's own and ancestors' class attributes (nearest first; a data-theme ancestor carries a marker): see isThemePair. */
+  themeClasses?: string[];
   /** Hidden at the snapshot and not re-read (past REVEAL_CAP): its reason is the snapshot's, unverified. */
   unstable?: "unknown";
 }
@@ -1787,6 +1790,16 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         }
         return undefined;
       };
+      // The class attributes of an element and its ancestors, for the colour-scheme pair check (theme-pair.ts runs on these in Node).
+      const themeClassesOf = (el: Element): string[] => {
+        const out: string[] = [];
+        let node: Element | null = el;
+        for (let depth = 0; node !== null && depth <= 4; depth++, node = node.parentElement) {
+          const cls = node.getAttribute("class") ?? "";
+          out.push(node.hasAttribute("data-theme") ? `${cls} data-theme` : cls);
+        }
+        return out;
+      };
       const images = Array.from(document.querySelectorAll("img"), (img, index) => {
         const rect = img.getBoundingClientRect();
         const hidden = light ? undefined : hiddenReasonOf(img, rect);
@@ -1808,6 +1821,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           ...(hidden !== undefined
             ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}) }
             : {}),
+          ...(hidden !== undefined ? { themeClasses: themeClassesOf(img) } : {}),
           layout: light ? undefined : layoutOf(img),
           ...(listGroup !== undefined ? { listGroup } : {}),
           locator: {
@@ -3254,6 +3268,8 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   // A theme image is shown in the dark colour scheme (see markThemeAtStep): hidden here in the light one, and not a never-shown
   // element, so it gets no "remove it" fix. Its light bytes are not a saving.
   if (img.theme === true) return skip("theme: shown in the dark colour scheme");
+  // A colour-scheme pair the emulated scheme cannot flip (a class switch, dark:hidden): the same rule, decided from the classes.
+  if (img.hidden !== undefined && isThemePair(img.themeClasses)) return skip("theme: a colour-scheme pair (dark: or light: classes)");
   // A hidden element is measured whatever its box: its file was downloaded, and that is what the page spends (see hidden).
   if (img.renderedWidth < MIN_RENDERED_PX && img.hidden === undefined) return skip("under 16 px");
   if (!img.currentSrc || img.currentSrc.startsWith("data:")) return skip("data URI");
