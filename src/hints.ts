@@ -561,7 +561,12 @@ export function renderHint(hint: Hint, rank: number): string[] {
   if (hint.animated !== undefined) lines.push(...animatedLines(hint.animated, hint.src, hint.alt));
   const parts: string[] = [];
   if (hint.quality) parts.push(`quality ${hint.quality.current}${qualityTarget(hint.quality)} (max of ${hint.quality.samples}, ${safeText(hint.quality.group)})`);
-  if (hint.format) parts.push(`format ${hint.format.current ?? "?"}${hint.format.best && hint.format.best !== hint.format.current ? ` -> ${hint.format.best}` : ""}${hint.formatNote !== undefined ? ` (${safeText(hint.formatNote)})` : ""}`);
+  // The format only when it changes: a format that already is the best one is no recommendation, so it is not printed.
+  if (hint.format) {
+    const changed = Boolean(hint.format.best) && hint.format.best !== hint.format.current;
+    if (changed) parts.push(`format ${hint.format.current ?? "?"} -> ${hint.format.best}${hint.formatNote !== undefined ? ` (${safeText(hint.formatNote)})` : ""}`);
+    else if (hint.formatNote !== undefined) parts.push(`(${safeText(hint.formatNote)})`);
+  }
   if (parts.length > 0) lines.push(`   ${parts.join("  ")}`);
   if (hint.qualityNote !== undefined) lines.push(`   ${safeText(hint.qualityNote)}`);
   // An animated hint's saving is an estimate from the sample encodes, and its rung is that estimate, not the image measurement.
@@ -1510,7 +1515,7 @@ function commentLine(hint: Hint): string {
     hint.quality ? `quality ${hint.quality.current}${hint.quality.target !== undefined ? ` -> ${hint.quality.target}` : ""}` : undefined,
     hint.qualityNote !== undefined ? quoted(hint.qualityNote) : undefined,
     hint.sizesAuto !== undefined ? `sizes auto alternative ${quoted(hint.sizesAuto)}` : undefined,
-    hint.format ? `format ${quoted(hint.format.current ?? "?")}${hint.format.best && hint.format.best !== hint.format.current ? ` -> ${quoted(hint.format.best)}` : ""}` : undefined,
+    hint.format && hint.format.best && hint.format.best !== hint.format.current ? `format ${quoted(hint.format.current ?? "?")} -> ${quoted(hint.format.best)}` : undefined,
     `rung ${hint.rung}`,
     `id ${quoted(hint.id)}`,
   ];
