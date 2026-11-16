@@ -193,6 +193,18 @@ describe("renderHint and renderHints", () => {
     expect(lines[3]).toBe("   saves 90 KB/view, +4 KB sharpness (separate)  rung measured-page");
   });
 
+  it("prints a format only when it changes: an image already in the best format has no format part", () => {
+    const already: Hint = { ...hint, format: { current: "avif", best: "avif" } };
+    expect(renderHint(already, 1).join("\n")).not.toMatch(/format avif/);
+    expect(renderHint(already, 1)[2]).toBe("   quality 90 -> 80 (max of 8, ProductCard)");
+    const changed: Hint = { ...hint, format: { current: "avif", best: "webp" } };
+    expect(renderHint(changed, 1).join("\n")).toContain("format avif -> webp");
+    // A loader that already serves the format keeps its note, without a format change.
+    const handled: Hint = { ...hint, format: { current: "webp", best: "webp" }, formatNote: "format handled by next/image (f_auto)" };
+    expect(renderHint(handled, 1).join("\n")).toContain("(format handled by next/image (f_auto))");
+    expect(renderHint(handled, 1).join("\n")).not.toMatch(/format webp/);
+  });
+
   it("prints page-controlled names and attributes as JSON strings, and flags an unverified source", () => {
     const hostile: Hint = {
       ...hint,

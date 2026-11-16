@@ -3566,6 +3566,8 @@ export interface PageResult {
   mediaNote?: string;
   /** The resource findings of the page (sorted by saving), when the resource phase ran (see resources/phase.ts). */
   resources?: ResourceFinding[];
+  /** The JavaScript and CSS check's notes for the page, not findings: a route type too few pages to judge (see js/findings.ts). */
+  jsNotes?: string[];
   /** The vector check's note for the run (the missing vectorizer), on a page with flat images (see vector-phase.ts). */
   vectorNote?: string;
   scannedAt: string;
@@ -5128,7 +5130,9 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
         const jsFindings = await withResourceScope(run.deps.cache, () => runJsCssFindings(jsInputs, routeTypeOf, locate), run.deps.resourceRun);
         for (const entry of analysedPages) {
           const added = jsFindings.get(entry.url);
-          if (added !== undefined && added.length > 0) entry.analysed = { ...entry.analysed, resources: mergeResources(entry.analysed.resources ?? [], added) };
+          if (added === undefined) continue;
+          if (added.findings.length > 0) entry.analysed = { ...entry.analysed, resources: mergeResources(entry.analysed.resources ?? [], added.findings) };
+          if (added.notes.length > 0) entry.analysed = { ...entry.analysed, jsNotes: added.notes };
         }
       }
       // The media phase runs once for every page's assets (see runMediaFor); each page is then written again, complete.
@@ -5336,6 +5340,7 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
   const srcsetHints = (result.images ?? []).some((r) => r.fix.srcset !== undefined);
   lines.push(...resourceLinesOf((result.resources ?? []).filter((finding) => !isJsCss(finding)), (text) => safeText(text), { srcsetHints }));
   lines.push(...jsCssLinesOf(result.resources ?? [], (text) => safeText(text)));
+  for (const note of result.jsNotes ?? []) lines.push(`  JavaScript: ${safeText(note)}`);
   return lines;
 }
 

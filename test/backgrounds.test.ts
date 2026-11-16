@@ -112,14 +112,19 @@ describe("scan of CSS background images", () => {
       #grad { width: 300px; height: 100px; background: linear-gradient(red, blue); }
       #hidden { display: none; width: 300px; height: 100px; background: url(/big.png); }
       #data { width: 300px; height: 100px; background: url("data:image/png;base64,iVBORw0KGgo="); }
+      #badge { width: 120px; height: 40px; background: url(/badge.svg) center / contain no-repeat; }
     </style></head><body>
       <div id="hero"></div><div id="small"></div><div id="tiny"></div><div id="set"></div>
-      <div id="grad"></div><div id="hidden"></div><div id="data"></div>
+      <div id="grad"></div><div id="hidden"></div><div id="data"></div><div id="badge"></div>
     </body></html>`;
     const started = await new Promise<{ base: string; server: Server }>((resolve) => {
       const s = createServer((req: IncomingMessage, res: ServerResponse) => {
         const url = req.url ?? "";
         const png = { "/big.png": big, "/small.png": small, "/set1x.png": set1x, "/set2x.png": set2x }[url];
+        if (url === "/badge.svg") {
+          res.writeHead(200, { "content-type": "image/svg+xml" });
+          return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#333"/></svg>');
+        }
         if (png) {
           res.writeHead(200, { "content-type": "image/png" });
           return res.end(png);
@@ -184,13 +189,16 @@ describe("scan of CSS background images", () => {
     expect(p.undersized).toBe(false);
   }, 120_000);
 
-  it("skips tiny, hidden and inline data: backgrounds with the reason, and lists no gradient", async () => {
+  it("leaves out a layer with no file and no saving (tiny, hidden, data: or an SVG), and lists no gradient", async () => {
     const result = await scanBg([desktop]);
-    expect(named(result.images, "tiny")?.perViewport[0].skipped).toBe("under 16 px");
-    // Its file is also loaded by the hero, so it is skipped as shared, not measured as a hidden copy.
-    expect(named(result.images, "hidden")?.perViewport[0].skipped).toMatch(/^hidden/);
-    expect(named(result.images, "data")?.perViewport[0].skipped).toBe("data URI");
+    // Each of these is skipped at the viewport with no file of its own loaded (no URL, no saving): none is an image finding.
+    expect(named(result.images, "tiny")).toBeUndefined();
+    expect(named(result.images, "data")).toBeUndefined();
+    expect(named(result.images, "badge")).toBeUndefined();
     expect(named(result.images, "grad")).toBeUndefined();
+    // A layer with a file stays, shown or not: the hero, and the hidden copy that shares the hero's file (its URL is loaded).
+    expect(named(result.images, "hero")).toBeDefined();
+    expect(named(result.images, "hidden")?.perViewport[0].skipped).toMatch(/^hidden/);
   }, 120_000);
 
   it("keeps the headline img-only: no <img> on the page, so the counts and the groups have none", async () => {

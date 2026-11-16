@@ -6,7 +6,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { writeFileAtomic } from "./atomic.js";
 import { DEFAULT_VIEWPORTS } from "./config.js";
-import { applyLocate, applyLocateVideos, devImagesOf, devVideosOf, isFlagged, isFlaggedVideo, joinLocate, joinKeyOfImage, joinKeyOfRecord, joinVideos, readMeasuredScan, reasonCounts, type LocateSummary, type MeasuredPage } from "./locate-join.js";
+import { applyLocate, applyLocateVideos, devImagesOf, devVideosOf, isFlagged, isFlaggedVideo, joinLocate, joinKeyOfImage, joinKeyOfRecord, joinVideos, locateReasons, readMeasuredScan, resolvedCountOf, resolvedVideoCountOf, type LocateSummary, type MeasuredPage } from "./locate-join.js";
 import { observeLight, rootOf } from "./remote.js";
 import { parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import type { PageResult } from "./remote.js";
@@ -96,7 +96,32 @@ const REASON_TEXT: Record<string, string> = {
   "no-dev-image": "no image with this URL on the dev page",
   "count-differs": "the dev page has a different number of this URL and alt",
   "alt-differs": "alt text differs and the URL is not unique",
+  "no-order": "no element order: the scan is older than this feature (scan again)",
+  "joined-no-file": "joined to the dev page, but the dev build gives no project file and line",
 };
+
+/**
+ * The exit code and the last line of the locate command, keyed on the resolved counts (the flagged images and videos with a file
+ * and line). Joined elements with no file do not make the run a success: 1 with "nothing located" when none resolved.
+ */
+export function locateVerdictOf(counts: { flagged: number; joined: number; resolved: number }, outPath: string): { exitCode: number; line: string } {
+  if (counts.flagged > 0 && counts.resolved === 0) {
+    const line =
+      counts.joined > 0
+        ? "nothing located with a project file and line: the dev page's images matched, but the dev build gives no file for them (see the reasons above)"
+        : "nothing located: is this the dev page of the measured scan, with the same images?";
+    return { exitCode: 1, line };
+  }
+  return { exitCode: 0, line: `next: imgtune hints ${safeText(outPath)}` };
+}
+
+/**
+ * The flagged-images count line of the locate command. "located" counts only the images with a resolved project file and line;
+ * the joined count (the dev element matched) is shown as its own count. Not located is the flagged images that lack a file:line.
+ */
+export function locateCountLine(flagged: number, joined: number, resolved: number): string {
+  return `flagged images: ${flagged}; located (file:line): ${resolved}; joined to the dev page: ${joined}; not located: ${flagged - resolved}`;
+}
 
 /** `imgtune scan <dev-url> --locate-only`: the text to print and the exit code (1 when nothing joined). */
 export async function locateCommand(argv: string[], cwd: string, log: (message: string) => void): Promise<{ output: string; exitCode: number }> {
@@ -143,6 +168,8 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
   const flaggedVideos = (measured.videos ?? []).filter(isFlaggedVideo).length;
   const seconds = (Date.now() - started) / 1000;
 
+  const imagesLocated = applyLocate(measured.images, join, viewport);
+  const resolved = resolvedCountOf(imagesLocated);
   const summary: LocateSummary = {
     url: args.url,
     viewport,
@@ -154,12 +181,12 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
     notJoined: flagged.length - join.pairs.size,
     devLeft: join.devLeft.length,
     noOrder: join.noOrder,
-    reasons: reasonCounts(join),
+    reasons: locateReasons(join, resolved),
   };
   const located: PageResult = {
     ...measured,
     locate: summary,
-    images: applyLocate(measured.images, join, viewport),
+    images: imagesLocated,
     ...(measured.videos !== undefined ? { videos: applyLocateVideos(measured.videos, videoJoin) } : {}),
   };
   const outPath = resolve(cwd, args.out ?? defaultLocateOut(args.from));
@@ -169,15 +196,19 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
 
   const lines = [
     `locate: ${safeText(args.url)} at ${viewport} in ${summary.seconds} s (no image bytes read, nothing decoded or scored)`,
-    `flagged images: ${summary.flagged}; located: ${summary.joined}; not located: ${summary.notJoined}`,
+    locateCountLine(summary.flagged, summary.joined, resolved),
   ];
   for (const [code, count] of Object.entries(summary.reasons)) lines.push(`  not located, ${count}: ${REASON_TEXT[code] ?? code}`);
-  if (flaggedVideos > 0) lines.push(`flagged videos: ${flaggedVideos}; located: ${videoJoin.pairs.size}; not located: ${videoJoin.notJoined}`);
+  const resolvedVideos = resolvedVideoCountOf(located.videos ?? []);
+  if (flaggedVideos > 0) lines.push(`flagged videos: ${flaggedVideos}; located (file:line): ${resolvedVideos}; joined to the dev page: ${videoJoin.pairs.size}; not located: ${flaggedVideos - resolvedVideos}`);
   if (summary.devLeft > 0) lines.push(`dev images of a flagged URL with no measured partner: ${summary.devLeft}`);
   if (summary.noOrder > 0) lines.push(`measured elements without an element order: ${summary.noOrder} (the scan is older: scan again)`);
   lines.push(`wrote ${safeText(outPath)}`);
-  const exitCode = flagged.length + flaggedVideos > 0 && summary.joined + videoJoin.pairs.size === 0 ? 1 : 0;
-  if (exitCode !== 0) lines.push("nothing located: is this the dev page of the measured scan, with the same images?");
-  else lines.push(`next: imgtune hints ${safeText(outPath)}`);
+  const verdict = locateVerdictOf(
+    { flagged: flagged.length + flaggedVideos, joined: summary.joined + videoJoin.pairs.size, resolved: resolved + resolvedVideos },
+    outPath,
+  );
+  lines.push(verdict.line);
+  const exitCode = verdict.exitCode;
   return { output: `${lines.join("\n")}\n${unread ?? ""}`, exitCode };
 }

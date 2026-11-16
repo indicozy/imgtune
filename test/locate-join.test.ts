@@ -20,10 +20,12 @@ import {
   joinUrl,
   readMeasuredScan,
   reasonCounts,
+  resolvedCountOf,
+  locateReasons,
   type DevImage,
 } from "../src/locate-join.js";
 import { judgeChoice, layoutDiffers, sizesRecheck } from "../src/sizes-recheck.js";
-import { parseLocateArgs, defaultLocateOut } from "../src/locate-only.js";
+import { locateCountLine, locateVerdictOf, parseLocateArgs, defaultLocateOut } from "../src/locate-only.js";
 import { parseSizesArgs } from "../src/sizes-recheck.js";
 import { locateNoteOf, type Hint } from "../src/hints.js";
 import type { ImageRecord } from "../src/images.js";
@@ -140,6 +142,17 @@ describe("joinLocate", () => {
     const join = joinLocate(records, "iphone-15", [dev(1)], always);
     expect(join.reasons.get(records[0])?.code).toBe("no-dev-image");
     expect(join.noOrder).toBe(1);
+  });
+
+  it("does not count a CSS background as an element without an order: it has none, and is never located", () => {
+    // A background layer that was saved (flagged) and has no element order: the stale-scan count must not include it, but an
+    // <img> with no order still does.
+    const background = { ...measured("bg", { domIndex: undefined, saved: 40_000 }), kind: "css-background" } as ImageRecord;
+    const img = measured("old", { domIndex: undefined });
+    const join = joinLocate([background, img], "iphone-15", [dev(1)], always);
+    expect(join.noOrder).toBe(1);
+    const onlyBackground = joinLocate([background], "iphone-15", [], always);
+    expect(onlyBackground.noOrder).toBe(0);
   });
 
   it("only pairs flagged records, but counts every measured element in the groups", () => {
@@ -345,6 +358,15 @@ describe("argument parsing", () => {
     expect(defaultLocateOut("out/scan.json")).toBe("out/scan.located.json");
   });
 
+  it("counts the locate line's located images only when they have a file and line, with joined as its own count", () => {
+    // Three flagged images are joined to the dev page, but only two have a resolved file and line.
+    const flagged = (locator: object) => ({ kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator }) as unknown as ImageRecord;
+    const images = [flagged({ file: "src/a.tsx", line: 3 }), flagged({ file: "src/b.tsx", line: 7 }), flagged({ file: "src/c.tsx" })];
+    expect(resolvedCountOf(images)).toBe(2);
+    expect(locateCountLine(4, 3, resolvedCountOf(images))).toBe("flagged images: 4; located (file:line): 2; joined to the dev page: 3; not located: 2");
+    expect(locateCountLine(9, 8, 0)).toBe("flagged images: 9; located (file:line): 0; joined to the dev page: 8; not located: 9");
+  });
+
   it("reads the sizes-only arguments", () => {
     expect(parseSizesArgs(["--recheck", "s.json", "--sizes-only", "--ids", "ab1,cd2", "--url", "http://localhost:3300/a"])).toEqual({
       file: "s.json",
@@ -363,9 +385,19 @@ describe("the hints note", () => {
     const result = { url: PAGE, images: [] } as unknown as PageResult;
     const hint = { file: undefined } as unknown as Hint;
     expect(locateNoteOf(result, [hint, hint])).toMatch(/2 of 2 image\(s\) have no file:line/);
-    const block = { url: "http://localhost:3300/list.html", viewport: "iphone-15", scannedAt: "2026-11-01T10:00:00.000Z", imgtuneVersion: "0.1.0", seconds: 1, flagged: 4, joined: 3, notJoined: 1, devLeft: 0, noOrder: 0, reasons: {} };
-    const located = { ...result, locate: block } as unknown as PageResult;
-    expect(locateNoteOf(located, [])).toMatch(/located on the dev page at iphone-15: 3 of 4/);
+    const block = { url: "http://localhost:3300/list.html", viewport: "iphone-15", scannedAt: "2026-11-01T10:00:00.000Z", imgtuneVersion: "0.1.0", seconds: 1, flagged: 4, joined: 4, notJoined: 0, devLeft: 0, noOrder: 0, reasons: {} };
+    // Four flagged images are joined to the dev page, but only three have a resolved file and line: the header counts those three.
+    const flaggedAt = (locator: object) => ({ kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator });
+    const images = [
+      flaggedAt({ file: "src/a.tsx", line: 3 }),
+      flaggedAt({ file: "src/b.tsx", line: 7 }),
+      flaggedAt({ file: "src/c.tsx", line: 1 }),
+      flaggedAt({ file: "src/d.tsx" }),
+    ];
+    const located = { ...result, images, locate: block } as unknown as PageResult;
+    expect(locateNoteOf(located, [])).toMatch(/located on the dev page at iphone-15: 3 of 4 flagged image\(s\) have a file:line/);
+    const none = { ...result, images: images.map((r) => ({ ...r, locator: {} })), locate: block } as unknown as PageResult;
+    expect(locateNoteOf(none, [])).toMatch(/at iphone-15: 0 of 4 flagged image/);
     expect(locateNoteOf(result, [{ file: "a.tsx" } as unknown as Hint])).toBeUndefined();
   });
 });
@@ -550,5 +582,40 @@ describe("video locate (the join of measured videos to the dev page's)", () => {
     const join = joinVideos([measuredVideo(HERO)], [devVideo("https://shop.example/other.mp4", "src/Other.tsx")], () => true);
     expect(join.pairs.size).toBe(0);
     expect(join.devLeft).toBe(1);
+  });
+});
+
+describe("the locate command's reasons and verdict", () => {
+  it("the not-located reasons add up to the flagged images that are not located, joined-no-file included", () => {
+    // Four flagged images: one joined to a dev element with a file (located); one joined to a dev element with no file; one with
+    // no element order; one whose URL is not on the dev page.
+    const records = [
+      measured("nofile", { domIndex: 1 }),
+      measured("located", { domIndex: 2, url: "/img/x.jpg" }),
+      measured("noorder", { domIndex: undefined }),
+      measured("gone", { domIndex: 4, url: "/img/gone.jpg" }),
+    ];
+    const devs = [dev(1), dev(2, { pattern: "/img/x.jpg", file: "src/X.tsx", line: 5 })];
+    const join = joinLocate(records, "iphone-15", devs, always);
+    const resolved = resolvedCountOf(applyLocate(records, join, "iphone-15"));
+    expect(resolved).toBe(1);
+    const reasons = locateReasons(join, resolved);
+    expect(reasons).toEqual({ "joined-no-file": 1, "no-order": 1, "no-dev-image": 1 });
+    expect(Object.values(reasons).reduce((a, b) => a + b, 0)).toBe(records.length - resolved);
+  });
+
+  it("with joined elements and none resolved, the verdict is a failure and never 'next: imgtune hints'", () => {
+    const verdict = locateVerdictOf({ flagged: 9, joined: 8, resolved: 0 }, "/x/located.json");
+    expect(verdict.exitCode).toBe(1);
+    expect(verdict.line).toMatch(/^nothing located with a project file and line/);
+    expect(verdict.line).not.toMatch(/next: imgtune hints/);
+    const none = locateVerdictOf({ flagged: 9, joined: 0, resolved: 0 }, "/x/located.json");
+    expect(none.exitCode).toBe(1);
+    expect(none.line).toMatch(/^nothing located: is this the dev page/);
+  });
+
+  it("with at least one resolved image, the verdict is a success and points at the hints", () => {
+    const verdict = locateVerdictOf({ flagged: 9, joined: 8, resolved: 3 }, "/x/located.json");
+    expect(verdict).toEqual({ exitCode: 0, line: "next: imgtune hints /x/located.json" });
   });
 });

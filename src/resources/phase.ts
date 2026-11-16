@@ -14,6 +14,7 @@ import { ICON_READ_MAX } from "./favicon.js";
 import { completeFontFaces, fontFaceRulesOf, RESOURCE_BODY_MAX, type FontFaceRule } from "./capture.js";
 import type { PageContextData } from "./capture.js";
 import { findingTier, LEAD_BYTES } from "./report.js";
+import { capClaimsPerFile } from "./claims.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceKind, ResourceRecord } from "./types.js";
 
 /** The kinds that are weak for their cost: a small saving is a lead, not a headline (the spec: svg minify, lottie, favicon). */
@@ -227,6 +228,7 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
     // A finding about what a viewport shows (details.perViewport "all", e.g. an unused font face) is kept only when every
     // viewport reports it. Savings come first (first-party, then third-party, then leads), informational findings last.
     const kept = [...byId.values()].filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
-    return sortFindings(kept);
+    // One claim per byte across the kinds on a file (see claims.ts), so the page's total never counts a file's bytes twice.
+    return sortFindings(capClaimsPerFile(kept));
   }, run);
 }

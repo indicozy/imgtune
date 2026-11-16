@@ -5,6 +5,8 @@ import { isJsCss, jsCssLinesOf, mergeResources, runJsCssFindings } from "../../s
 import { sourceMap } from "./support.js";
 import type { ResourceFinding } from "../../src/resources/types.js";
 import type { CoverageRead } from "../../src/js/capture.js";
+import { okPage } from "../page-fixtures.js";
+import { renderPage } from "../../src/remote.js";
 
 const SITE = "https://www.site.test";
 const APP = `${SITE}/_next/static/chunks/app.js`;
@@ -171,13 +173,16 @@ describe("runJsCssFindings", () => {
       (url) => (url.includes("/p/") ? "product" : "home"),
     );
     expect([...result.keys()].sort()).toEqual([`${SITE}/`, `${SITE}/p/1`, `${SITE}/p/2`].sort());
-    expect(result.get(`${SITE}/p/1`)!.some((f) => f.id.includes(":never:"))).toBe(true);
-    expect(result.get(`${SITE}/`)!.some((f) => f.id.includes(":never:"))).toBe(false);
+    expect(result.get(`${SITE}/p/1`)!.findings.some((f) => f.id.includes(":never:"))).toBe(true);
+    expect(result.get(`${SITE}/`)!.findings.some((f) => f.id.includes(":never:"))).toBe(false);
+    // The route with one page is not judged: a note of its page, not a finding.
+    expect(result.get(`${SITE}/`)!.notes).toEqual(["not judged: home has 1 scanned page (needs 2)"]);
+    expect(result.get(`${SITE}/`)!.findings.some((f) => f.title.startsWith("not judged"))).toBe(false);
   });
 
   it("does not report a module a page of the same route type runs", async () => {
     const result = await runJsCssFindings([input(`${SITE}/p/1`, 500), input(`${SITE}/p/2`, 0)], () => "product");
-    expect(result.get(`${SITE}/p/1`)!.some((f) => f.id.includes(":never:"))).toBe(false);
+    expect(result.get(`${SITE}/p/1`)!.findings.some((f) => f.id.includes(":never:"))).toBe(false);
   });
 
   it("calls the locator with the findings of the run, when one is given", async () => {
@@ -325,7 +330,7 @@ describe("an inline block's tiny saving is not a finding", () => {
     const coverage: CoverageRead = { js: [{ url: page, text: randomBytes(text).toString("base64").slice(0, text), functions: [fn(0, text)] }], css: [] };
     const input = await pageJsCssInput(page, [{ coverage, resources: [document(documentTransfer, 10000)] }], noMap, budgeted);
     const out = await runJsCssFindings([input!], () => "all");
-    return out.get(page) ?? [];
+    return out.get(page)?.findings ?? [];
   };
 
   it("emits no inline js row whose saving is under the floor, and emits one above it", async () => {
@@ -376,5 +381,14 @@ describe("an executed script is not an unused preload, and claims stay within a 
     const b: ResourceFinding = { id: "js:b", kind: "js", url: `${SITE}/`, bytes: 250, savedBytes: 200, estimate: true, title: "b", fix: ["x"] };
     const merged = mergeResources([], [a, b]);
     expect(merged.find((f) => f.id === "js:b")?.savedBytes).toBe(200);
+  });
+});
+
+describe("a page's JavaScript notes", () => {
+  it("prints a not-judged note as a note of the page, and adds no JavaScript section for it", () => {
+    const note = "not judged: product has 1 scanned page (needs 2)";
+    const text = renderPage({ ...okPage(`${SITE}/p/1`, 25, 10), jsNotes: [note] }, false).join("\n");
+    expect(text).toContain(`JavaScript: ${note}`);
+    expect(text).not.toContain("JavaScript and CSS");
   });
 });

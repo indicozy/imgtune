@@ -66,6 +66,11 @@ export const DEV_BUILD_NOTE = "dev-server build code not judged; scan a producti
 export interface PageJsCssFindings {
   pageUrl: string;
   findings: ResourceFinding[];
+  /**
+   * The page's notes that are not findings: a route type too small to judge, and the dev-server build note. They are not
+   * resources, hints or totals; the text output and the page's JSON (jsNotes) carry them.
+   */
+  notes: string[];
 }
 
 const hash = (text: string): string => createHash("sha1").update(text).digest("hex").slice(0, 12);
@@ -173,7 +178,7 @@ function modulesOf(page: PageJsCss): Map<string, ModuleEntry> {
  * the coverage after the scroll pass. Pages whose coverage lacks the scroll pass make the route ineligible. A module on only
  * some pages of its route is not reported, since it is not loaded on the rest.
  */
-function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): void {
+function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][], notes: string[][]): void {
   const routes = new Map<string, number[]>();
   pages.forEach((page, i) => routes.set(page.routeType, [...(routes.get(page.routeType) ?? []), i]));
   // A module that any page ran is not "did not run": its code is in use somewhere on the site, whatever its route type.
@@ -186,7 +191,7 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
     if (indexes.length < MIN_JUDGED_PAGES) {
       // One page is no basis for "never runs": one informational line for the route type, when it has JS to judge.
       const first = indexes[0];
-      if (pages[first].chunks.length > 0) perPage[first].push(notJudgedFinding(routeType, indexes.length, pages[first].pageUrl));
+      if (pages[first].chunks.length > 0) notes[first].push(notJudgedNote(routeType, indexes.length));
       continue;
     }
     if (indexes.some((i) => !pages[i].afterScroll)) continue;
@@ -199,17 +204,7 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
       if (indexes.every((i) => pages[i].devServer === true) && BUILD_CODE_MODULE.test(entries[0]!.module)) {
         if (!devNoted) {
           devNoted = true;
-          perPage[indexes[0]].push({
-            id: "js:dev-build-note",
-            kind: "js",
-            url: pages[indexes[0]].pageUrl,
-            bytes: 0,
-            savedBytes: 0,
-            estimate: false,
-            title: DEV_BUILD_NOTE,
-            fix: [],
-            details: { check: "dev-build-note" },
-          });
+          notes[indexes[0]].push(DEV_BUILD_NOTE);
         }
         continue;
       }
@@ -238,20 +233,9 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][]): voi
   }
 }
 
-/** The line for a route type that has too few scanned pages to judge "never runs" or "loaded on all N pages". */
-function notJudgedFinding(routeType: string, pagesScanned: number, pageUrl: string): ResourceFinding {
-  return {
-    id: `js:not-judged:${hash(routeType)}`,
-    kind: "js",
-    // The page's own URL: a finding with no URL reads as third-party (see labelFinding).
-    url: pageUrl,
-    bytes: 0,
-    savedBytes: 0,
-    estimate: false,
-    title: `not judged: ${shown(routeType, 60)} has ${pagesScanned} scanned page${pagesScanned === 1 ? "" : "s"} (needs ${MIN_JUDGED_PAGES})`,
-    fix: [],
-    details: { check: "not-judged", routeType, routePages: pagesScanned },
-  };
+/** The note for a route type that has too few scanned pages to judge "never runs" or "loaded on all N pages" (not a finding). */
+function notJudgedNote(routeType: string, pagesScanned: number): string {
+  return `not judged: ${shown(routeType, 60)} has ${pagesScanned} scanned page${pagesScanned === 1 ? "" : "s"} (needs ${MIN_JUDGED_PAGES})`;
 }
 
 /** The duplicate finding for a page: the saving is the transfer bytes of every copy but the largest. */
@@ -284,6 +268,7 @@ function duplicateFinding(d: ReturnType<typeof duplicatePackages>[number], ratio
  */
 export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindings[]> {
   const perPage: ResourceFinding[][] = pages.map(() => []);
+  const notes: string[][] = pages.map(() => []);
   // Site-wide: the items of every page, and the ones flagged unused on every page. A flagged item claims all of its bytes
   // once (the everywhere line below), so its per-file line and its minify line claim nothing more.
   const itemsPerPage = pages.map((page) => itemsOf(page));
@@ -327,7 +312,7 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
     }
   }
 
-  neverRunFindings(pages, perPage);
+  neverRunFindings(pages, perPage, notes);
 
   // Site-wide: the vendor table over every page, for the pages count of each vendor.
   // A vendor's bytes are the wire bytes of its script responses, once per URL (see vendorTable). A response with no captured
@@ -417,6 +402,7 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
     return {
       pageUrl: page.pageUrl,
       findings: findings.map((f) => labelFinding(f, page.pageUrl)).sort((a, b) => b.savedBytes - a.savedBytes || a.id.localeCompare(b.id)),
+      notes: notes[i],
     };
   });
 }

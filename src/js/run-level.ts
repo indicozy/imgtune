@@ -5,8 +5,11 @@
 import { EMBED_VENDORS, hostOfVendor } from "../embeds.js";
 import { findingTier, resourceTotalsLine } from "../resources/report.js";
 import type { ResourceFinding } from "../resources/types.js";
-import { jsCssFindings, JS_TEXT_ROWS, type PageJsCss } from "./findings.js";
+import { capClaimsPerFile } from "../resources/claims.js";
+import { jsCssFindings, JS_TEXT_ROWS, type PageJsCss, type PageJsCssFindings } from "./findings.js";
 import type { PageJsCssInput } from "./page-input.js";
+
+export { capClaimsPerFile };
 
 /** Whether a finding is a JavaScript or CSS one (its own section in the text output). */
 export const isJsCss = (finding: ResourceFinding): boolean => finding.kind === "js" || finding.kind === "css";
@@ -48,54 +51,6 @@ export function mergeResources(existing: ResourceFinding[], added: ResourceFindi
   return merged.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
 }
 
-/** The priority of a claim on a file: a loading finding first, then the JavaScript and CSS lines, then the other kinds. */
-const claimRank = (f: ResourceFinding): number => (f.kind === "loading" ? 0 : isJsCss(f) ? 1 : f.kind === "font" ? 2 : f.kind === "compression" ? 4 : 3);
-
-/**
- * One claim per byte across the kinds: the claims on one file add up to at most the file's bytes. They are taken in priority
- * order (claimRank), each one capped at what the file has left; a claim cut to 0 keeps its finding with savedBytes 0.
- */
-export function capClaimsPerFile(findings: ResourceFinding[]): ResourceFinding[] {
-  const byUrl = new Map<string, ResourceFinding[]>();
-  for (const f of findings) {
-    if (f.url === undefined || f.savedBytes <= 0) continue;
-    byUrl.set(f.url, [...(byUrl.get(f.url) ?? []), f]);
-  }
-  const capped = new Map<ResourceFinding, number>();
-  for (const claims of byUrl.values()) {
-    // Two claims of one kind on one URL are one file's own lines (the inline blocks of a page share its URL, and each
-    // block is already sized to its share), so the cap is across kinds only.
-    if (claims.length < 2 || new Set(claims.map((f) => f.kind)).size < 2) continue;
-    const size = Math.max(...claims.map((f) => f.bytes));
-    let left = size;
-    for (const f of [...claims].sort((a, b) => claimRank(a) - claimRank(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id))) {
-      const saved = Math.min(f.savedBytes, Math.max(0, left));
-      left -= saved;
-      if (saved < f.savedBytes) capped.set(f, saved);
-    }
-  }
-  // A css, minify or inline js line cut by another line's claim is judged again on what it keeps: below the floor it is no
-  // finding, and above it the title states the kept saving (a css title says its saving in KB; a minify title says the file's share).
-  const out: ResourceFinding[] = [];
-  for (const f of findings) {
-    if (!capped.has(f)) {
-      out.push(f);
-      continue;
-    }
-    const saved = capped.get(f) ?? 0;
-    const isBlock = f.kind === "css" || (f.kind === "js" && (f.id.includes(":minify:") || f.details?.inline === true));
-    if (isBlock && (saved < TINY_SAVING_BYTES || saved < TINY_SAVING_SHARE * f.bytes)) continue;
-    const title = f.title.replace(/\(\d+(?:\.\d)? KB of transfer\)/, `(${kibOf(saved)} of transfer)`);
-    out.push({ ...f, savedBytes: saved, title });
-  }
-  return out;
-}
-
-/** The floor of a CSS or minify saving: under 1 KB, or under 5% of the file's transfer bytes, is no finding (see findings.ts). */
-const TINY_SAVING_BYTES = 1024;
-const TINY_SAVING_SHARE = 0.05;
-const kibOf = (bytes: number): string => (bytes < 10 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${Math.round(bytes / 1024)} KB`);
-
 /** The page inputs with their route types. The route type of a page is the run's grouping of its URL (routes.ts). */
 export function withRouteTypes(inputs: PageJsCssInput[], routeTypeOf: (url: string) => string): PageJsCss[] {
   return inputs.map((input) => ({ ...input, routeType: routeTypeOf(input.pageUrl) }));
@@ -109,12 +64,12 @@ export async function runJsCssFindings(
   inputs: PageJsCssInput[],
   routeTypeOf: (url: string) => string,
   locate?: (findings: ResourceFinding[]) => Promise<void>,
-): Promise<Map<string, ResourceFinding[]>> {
+): Promise<Map<string, PageJsCssFindings>> {
   const pages = withRouteTypes(inputs, routeTypeOf);
   const perPage = await jsCssFindings(pages);
   const all = perPage.flatMap((p) => p.findings);
   if (locate !== undefined && all.length > 0) await locate(all);
-  return new Map(perPage.map((p) => [p.pageUrl, p.findings]));
+  return new Map(perPage.map((p) => [p.pageUrl, p]));
 }
 
 /**

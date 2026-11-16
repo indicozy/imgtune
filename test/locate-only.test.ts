@@ -90,7 +90,7 @@ describe("the measured, locate and sizes-only flow on a local server", () => {
 
     const located = await locateCommand([devUrl, "--locate-only", "--from", join(dir, "measured.json")], dir, quiet);
     expect(located.exitCode).toBe(0);
-    expect(located.output).toMatch(/located: 1/);
+    expect(located.output).toMatch(/located \(file:line\): 1; joined to the dev page: 1/);
     const out = JSON.parse(await readFile(join(dir, "measured.located.json"), "utf8")) as PageResult;
     const joined = out.images?.find((r) => r.id === id);
     expect(joined?.locator.file).toBe("src/components/ProductCard.tsx");

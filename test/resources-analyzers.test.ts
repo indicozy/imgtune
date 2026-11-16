@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import sharp from "sharp";
 import { analyzer as compression, MIN_BYTES, SAMPLE_BYTES, TYPICAL_BROTLI_RATIO } from "../src/resources/compression.js";
-import { analyzer as favicon, largestPngFrame } from "../src/resources/favicon.js";
+import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, largestPngFrame } from "../src/resources/favicon.js";
 import { analyzeResources, labelFinding, REFETCH_MAX_BYTES, runPhaseWith } from "../src/resources/phase.js";
 import { completeFontFaces, fontFaceRulesOf } from "../src/resources/capture.js";
 import { findingTier, resourceLinesOf, resourceTotalsLine } from "../src/resources/report.js";
@@ -127,6 +127,129 @@ function icoOf(png: Buffer, px: number): Buffer {
   entry.writeUInt32LE(22, 12);
   return Buffer.concat([header, entry, png]);
 }
+
+/**
+ * The DIB of an ICO BMP frame (no file header): a 40-byte header (height doubled when `mask` is given), the colour rows bottom-up,
+ * then the 1-bit AND mask rows. `pixel` gives [r, g, b, a] for each top-down (x, y); `transparent` marks the mask bits.
+ */
+function dibOf(width: number, height: number, bpp: 24 | 32, pixel: (x: number, y: number) => number[], transparent?: (x: number, y: number) => boolean): Buffer {
+  const stride = Math.ceil((width * bpp) / 32) * 4;
+  const maskStride = Math.ceil(width / 32) * 4;
+  const dib = Buffer.alloc(40 + stride * height + (transparent ? maskStride * height : 0));
+  dib.writeUInt32LE(40, 0);
+  dib.writeInt32LE(width, 4);
+  dib.writeInt32LE(transparent ? height * 2 : height, 8);
+  dib.writeUInt16LE(1, 12);
+  dib.writeUInt16LE(bpp, 14);
+  for (let y = 0; y < height; y++) {
+    const row = 40 + (height - 1 - y) * stride;
+    for (let x = 0; x < width; x++) {
+      const [r, g, b, a] = pixel(x, y);
+      const at = row + x * (bpp / 8);
+      dib[at] = b;
+      dib[at + 1] = g;
+      dib[at + 2] = r;
+      if (bpp === 32) dib[at + 3] = a ?? 255;
+    }
+  }
+  if (transparent) {
+    const maskAt = 40 + stride * height;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (transparent(x, y)) dib[maskAt + (height - 1 - y) * maskStride + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+  }
+  return dib;
+}
+
+describe("ICO BMP frames", () => {
+  // Blue everywhere, with one green pixel at the top-left and one red at the bottom-right: a flipped or channel-swapped decode fails.
+  const marked = (x: number, y: number): number[] => {
+    if (x === 0 && y === 0) return [0, 255, 0, 255];
+    if (x === 3 && y === 3) return [255, 0, 0, 255];
+    return [0, 0, 255, 255];
+  };
+
+  it("decodes a 32-bit frame to top-down RGBA, with its marked pixels in place", () => {
+    const decoded = decodeIcoBmp(dibOf(4, 4, 32, marked), 4, 4);
+    expect(decoded).toBeDefined();
+    expect(decoded?.width).toBe(4);
+    const at = (x: number, y: number) => [...(decoded?.raw.subarray((y * 4 + x) * 4, (y * 4 + x) * 4 + 4) ?? [])];
+    expect(at(0, 0)).toEqual([0, 255, 0, 255]);
+    expect(at(3, 3)).toEqual([255, 0, 0, 255]);
+    expect(at(3, 0)).toEqual([0, 0, 255, 255]);
+    expect(at(0, 3)).toEqual([0, 0, 255, 255]);
+  });
+
+  it("decodes a 24-bit frame, and takes its transparency from the AND mask", () => {
+    const decoded = decodeIcoBmp(dibOf(5, 3, 24, marked, (x, y) => x === 4 && y === 0), 5, 3);
+    expect(decoded).toBeDefined();
+    const at = (x: number, y: number) => [...(decoded?.raw.subarray((y * 5 + x) * 4, (y * 5 + x) * 4 + 4) ?? [])];
+    expect(at(0, 0)).toEqual([0, 255, 0, 255]);
+    expect(at(4, 0)).toEqual([0, 0, 255, 0]);
+    expect(at(4, 2)).toEqual([0, 0, 255, 255]);
+  });
+
+  it("decodes an 8-bit frame through its palette", () => {
+    // Two palette entries (B, G, R, reserved): index 0 is red, index 1 is green. Rows are bottom-up, four bytes each.
+    const dib = Buffer.alloc(40 + 8 + 4 * 4);
+    dib.writeUInt32LE(40, 0);
+    dib.writeInt32LE(4, 4);
+    dib.writeInt32LE(4, 8);
+    dib.writeUInt16LE(1, 12);
+    dib.writeUInt16LE(8, 14);
+    dib.writeUInt32LE(2, 32);
+    dib.set([0, 0, 255, 0, 0, 255, 0, 0], 40);
+    // Top-down index rows: [0 1 0 1] on the top row, [1 1 1 1] below. Stored bottom-up, so the bottom row comes first.
+    const indexRows = [[0, 1, 0, 1], [1, 1, 1, 1], [0, 0, 0, 0], [0, 0, 0, 0]];
+    for (let y = 0; y < 4; y++) dib.set(indexRows[3 - y], 48 + y * 4);
+    const decoded = decodeIcoBmp(dib, 4, 4);
+    const at = (x: number, y: number) => [...(decoded?.raw.subarray((y * 4 + x) * 4, (y * 4 + x) * 4 + 4) ?? [])];
+    expect(at(0, 0)).toEqual([255, 0, 0, 255]);
+    expect(at(1, 0)).toEqual([0, 255, 0, 255]);
+    expect(at(0, 1)).toEqual([0, 255, 0, 255]);
+  });
+
+  it("reads a 32-bit frame whose alpha bytes are all 0 through the mask", () => {
+    const decoded = decodeIcoBmp(dibOf(4, 4, 32, () => [9, 9, 9, 0], (x, y) => x === 1 && y === 1), 4, 4);
+    const alphaAt = (x: number, y: number) => decoded?.raw[(y * 4 + x) * 4 + 3];
+    expect(alphaAt(1, 1)).toBe(0);
+    expect(alphaAt(0, 0)).toBe(255);
+  });
+
+  it("leaves a frame it cannot decode undefined: a compressed, 4-bit or short frame, or a size that does not match", () => {
+    const frame = dibOf(4, 4, 32, marked);
+    const compressed = Buffer.from(frame);
+    compressed.writeUInt32LE(1, 16);
+    expect(decodeIcoBmp(compressed, 4, 4)).toBeUndefined();
+    const fourBit = Buffer.from(frame);
+    fourBit.writeUInt16LE(4, 14);
+    expect(decodeIcoBmp(fourBit, 4, 4)).toBeUndefined();
+    expect(decodeIcoBmp(frame.subarray(0, 60), 4, 4)).toBeUndefined();
+    expect(decodeIcoBmp(frame, 8, 4)).toBeUndefined();
+  });
+
+  it("measures an ICO whose only frame is BMP (48 px), instead of calling it unreadable", async () => {
+    // A 64 px 32-bit frame: its DIB is over 10 KB, so the favicon is flagged, and the re-encode reads the frame's pixels.
+    const dib = dibOf(64, 64, 32, () => [40, 120, 200, 255], (x, y) => x < 4 && y < 4);
+    const header = Buffer.alloc(6);
+    header.writeUInt16LE(1, 2);
+    header.writeUInt16LE(1, 4);
+    const entry = Buffer.alloc(16);
+    entry[0] = 64;
+    entry[1] = 64;
+    entry.writeUInt16LE(32, 6);
+    entry.writeUInt32LE(dib.length, 8);
+    entry.writeUInt32LE(22, 12);
+    const body = Buffer.concat([header, entry, dib]);
+    const url = `${page}favicon.ico`;
+    const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/x-icon", body, bytes: body.length, resourceType: "other" })], contextOf());
+    expect(finding?.details).toMatchObject({ source: "64x64", px: 32 });
+    expect(finding?.details?.rebuiltBytes).toEqual(expect.any(Number));
+    expect(finding?.title).not.toMatch(/unreadable|not measured/);
+  });
+});
 
 describe("favicon analyzer", () => {
   it("reads the largest PNG frame of an ICO", async () => {
@@ -477,3 +600,122 @@ describe("responses that start late", () => {
     }
   });
 });
+
+describe("one claim per byte per file, in the resource phase", () => {
+  // Two kinds claim 8 KB each on one 10 KB file. The phase caps them without any JavaScript pass (a page with only notes has none).
+  const claimer = (kind: string, saved: number): ResourceAnalyzer =>
+    ({
+      kind,
+      wants: () => true,
+      analyze: async (records: ResourceRecord[]): Promise<ResourceFinding[]> =>
+        records.map((r) => ({ id: `${kind}:${r.url}`, kind: kind as ResourceFinding["kind"], url: r.url, bytes: r.bytes, savedBytes: saved, estimate: false, title: `${kind} ${r.url}`, fix: [] })),
+    }) as unknown as ResourceAnalyzer;
+
+  it("caps the claims of two kinds on one URL at the file's bytes, with no JavaScript findings", async () => {
+    const url = `${page}app.svg`;
+    const viewport: Viewport = { name: "desktop", width: 1440, height: 900, dpr: 1, mobile: false };
+    const findings = await runPhaseWith(
+      [claimer("svg", 8000), claimer("compression", 8000)],
+      [{ viewport, resources: [recordOf({ url, body: Buffer.alloc(10_000), contentType: "image/svg+xml", resourceType: "image" })] }],
+      page,
+      { fetcher: noFetch, allowPrivate: false },
+    );
+    // The page has only a note (no JavaScript findings, so no JavaScript pass ever merges): the phase's cap still holds.
+    const pageWithNote = { resources: findings, jsNotes: ["not judged: product has 1 scanned page (needs 2)"] };
+    const total = pageWithNote.resources.filter((f) => f.url === url).reduce((sum, f) => sum + f.savedBytes, 0);
+    expect(total).toBe(10_000);
+    // The higher-ranked kind keeps its claim; the other is cut to what the file has left.
+    expect(findings.find((f) => f.kind === "svg")?.savedBytes).toBe(8000);
+    expect(findings.find((f) => f.kind === "compression")?.savedBytes).toBe(2000);
+  });
+});
+
+describe("ICO frame layout and selection", () => {
+  /** An 8-bit BMP frame DIB: a palette, one index per pixel in rows padded to 4 bytes (the padding is garbage: it must not be read),
+   *  and an AND mask when `transparent` is given. */
+  function dib8(width: number, height: number, palette: number[][], index: (x: number, y: number) => number, transparent?: (x: number, y: number) => boolean): Buffer {
+    const stride = Math.ceil((width * 8) / 32) * 4;
+    const maskStride = Math.ceil(width / 32) * 4;
+    const pixelsAt = 40 + palette.length * 4;
+    const xorEnd = pixelsAt + stride * height;
+    const dib = Buffer.alloc(xorEnd + (transparent ? maskStride * height : 0), 0xee);
+    dib.writeUInt32LE(40, 0);
+    dib.writeInt32LE(width, 4);
+    dib.writeInt32LE(transparent ? height * 2 : height, 8);
+    dib.writeUInt16LE(1, 12);
+    dib.writeUInt16LE(8, 14);
+    dib.writeUInt32LE(0, 16); // BI_RGB (the buffer is filled with 0xee, so it is written, not left)
+    dib.writeUInt32LE(palette.length, 32);
+    palette.forEach(([r, g, b], i) => dib.set([b, g, r, 0], 40 + i * 4));
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) dib[pixelsAt + (height - 1 - y) * stride + x] = index(x, y);
+    }
+    if (transparent) {
+      dib.fill(0, xorEnd); // the mask starts clear (the buffer's fill is 0xee)
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          if (transparent(x, y)) dib[xorEnd + (height - 1 - y) * maskStride + (x >> 3)] |= 0x80 >> (x & 7);
+        }
+      }
+    }
+    return dib;
+  }
+
+  const rgbaAt = (raw: Buffer, width: number, x: number, y: number) => [...raw.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)];
+
+  it("reads an 8-bit frame whose rows are padded, with a mask", () => {
+    // 5 px wide: a row is 5 bytes padded to 8, the mask row 1 byte padded to 4. Indices alternate red and green.
+    const dib = dib8(5, 4, [[255, 0, 0], [0, 255, 0]], (x, y) => (x + y) % 2, (x, y) => x === 4 && y === 3);
+    const decoded = decodeIcoBmp(dib, 5, 4);
+    expect(decoded?.bitDepth).toBe(8);
+    expect(rgbaAt(decoded!.raw, 5, 0, 0)).toEqual([255, 0, 0, 255]);
+    expect(rgbaAt(decoded!.raw, 5, 1, 0)).toEqual([0, 255, 0, 255]);
+    // The last column reads its own index, not the padding (0xee); its masked pixel is transparent.
+    expect(rgbaAt(decoded!.raw, 5, 4, 0)).toEqual([255, 0, 0, 255]);
+    // (4, 3) has index 1 (green) and is masked: transparent; (3, 3) has index 0 (red) and is not.
+    expect(rgbaAt(decoded!.raw, 5, 4, 3)).toEqual([0, 255, 0, 0]);
+    expect(rgbaAt(decoded!.raw, 5, 3, 3)).toEqual([255, 0, 0, 255]);
+  });
+
+  it("reads the mask of a frame wider than 32 px (two mask bytes a row)", () => {
+    // 40 px wide: the mask row is 40 bits, padded to 8 bytes. The transparent pixel sits in the second mask byte.
+    const decoded = decodeIcoBmp(dibOf(40, 36, 32, () => [9, 9, 9, 0], (x, y) => x === 35 && y === 2), 40, 36);
+    const alphaAt = (x: number, y: number) => decoded?.raw[(y * 40 + x) * 4 + 3];
+    expect(alphaAt(35, 2)).toBe(0);
+    expect(alphaAt(34, 2)).toBe(255);
+    expect(alphaAt(35, 3)).toBe(255);
+    expect(alphaAt(2, 2)).toBe(255);
+  });
+
+  it("selects the largest frame, and on equal area the higher bit depth", async () => {
+    const png16 = await sharp({ create: { width: 16, height: 16, channels: 3, background: "#4a7" } }).png().toBuffer();
+    const png32 = await sharp({ create: { width: 32, height: 32, channels: 3, background: "#4a7" } }).png().toBuffer();
+    const bmp16 = dibOf(16, 16, 32, () => [1, 2, 3, 255]);
+    const bmp16x24 = dibOf(16, 16, 24, () => [1, 2, 3]);
+    const pal16 = dib8(16, 16, [[1, 2, 3]], () => 0);
+    // Equal area: the 32-bit BMP beats the 8-bit PNG (IHDR depth 8), and the 24-bit BMP beats the 8-bit BMP.
+    expect(decodableFrameOf(icoOfFrames([{ px: 16, data: png16 }, { px: 16, data: bmp16 }]))).toMatchObject({ bitDepth: 32, width: 16 });
+    expect(decodableFrameOf(icoOfFrames([{ px: 16, data: pal16 }, { px: 16, data: bmp16x24 }]))).toMatchObject({ bitDepth: 24 });
+    // Larger area wins over depth: a 32 px PNG beats a 16 px 32-bit BMP.
+    expect(decodableFrameOf(icoOfFrames([{ px: 16, data: bmp16 }, { px: 32, data: png32 }]))).toEqual({ encoded: png32 });
+  });
+});
+
+/** An ICO with the given frames (square, px by px); each frame's directory entry gives its size. */
+function icoOfFrames(frames: { px: number; data: Buffer }[]): Buffer {
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(frames.length, 4);
+  let offset = 6 + 16 * frames.length;
+  const entries: Buffer[] = [];
+  for (const frame of frames) {
+    const entry = Buffer.alloc(16);
+    entry[0] = frame.px === 256 ? 0 : frame.px;
+    entry[1] = frame.px === 256 ? 0 : frame.px;
+    entry.writeUInt32LE(frame.data.length, 8);
+    entry.writeUInt32LE(offset, 12);
+    offset += frame.data.length;
+    entries.push(entry);
+  }
+  return Buffer.concat([header, ...entries, ...frames.map((f) => f.data)]);
+}
