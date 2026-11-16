@@ -308,8 +308,59 @@ function locatorOfBackground(
 }
 
 /**
- * The image records of the background layers of one page: one record per layer of a distinct element, merged across
- * viewports. `sources` is the owner resolution by element index (see resolveBackgroundSources in remote.ts).
+ * Element groups that load the same served file (a shown copy with a URL) are one group: the sprite drawn by many elements
+ * is one finding. A skipped copy shares a file without merging (it adds no bytes of its own).
+ */
+function mergeBySharedFile(groups: Map<string, BackgroundInstance[]>): Map<string, BackgroundInstance[]> {
+  const parent = new Map<string, string>();
+  for (const key of groups.keys()) parent.set(key, key);
+  const root = (key: string): string => {
+    let k = key;
+    while (parent.get(k) !== k) k = parent.get(k) as string;
+    return k;
+  };
+  const firstGroupOfUrl = new Map<string, string>();
+  for (const [key, members] of groups) {
+    for (const m of members) {
+      if (m.url === "" || m.skipped !== undefined) continue;
+      const other = firstGroupOfUrl.get(m.url);
+      if (other === undefined) firstGroupOfUrl.set(m.url, key);
+      else {
+        const a = root(other);
+        const b = root(key);
+        if (a !== b) parent.set(b, a);
+      }
+    }
+  }
+  const merged = new Map<string, BackgroundInstance[]>();
+  const groupCount = new Map<string, number>();
+  for (const [key, members] of groups) {
+    const r = root(key);
+    merged.set(r, [...(merged.get(r) ?? []), ...members]);
+    groupCount.set(r, (groupCount.get(r) ?? 0) + 1);
+  }
+  const named = new Map<string, BackgroundInstance[]>();
+  for (const [r, members] of merged) named.set((groupCount.get(r) ?? 1) > 1 ? `shared:${r}` : r, members);
+  return named;
+}
+
+/** The member with the largest need among those that have one (the layer that sets the file's width). */
+function widestOf(list: BackgroundInstance[]): BackgroundInstance | undefined {
+  let best: BackgroundInstance | undefined;
+  for (const m of list) if (m.needed > 0 && (best === undefined || m.needed > best.needed)) best = m;
+  return best;
+}
+
+/** True when a per-viewport entry is a shown layer with its file loaded (the layers the totals count). */
+function shownEntry(p: ImagePerViewport): boolean {
+  return p.hidden === undefined && p.skipped === undefined && p.loaded;
+}
+
+/**
+ * The image records of the background layers of one page: one record per served file, since layers that draw the same file
+ * are one finding (the saving is counted once, the width is the widest need of any layer at any viewport). A layer with no
+ * file of its own to share (skipped, or not loaded) keeps a record per element, as before.
+ * `sources` is the owner resolution by element index (see resolveBackgroundSources in remote.ts).
  */
 export function buildBackgroundRecords(input: {
   pageUrl: string;
@@ -322,7 +373,8 @@ export function buildBackgroundRecords(input: {
   const { pageUrl, viewports, instances, refName, sources } = input;
   const viewportCount = viewports.length;
 
-  // One key per layer and viewport: the base key plus the ordinal among those sharing it, in document order.
+  // One key per layer and viewport: the base key plus the ordinal among those sharing it, in document order (one layer of an
+  // element, across the viewports that draw it).
   const keyOf = new Map<BackgroundInstance, string>();
   for (const view of viewports) {
     const ordinals = new Map<string, number>();
@@ -334,38 +386,43 @@ export function buildBackgroundRecords(input: {
       keyOf.set(inst, `${base}#${n}`);
     }
   }
-  const byKey = new Map<string, BackgroundInstance[]>();
+  const elementGroups = new Map<string, BackgroundInstance[]>();
   for (const inst of instances) {
     const key = keyOf.get(inst);
     if (key === undefined) continue;
-    const list = byKey.get(key);
+    const list = elementGroups.get(key);
     if (list) list.push(inst);
-    else byKey.set(key, [inst]);
+    else elementGroups.set(key, [inst]);
   }
+  const byKey = mergeBySharedFile(elementGroups);
 
   const records: ImageRecord[] = [];
   for (const [key, members] of byKey) {
-    // The reference member is shown when some viewport shows the layer: a hidden copy names no size.
-    const member = members.find((m) => m.viewport.name === refName && m.hidden === undefined) ?? members.find((m) => m.hidden === undefined) ?? members[0];
-    const source = sources.get(member.bg.index);
+    const shown = members.filter((m) => m.hidden === undefined);
+    // The copy the record's layer, size and format come from: the reference viewport's shown copy, else the first shown one.
+    const member = members.find((m) => m.viewport.name === refName && m.hidden === undefined) ?? shown[0] ?? members[0];
+    // The copy that sets the file's width: the widest need of any shown layer at any viewport.
+    const widest = widestOf(shown);
+    const source = sources.get((widest ?? member).bg.index);
     const url = member.url;
     const perViewport: ImagePerViewport[] = [];
     for (const view of viewports) {
-      const inst = members.find((m) => m.viewport.name === view.name);
-      if (!inst) continue;
+      const inView = members.filter((m) => m.viewport.name === view.name);
+      if (inView.length === 0) continue;
+      const rep = widestOf(inView.filter((m) => m.hidden === undefined)) ?? inView[0];
       const entry: ImagePerViewport = {
         viewport: view.name,
         dpr: view.dpr,
-        renderedCssPx: Math.round(inst.displayedCss * 10) / 10,
-        neededPx: inst.needed,
-        servedBytes: inst.bytes,
-        undersized: inst.undersized,
-        loaded: inst.url !== "" && inst.bytes > 0,
+        renderedCssPx: Math.round(rep.displayedCss * 10) / 10,
+        neededPx: rep.needed,
+        servedBytes: rep.bytes,
+        undersized: inView.some((m) => m.undersized),
+        loaded: rep.url !== "" && rep.bytes > 0,
       };
-      if (inst.pixelWidth > 0) entry.servedPx = inst.pixelWidth;
-      if (inst.pixelWidth > 0 && inst.needed > 0) entry.overFetchRatio = Math.round((inst.pixelWidth / inst.needed) * 100) / 100;
-      if (inst.skipped !== undefined) entry.skipped = inst.skipped;
-      if (inst.hidden !== undefined) entry.hidden = inst.hidden;
+      if (rep.pixelWidth > 0) entry.servedPx = rep.pixelWidth;
+      if (rep.pixelWidth > 0 && rep.needed > 0) entry.overFetchRatio = Math.round((rep.pixelWidth / rep.needed) * 100) / 100;
+      if (rep.skipped !== undefined) entry.skipped = rep.skipped;
+      if (rep.hidden !== undefined) entry.hidden = rep.hidden;
       perViewport.push(entry);
     }
     // A layer's entries: the viewports it is shown at, and those it is hidden at with its file downloaded (a hidden layer that
@@ -379,17 +436,23 @@ export function buildBackgroundRecords(input: {
         inPanel: m.inPanel === true,
         hover: m.hover === true,
       }));
-    const hiddenFix = hiddenFixCore(entries, input.viewports.length);
-    const saved = members.reduce((sum, m) => sum + m.est, 0) / viewportCount;
+    const hiddenFix = hiddenFixCore(entries, viewportCount);
+    // The file is resized once, to the widest need: its saving is that resize's, counted once for each page view where it is shown.
+    const shownViews = perViewport.filter(shownEntry).length;
+    const saved = widest !== undefined && shownViews > 0 ? (widest.est * shownViews) / viewportCount : 0;
     const served = member.format;
     const animatedMember = members.find((m) => m.animated !== undefined);
     const lossless = losslessServed(served, animatedMember !== undefined);
     const best = lossless ? (saved > 0 ? "avif" : served) : served;
-    const locator = locatorOfBackground(pageUrl, url, member.bg, source);
+    const locator = locatorOfBackground(pageUrl, url, (widest ?? member).bg, source);
+    const layerCount = new Set(members.map((m) => `${m.bg.index}:${m.layer}`)).size;
     const notes: string[] = [
       `css background: layer ${member.layer + 1}, background-size "${sanitizeText(member.size, 60)}", drawn ${Math.round(member.displayedCss)} CSS px at the reference viewport`,
       "no sizes attribute in CSS: fix with a smaller file, or image-set() with the density or width variants the layer needs",
     ];
+    if (layerCount > 1 && widest !== undefined) {
+      notes.push(`one file for ${layerCount} layers: width ${widest.needed} device px, the widest need (${widest.viewport.name}); the saving counts the file once`);
+    }
     if (source?.file) notes.push(`source: ${source.file}:${source.line ?? 0} (React owner, not checked against an image line)`);
     else if (locator.component.length > 0) notes.push(`component: ${locator.component.join(" > ")} (no project file resolved)`);
     else notes.push(`not located: selector ${locator.selector} (no React owner; the stylesheet rule is not read)`);
@@ -411,7 +474,7 @@ export function buildBackgroundRecords(input: {
       },
       perViewport,
       fix: {
-        width: member.hidden === undefined && member.needed > 0 ? member.needed : undefined,
+        width: widest !== undefined ? widest.needed : undefined,
         // A layer's saving is a resize to its needed width (est.), not a re-encode: booked as resize.
         bytes: { saved, addedForSharpness: 0, sizes: 0, resize: saved, quality: 0 },
       },
@@ -423,7 +486,7 @@ export function buildBackgroundRecords(input: {
         info: animatedMember.animated,
         context: "css-background",
         target: animatedTarget("css-background", undefined),
-        perViewBytes: members.reduce((sum, m) => sum + m.bytes, 0) / viewportCount,
+        perViewBytes: perViewport.reduce((sum, p) => sum + p.servedBytes, 0) / viewportCount,
       };
     }
     // A hidden layer is not a vector claim: the vector check and the hidden fix never stack on one record.
@@ -439,7 +502,7 @@ export function buildBackgroundRecords(input: {
   return records.filter((r) => r.perViewport.some((p) => p.loaded) || r.hidden !== undefined || r.fix.bytes.saved > 0);
 }
 
-/** The background layers of one viewport: the measured ones (served bytes, est. saving, undersized count). */
+/** The background figures of one viewport: files shown, their served bytes, est. saving and undersized count. */
 export interface BackgroundTotals {
   measured: number;
   servedBytes: number;
@@ -447,32 +510,53 @@ export interface BackgroundTotals {
   undersized: number;
 }
 
-export function backgroundTotals(instances: BackgroundInstance[]): BackgroundTotals {
-  const measured = instances.filter((i) => i.skipped === undefined && i.hidden === undefined);
-  return {
-    measured: measured.length,
-    servedBytes: measured.reduce((sum, i) => sum + i.bytes, 0),
-    estSaved: measured.reduce((sum, i) => sum + i.est, 0),
-    undersized: measured.filter((i) => i.undersized).length,
-  };
+/**
+ * The background figures of one viewport, from the records (one file is one entry: a file's saving is the resize's, and
+ * its bytes are the file's, not the sum over the layers that draw it).
+ */
+export function backgroundTotals(records: ImageRecord[], viewportName: string, viewportCount: number): BackgroundTotals {
+  let measured = 0;
+  let servedBytes = 0;
+  let estSaved = 0;
+  let undersized = 0;
+  for (const r of records) {
+    const at = r.perViewport.find((p) => p.viewport === viewportName);
+    if (at === undefined || !shownEntry(at)) continue;
+    measured++;
+    servedBytes += at.servedBytes;
+    const shownCount = r.perViewport.filter(shownEntry).length;
+    // The page's saving is averaged over the viewports; this viewport's share of it is the same resize's saving.
+    if (shownCount > 0) estSaved += (r.fix.bytes.saved * viewportCount) / shownCount;
+    if (at.undersized) undersized++;
+  }
+  return { measured, servedBytes, estSaved, undersized };
 }
 
-/** The page's background layers: counts, and the served bytes and est. saving per page view (mean over the viewports). */
+/** The background figures of the page: files and layers, the served bytes and est. saving per page view (mean over viewports). */
 export interface BackgroundPage {
-  /** Layers measured at some viewport. */
+  /** Files (records) shown at some viewport: each is one finding. */
+  files: number;
+  /** Layers measured at some viewport (a file drawn by several layers counts each layer). */
   layers: number;
   servedBytes: number;
   estSaved: number;
-  /** Layers undersized at some viewport. */
+  /** Files undersized at some viewport. */
   undersized: number;
 }
 
-export function backgroundPage(instances: BackgroundInstance[], viewportCount: number, records: ImageRecord[]): BackgroundPage {
-  const measured = instances.filter((i) => i.skipped === undefined && i.hidden === undefined);
+export function backgroundPage(records: ImageRecord[], viewportCount: number, layers: number): BackgroundPage {
+  let servedBytes = 0;
+  for (const r of records) for (const p of r.perViewport) if (shownEntry(p)) servedBytes += p.servedBytes;
   return {
-    layers: records.filter((r) => r.perViewport.some((p) => p.loaded)).length,
-    servedBytes: measured.reduce((sum, i) => sum + i.bytes, 0) / viewportCount,
-    estSaved: measured.reduce((sum, i) => sum + i.est, 0) / viewportCount,
-    undersized: records.filter((r) => r.perViewport.some((p) => p.undersized)).length,
+    files: records.filter((r) => r.perViewport.some(shownEntry)).length,
+    layers,
+    servedBytes: servedBytes / viewportCount,
+    estSaved: records.reduce((sum, r) => sum + r.fix.bytes.saved, 0),
+    undersized: records.filter((r) => r.perViewport.some((p) => shownEntry(p) && p.undersized)).length,
   };
+}
+
+/** The distinct layers measured (not skipped, not hidden) at any viewport: the page's layer count, before files are merged. */
+export function layerCountOf(instances: BackgroundInstance[]): number {
+  return new Set(instances.filter((i) => i.skipped === undefined && i.hidden === undefined).map((i) => `${i.bg.index}:${i.layer}`)).size;
 }

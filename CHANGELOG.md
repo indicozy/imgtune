@@ -252,6 +252,12 @@
 - A dev server's resource findings no longer carry minify or compression savings: the page is served unminified and uncompressed, so its "not minified, saves ~995 KB/view" was not a production saving (astro-bloomfolio 3). A dev page is recognised by its dev-only URLs (Vite's `/@vite/client`, `/@id/`, `/@fs/`, `node_modules/.vite`, React Refresh, Next's HMR). A content-hash `?v=` alone is not a dev marker (production CDNs use it). On a dev page, a module named twice by `?v=` keeps one line.
 - The minify estimate says what it measures. The title gives the share as whitespace and comments of the source, a floor: a real minifier also shortens names and drops dead code, so it saves more (tldraw's chunks measured 43% and 53% against 23% and 29% estimated). The KB figure applies the share to the bytes the unused line leaves, and the line says so. The numbers are unchanged; the wording no longer reads as a measured minify saving.
 
+- CSS background sprites are one finding per served file. Layers that draw the same file (svelte-dev's 96 supporter layers on two
+  6144 px sprites) were 96 findings each carrying the file's full saving (the summary's estimate was 17 times the two files). Now one
+  finding per file: the saving is the single resize's, counted once; the width is the widest need of any layer at any viewport
+  (fluid layers were sized from the reference viewport alone and came out undersized at larger phones). The page's background
+  totals are per file, and the summary says "N file(s) from M layer(s)".
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

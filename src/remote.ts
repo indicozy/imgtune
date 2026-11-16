@@ -42,6 +42,7 @@ import {
   backgroundPage,
   backgroundTotals,
   buildBackgroundRecords,
+  layerCountOf,
   type BackgroundPage,
   type BackgroundTotals,
   displayedCssWidth,
@@ -4083,6 +4084,16 @@ export async function analysePage(
   }
   const bgSources = await resolveBackgroundSources(ctx, observations);
 
+  // Background layers become one record per served file (see buildBackgroundRecords); the per-viewport totals read those records.
+  const backgroundRecords = buildBackgroundRecords({
+    pageUrl: ctx.pageUrl,
+    harness: ctx.harness,
+    viewports: observations.map((o) => o.viewport),
+    instances: bgInstances,
+    refName,
+    sources: bgSources,
+  });
+
   const perViewport: Record<string, ViewportReport> = {};
   const totals: ViewportTotals[] = [];
   for (const obs of observations) {
@@ -4102,7 +4113,7 @@ export async function analysePage(
       ...(obs.lcp !== undefined ? { lcp: obs.lcp.kind } : {}),
       images: own.map(toReport),
       ...(obs.backgrounds !== undefined
-        ? { backgrounds: backgroundTotals(bgInstances.filter((i) => i.viewport.name === obs.viewport.name)) }
+        ? { backgrounds: backgroundTotals(backgroundRecords, obs.viewport.name, observations.length) }
         : {}),
     };
   }
@@ -4139,14 +4150,6 @@ export async function analysePage(
   await measure("sizes outcome", () =>
     applySizesOutcome(images, widths, observations.length, async (url) => (await ctx.fetcher.get(url, { allowPrivate: ctx.allowPrivate }))?.length),
   );
-  const backgroundRecords = buildBackgroundRecords({
-    pageUrl: ctx.pageUrl,
-    harness: ctx.harness,
-    viewports: observations.map((o) => o.viewport),
-    instances: bgInstances,
-    refName,
-    sources: bgSources,
-  });
   // The page's loaded-but-not-shown numbers are counted over the same records the report lists (images and background layers).
   const hiddenTotals = hiddenTotalsOf([...images, ...backgroundRecords], observations.length);
   const videoSources = await resolveVideoSources(ctx, input);
@@ -4198,7 +4201,7 @@ export async function analysePage(
     notLoaded: images.filter((r) => r.lazy === true && !r.perViewport.some((p) => p.loaded)).length,
     ...(hiddenTotals !== undefined ? { hidden: hiddenTotals } : {}),
     ...(revealCappedOf(input) > 0 ? { revealCapped: revealCappedOf(input) } : {}),
-    ...(bgInstances.length > 0 ? { backgrounds: backgroundPage(bgInstances, observations.length, backgroundRecords) } : {}),
+    ...(bgInstances.length > 0 ? { backgrounds: backgroundPage(backgroundRecords, observations.length, layerCountOf(bgInstances)) } : {}),
     ...(ctx.harness === true ? { harness: true as const } : {}),
     imageUrlSetHash: imageUrlSetHashOf(observations),
   };
@@ -5434,7 +5437,7 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
   const bg = result.backgrounds;
   if (bg) {
     lines.push(
-      `  CSS backgrounds (not in the lines above): ${bg.layers} layer(s), ${kb(bg.servedBytes)}/view served, ${kb(bg.estSaved)}/view est. saving, ${bg.undersized} undersized`,
+      `  CSS backgrounds (not in the lines above): ${bg.files} file(s) from ${bg.layers} layer(s), ${kb(bg.servedBytes)}/view served, ${kb(bg.estSaved)}/view est. saving, ${bg.undersized} undersized`,
     );
   }
   // The Loaded but not shown group: the images the browser downloaded that no viewport shows in full, by bytes per view.
