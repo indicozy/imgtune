@@ -115,7 +115,8 @@ export interface Hint {
   };
   format?: { current?: string; best?: string };
   /** `saved` = sizes + resize + quality (see ImageFix.bytes). `resize` is set only for a plain image with no srcset. */
-  bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number };
+  /** `notShown`: the bytes a loaded-but-not-shown element spends per view. Not a saving (the lazy or removal fix is not measured). */
+  bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
   /** The element is the page's largest contentful paint at some viewport (`lcpViewports`): sorted first (see lcp.ts). */
   lcp?: true;
   lcpViewports?: string[];
@@ -125,11 +126,20 @@ export interface Hint {
   qualityNote?: string;
   /** The CDN negotiates the format of a jpeg or png: no format change is proposed. */
   formatNote?: string;
+  /** The framework whose component builds the variant files, from the loader or the file (see makeFileLine). */
+  framework?: "next" | "astro";
+  /**
+   * The image's URL already resizes or converts on request (a named adapter, or a width or format parameter in the URL): the variant
+   * is a URL parameter to change, not a file to make (see makeFileLine). `cloudinary` names its own transformation syntax.
+   */
+  urlParams?: "cloudinary" | "params";
   /**
    * The browser loaded the file but the element is not shown at some viewports (see HiddenFix). Its bytes are not in the
    * saving (bytes.saved counts the shown viewports' fixes only).
    */
   hidden?: HiddenFix;
+  /** A third-party image with no width parameter: the host serves the variants (see ImageFix.vendor). Not a saving of the repo. */
+  vendor?: { host: string; saved: number };
   /** An animated image (GIF, animated WebP or APNG): its animation and encode candidates (see video-analysis.ts). */
   animated?: AnimatedFix;
   /** The image's served URL, named by the animated hint's fallback. Set with `animated`. */
@@ -287,6 +297,11 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     if (measured.length > 0) hint.measured = measured;
     if (record.fix.width !== undefined) hint.width = record.fix.width;
     if (record.fix.srcset !== undefined) hint.srcset = { ...record.fix.srcset };
+    if (record.fix.vendor !== undefined) hint.vendor = { ...record.fix.vendor };
+    if ((record.locator.loader ?? "").startsWith("next")) hint.framework = "next";
+    else if (hint.file?.endsWith(".astro")) hint.framework = "astro";
+    const urlParams = urlParamsOf(record.locator.loader ?? "", record.current.src ?? "");
+    if (urlParams !== undefined) hint.urlParams = urlParams;
     const cdn = record.fix.cdnQuality;
     if (cdn !== undefined) {
       hint.qualityNote = cdn.handled
@@ -324,7 +339,11 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     }
     if (record.fix.format !== undefined || served !== undefined) hint.format = { current: served, best: record.fix.format };
     if (record.fix.vector !== undefined) hint.vector = { ...record.fix.vector, servedPerView: Math.round(perViewBytesOf(record)) };
-    if (record.hidden !== undefined) hint.hidden = record.hidden;
+    if (record.hidden !== undefined) {
+      hint.hidden = record.hidden;
+      // The loaded-but-not-shown bytes, kept out of `saved` and printed as "not in the saving": the JSON carries them too.
+      hint.bytes = { ...hint.bytes, notShown: record.hidden.perViewBytes };
+    }
     if (record.fix.animated !== undefined) {
       hint.animated = record.fix.animated;
       if (record.current.src !== undefined) hint.src = record.current.src;
@@ -332,7 +351,8 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
       // target's bytes already holds the width change. Adding the record's sizes part would count it twice. A real sizes
       // proposal is still printed as information (renderHint), but it adds nothing to the saving.
       const encoded = animatedSavingOf(record.fix.animated);
-      hint.bytes = { saved: encoded, addedForSharpness: record.fix.bytes.addedForSharpness, quality: encoded };
+      // The loaded-but-not-shown bytes (notShown) are not the encode's saving, but they stay in the JSON (val3 review 10).
+      hint.bytes = { saved: encoded, addedForSharpness: record.fix.bytes.addedForSharpness, quality: encoded, ...(hint.bytes.notShown !== undefined ? { notShown: hint.bytes.notShown } : {}) };
     }
     return hint;
   });
@@ -507,6 +527,7 @@ export function hiddenLines(hidden: HiddenFix): string[] {
     ...hidden.reasons,
     ...(hidden.inPanel ? ["in a tab panel, a hidden subtree or a closed details"] : []),
     ...(hidden.hover === true ? ["shown on hover"] : []),
+    ...(hidden.revealed === true ? ["shown on interaction"] : []),
   ].join(", ");
   const lines = [
     `   loaded but not shown on load: ${kb(hidden.perViewBytes)}/view, hidden at ${hidden.viewports.length} of ${hidden.of} viewport(s) (${names(hidden.viewports)}): ${safeText(reasons)}; not in the saving`,
@@ -517,10 +538,21 @@ export function hiddenLines(hidden: HiddenFix): string[] {
       `   responsive twin, shown on load at ${names(hidden.shownIn)}: serve one file per viewport. Replace the two elements with <picture><source media="${twinMediaOf(hidden)}" srcset="<the file shown there>"><img …></picture>, or delete the hidden copy if the design does not need it.`,
     );
   } else if (hidden.action === "lazy") {
-    const what = hidden.hover === true ? "a hover swap" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
-    if (hidden.alreadyLazy === true) {
-      // loading="lazy" is already there: the browser still loads it because it is inside its lazy-load distance, so adding it again changes nothing.
-      lines.push(`   ${what} (${names(hidden.viewports)}): already lazy (loading="lazy") and still loaded, as it is within the browser's lazy-load distance of the viewport. Render it on activation (when the tab, details or hover opens), do not add lazy again.`);
+    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
+    // A carousel slide clipped sideways stays inside the vertical lazy band, which loading="lazy" does not defer (Chrome defers by
+    // distance on the vertical axis only). Its fix is to render the off-screen slides on demand.
+    // A slide clipped sideways stays a carousel slide: an open accordion or tab around it does not make it revealed (see revealed).
+    const sideways = hidden.hover !== true && hidden.revealed !== true && !hidden.inPanel;
+    if (hidden.alreadyLazy === true && sideways) {
+      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded: a slide clipped sideways sits in the vertical lazy band, which lazy does not defer. Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add lazy again.`);
+    } else if (hidden.alreadyLazy === true) {
+      // loading="lazy" is there and the browser still loads it: inside its distance of a viewport, or fetched by the component before it renders the img
+      // (Radix Avatar's new Image() preloads src, which no attribute on the rendered img can defer).
+      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded (within the browser's lazy-load distance, or a component that fetches the file before it renders the img, such as Radix Avatar's new Image(), which lazy on the rendered element cannot reach). Render it on activation (when the tab, details or hover opens); do not add lazy again.`);
+    } else if (hidden.revealed === true && hidden.hover !== true && !hidden.inPanel) {
+      lines.push(`   shown on interaction (${names(hidden.viewports)}): load it on demand (when the menu, dialog, tooltip or popover opens); not on load.`);
+    } else if (sideways) {
+      lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy" only if the slide is outside the vertical lazy band (lazy does not defer a slide clipped sideways inside it); otherwise render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`);
     } else {
       lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy", or load it on demand (when the tab, details or hover opens).`);
     }
@@ -543,6 +575,7 @@ export function videoHiddenLines(hidden: HiddenFix): string[] {
     ...hidden.reasons,
     ...(hidden.inPanel ? ["in a tab panel, a hidden subtree or a closed details"] : []),
     ...(hidden.hover === true ? ["shown on hover"] : []),
+    ...(hidden.revealed === true ? ["shown on interaction"] : []),
   ].join(", ");
   const lines = [
     `   loaded but not shown on load: ${kb(hidden.perViewBytes)}/view, hidden at ${hidden.viewports.length} of ${hidden.of} viewport(s) (${names(hidden.viewports)}): ${safeText(reasons)}; not in the savings`,
@@ -557,7 +590,7 @@ export function videoHiddenLines(hidden: HiddenFix): string[] {
       `     <source media> on video: Chrome and Edge 120+ and Firefox 120+ restored support; Safari has always supported it. A browser that ignores it takes the first source, so the fallback is a script that sets src from matchMedia("${media}") and reloads on change.`,
     );
   } else if (hidden.action === "lazy") {
-    const what = hidden.hover === true ? "a hover swap" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
+    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
     lines.push(
       `   ${what} (${names(hidden.viewports)}): preload="none", no autoplay until it is shown (an IntersectionObserver, or the tab, details or hover opens), and the poster only.`,
     );
@@ -604,8 +637,17 @@ export function renderHint(hint: Hint, rank: number): string[] {
     return lines;
   }
   // A limited srcset's line gives the file's width and the wanted width: the capped width line would repeat only one of them.
-  if (hint.width !== undefined && !isLimitedSrcset(hint.srcset)) lines.push(`   width ${hint.width}px (device pixels needed)`);
-  if (hint.srcset !== undefined) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
+  if (hint.vendor !== undefined) {
+    // A third-party image with no width parameter: no variant, sizes or format change is the repo's to make (ImageFix.vendor).
+    lines.push(
+      `   fix at the image host ${JSON.stringify(safeText(hint.vendor.host))}: the URL names no width, so the host serves the variants and the format. ` +
+        `Ask the vendor, or use its resize parameters. The saving below is counted in the totals.`,
+    );
+  }
+  if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) lines.push(`   width ${hint.width}px (device pixels needed)`);
+  if (hint.vendor !== undefined) {
+    // No srcset or sizes line: the host's variants are the fix (see above).
+  } else if (hint.srcset !== undefined) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
   else if (hint.width === undefined && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
     lines.push(`   sizes ${safeText(hint.sizes.current ?? "none")} -> ${safeText(hint.sizes.proposed ?? "-")} (${hint.sizes.basis ?? "-"})`);
   }
@@ -634,8 +676,58 @@ export function renderHint(hint: Hint, rank: number): string[] {
   lines.push(
     `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness (separate)  rung ${animated ? "estimate" : hint.rung}`,
   );
+  const make = makeFileLine(hint);
+  if (make !== undefined) lines.push(`   ${make}`);
   if (hint.vector !== undefined && hint.vector.wins !== true) lines.push(...vector);
   return lines;
+}
+
+/**
+ * Whether the image's own URL already resizes or converts on request: Cloudinary, or a named adapter (imgix, Unsplash and the like,
+ * whose loader is not a plain or unknown host), or a width or format parameter in the URL. Undefined for a plain file on a host.
+ */
+export function urlParamsOf(loader: string, src: string): "cloudinary" | "params" | undefined {
+  if (loader === "cloudinary") return "cloudinary";
+  const named = loader !== "" && loader !== "plain-img" && loader !== "generic" && loader !== "unknown" && !loader.startsWith("cdn:");
+  if (named) return "params";
+  return /[?&](w|width|h|fm|format|auto|f|q)=/.test(src) ? "params" : undefined;
+}
+
+/**
+ * How an agent makes the new files a hint asks for (variant widths, a new format): the framework prop that builds them where the
+ * component is Next.js or Astro, else a command on the source file (sharp, the library the image step already uses). Undefined
+ * when the hint asks for no new file (a vendor image, or a format already in use with no variants).
+ */
+export function makeFileLine(hint: Hint): string | undefined {
+  if (hint.vendor !== undefined) return undefined;
+  const widths = hint.srcset?.widths ?? [];
+  const best = hint.format?.best !== undefined && hint.format.best !== hint.format.current && hint.formatNote === undefined ? hint.format.best : undefined;
+  if (widths.length === 0 && best === undefined) return undefined;
+  const ext = best ?? hint.format?.current ?? "webp";
+  if (hint.framework === "next") {
+    return `make it: next/image builds the variants from the width and sizes props (no file to make); the format comes from next.config images.formats (avif, webp)`;
+  }
+  // A URL that already resizes on request: the variant is a parameter of its URL, not a sharp file (val3 review 9).
+  if (hint.urlParams === "cloudinary") {
+    const transforms = widths.length > 0 ? widths.map((w) => `w_${w}`).join(" and ") : "";
+    return `make it: no file to make: request the image through its transformation URL with ${transforms ? `${transforms}, ` : ""}f_${ext} (Cloudinary's transformation syntax in the path)`;
+  }
+  if (hint.urlParams === "params") {
+    const params = widths.length > 0 ? widths.map((w) => `w=${w}&fm=${ext}`).join(" or ") : `fm=${ext}`;
+    return `make it: no file to make: change the image URL's parameters to ${params} (the host resizes or converts on request; check the host supports them)`;
+  }
+  if (hint.framework === "astro") {
+    const formats = ext === "avif" ? '["avif", "webp"]' : `["${ext}"]`;
+    return widths.length > 0
+      ? `make it: Astro <Image> or <Picture> builds the files: widths={[${widths.join(", ")}]} formats={${formats}} (the build writes them)`
+      : `make it: Astro <Image> or <Picture> writes the file: formats={${formats}}`;
+  }
+  const input = hint.src !== undefined ? "<the file the page serves>" : "<source file>";
+  if (widths.length > 0) {
+    const steps = widths.map((w) => `npx sharp-cli -i ${input} -o <name>-${w}w.${ext} resize ${w}`).join("; ");
+    return `make it (sharp, one file per width): ${steps}`;
+  }
+  return `make it (sharp): npx sharp-cli -i ${input} -o <name>.${ext}`;
 }
 
 /** The hints of one file:line across pages: the grouped view, one entry per call site. */
@@ -1567,7 +1659,9 @@ function commentLine(hint: Hint): string {
       : quoted(hint.component[0] ?? hint.selector);
   const component = hint.file !== undefined && hint.component[0] !== undefined ? ` (${quoted(hint.component[0])})` : "";
   const sizes =
-    hint.srcset !== undefined
+    hint.vendor !== undefined
+      ? `third-party host ${quoted(hint.vendor.host)} serves the variants`
+      : hint.srcset !== undefined
       ? `serve variants at ${srcsetWidthLabel(hint.srcset.widths)}`
       : hint.width !== undefined
         ? `width ${hint.width}px`

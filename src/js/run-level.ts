@@ -2,6 +2,7 @@
 // run, so they run once after all pages (here), and their findings are merged into each page's resources. Also the text lines
 // of the JavaScript and CSS section, and the merge of a page's resource findings with these.
 
+import { devServerFindings } from "./findings.js";
 import { EMBED_VENDORS, hostOfVendor } from "../embeds.js";
 import { findingTier, resourceTotalsLine } from "../resources/report.js";
 import type { ResourceFinding } from "../resources/types.js";
@@ -39,7 +40,12 @@ export function withoutLoadingClaims(existing: ResourceFinding[], added: Resourc
  * A page's resource findings with the JavaScript and CSS ones added, in the resource order (the tier, then the saving). A
  * JavaScript or CSS line never claims the bytes of an embed-no-embed finding (see withoutEmbedClaims).
  */
-export function mergeResources(existing: ResourceFinding[], added: ResourceFinding[]): ResourceFinding[] {
+export function mergeResources(existing: ResourceFinding[], added: ResourceFinding[], devServer = false): ResourceFinding[] {
+  // A dev server page keeps no build-only saving: its minify lines (the JS ones are made here) and compression lines go (findings.ts).
+  if (devServer) {
+    existing = devServerFindings(existing);
+    added = devServerFindings(added);
+  }
   // A script that ran (its coverage shows used bytes) is not an unused preload of that file.
   const ran = new Set(added.filter((f) => isJsCss(f) && (f.details?.usedBytes as number | undefined ?? 0) > 0).map((f) => f.url));
   const kept = existing.map((f) =>

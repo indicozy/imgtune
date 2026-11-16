@@ -57,8 +57,37 @@ export interface PageJsCss {
   devServer?: boolean;
 }
 
-/** A script URL only a dev server serves: the Vite client, React Refresh, the Next dev HMR and overlay. */
-export const DEV_SERVER_URL = /\/@vite\/client|\/@react-refresh|\/_next\/webpack-hmr|__nextjs_original-stack-frame|\/_next\/static\/development\//;
+/**
+ * A URL only a dev server serves: the Vite client, Vite's module ids (/@id/), file system (/@fs/) and dependency cache, React
+ * Refresh, the Next dev HMR and overlay. A content-hash query (?v=) is NOT here: production CDNs (Shopify) use it too.
+ */
+export const DEV_SERVER_URL = /\/@vite\/client|\/@id\/|\/@fs\/|\/node_modules\/\.vite\/|\/@react-refresh|\/_next\/webpack-hmr|__nextjs_original-stack-frame|\/_next\/static\/development\//;
+/**
+ * The findings of a page served by a dev server, with the build-only savings dropped: its minify and compression lines (a dev
+ * server serves unminified, uncompressed modules, so they are not production savings), and a module the dev server names twice
+ * (a Vite ?v=<hash> query) keeps one line, keyed by the URL without that query. Applied to the resource findings and to the JS lines.
+ */
+export function devServerFindings(findings: ResourceFinding[]): ResourceFinding[] {
+  const live = findings.filter((f) => f.kind !== "compression" && !f.id.includes(":minify:"));
+  const keyOf = (f: ResourceFinding): string | undefined => (f.kind === "js" && f.url !== "" ? `${f.kind}:${withoutViQuery(f.url)}` : undefined);
+  const best = new Map<string, ResourceFinding>();
+  for (const f of live) {
+    const key = keyOf(f);
+    if (key === undefined) continue;
+    const prev = best.get(key);
+    if (prev === undefined || f.savedBytes > prev.savedBytes) best.set(key, f);
+  }
+  return live.filter((f) => {
+    const key = keyOf(f);
+    return key === undefined || best.get(key) === f;
+  });
+}
+
+/** A URL without its content-hash `v` query (Vite's ?v=<hex>). */
+export function withoutViQuery(url: string): string {
+  return url.replace(/([?&])v=[0-9a-f]{6,}(&|$)/, (_m, sep: string, end: string) => (end === "&" ? sep : "")).replace(/\?$/, "");
+}
+
 /** A module path that is build or tooling code (the dev runtimes, HMR clients, the bundler runtimes): not shipped for the user. */
 export const BUILD_CODE_MODULE = /react-refresh|webpack-hmr|@vite\/client|webpack\/runtime|__webpack_require__|turbopack|__nextjs|next\/dist\/client\/dev|dev-overlay|react-dev-overlay/i;
 export const DEV_BUILD_NOTE = "dev-server build code not judged; scan a production build";
@@ -222,8 +251,14 @@ function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare: numb
     bytes: c.transferBytes,
     savedBytes: saved,
     estimate: true,
-    title: `${file} is not minified: ${kib(verdict.bytes)} source, ${pct(verdict.savedShare)} smaller minified (estimate)`,
-    fix: [`enable minification for ${file}`, `expected: about ${kib(saved)} less transfer (estimate)`],
+    // The share is of the whole source (whitespace and comments only, a floor: a real minifier also shortens names and drops dead
+    // code, so it saves more, about 1.5 to 2 times this share on the files measured). The KB figure applies the share to the bytes
+    // the unused line leaves, so the title's share and the KB figure are not the same base.
+    title: `${file} is not minified: ${kib(verdict.bytes)} source, whitespace and comments are ${pct(verdict.savedShare)} of it (a floor, estimate)`,
+    fix: [
+      `enable minification for ${file}`,
+      `expected: about ${kib(saved)} less transfer (estimate, a floor: the share applied to the bytes the unused line leaves)`,
+    ],
     details: { sourceBytes: verdict.bytes, minifiedBytes: verdict.minifiedBytes },
   };
 }
@@ -359,7 +394,14 @@ function duplicateFinding(d: ReturnType<typeof duplicatePackages>[number], ratio
  * The findings of a set of pages. Each page gets its findings sorted by the bytes they save. The minify check runs once per
  * distinct file is measured once (the page job memoises it). Vendor rows are per page; the "on N of M pages" count is site-wide.
  */
-export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindings[]> {
+export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindings[]> {
+  // One byte base per script (val3 excalidraw 1): a chunk's transfer bytes are its script response's wire bytes, the same figure the
+  // vendor table reads. Two bases for one file (a coverage body and a response) made two lines of one file disagree.
+  const pages = input.map((page) => {
+    const wire = new Map((page.scripts ?? []).map((sc) => [sc.url, sc.transferBytes]));
+    if (wire.size === 0) return page;
+    return { ...page, chunks: page.chunks.map((c) => (wire.has(c.url) ? { ...c, transferBytes: wire.get(c.url) as number } : c)) };
+  });
   const perPage: ResourceFinding[][] = pages.map(() => []);
   const notes: string[][] = pages.map(() => []);
   // Site-wide: the items of every page, and the ones flagged unused on every page. A flagged item claims all of its bytes

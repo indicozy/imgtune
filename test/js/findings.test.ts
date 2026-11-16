@@ -330,6 +330,10 @@ describe("duplicates, polyfills, minify and vendors", () => {
     expect(found?.fix[0]).toBe("enable minification for app.js");
     expect(found?.estimate).toBe(true);
     expect(found?.savedBytes).toBeGreaterThan(0);
+    // The title gives the share as whitespace and comments of the source, a floor (val3 tldraw 1): not "smaller minified".
+    expect(found?.title).toMatch(/whitespace and comments are \d+% of it \(a floor, estimate\)/);
+    expect(found?.title).not.toMatch(/smaller minified/);
+    expect(found?.fix[1]).toMatch(/a floor: the share applied to the bytes the unused line leaves/);
   });
 
   it("does not report a small unminified file", async () => {

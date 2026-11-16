@@ -102,6 +102,7 @@ import { EstimateRegistry, hashOf, withEstimates, type EstimateStore } from "./e
 import { isFolder, projectRootFor, sourceRootOf, unreadSourceNote } from "./source-root.js";
 
 import { MAX_WIDTH, parseSrcset, type Candidate } from "./srcset-parse.js";
+import { isThemePair } from "./theme-pair.js";
 import { deriveSizes, type SizePoint } from "./sizes.js";
 import type { RawImage } from "./ssim.js";
 import type { Viewport } from "./types.js";
@@ -259,7 +260,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, rightCandidate, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal } from "./candidates.js";
+import { UNDERSIZED_RATIO, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, type PictureSource } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1220,11 +1221,17 @@ export interface ObservedImage {
   inPanel?: true;
   /** The element is shown by a :hover rule (a hover swap): it is not shown on load. Absent otherwise. */
   hover?: true;
+  /** The element is shown after an interaction (a tooltip, menu, dialog, popover, or a closed-state wrapper a component opens). */
+  revealed?: true;
   /**
    * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
    * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
    */
   theme?: true;
+  /** A hidden element's own and ancestors' class attributes (nearest first; a data-theme ancestor carries a marker): see isThemePair. */
+  themeClasses?: string[];
+  /** The <source> elements of the <picture> the image sits in (type, srcset and media), when it sits in one: see servedCandidatesOf. */
+  sources?: PictureSource[];
   /** Hidden at the snapshot and not re-read (past REVEAL_CAP): its reason is the snapshot's, unverified. */
   unstable?: "unknown";
 }
@@ -1293,6 +1300,8 @@ export interface ObservedVideo {
   inPanel?: true;
   /** The video is shown by a :hover rule (a hover swap), so it is not shown on load. */
   hover?: true;
+  /** The video is shown after an interaction (a tooltip, menu, dialog or popover), so it is not shown on load. */
+  revealed?: true;
   /** Hidden at the snapshot and not re-read (past REVEAL_CAP): its reason is the snapshot's, unverified. */
   unstable?: "unknown";
   locator: ObservedLocator;
@@ -1722,7 +1731,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           return false;
         }
       });
-      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean } | undefined => {
+      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined => {
         let displayNone = false;
         let opacityZero = false;
         let inPanel = false;
@@ -1759,7 +1768,11 @@ export async function readView(page: Page, light = false, withVideos = false, qu
                 : clipped
                   ? "clipped"
                   : undefined;
-        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img) };
+        // Revealed by an interaction (a hover, focus or click opens it): a tooltip, menu, dialog or popover, or a state wrapper that
+        // a component opens. Such an element is shown after the user acts, so it gets "load on demand", never "remove it" (radix-website 2).
+        // A [data-state] wrapper counts only when its state is a closed one (an open accordion or tab keeps its content shown).
+        const revealedByInteraction = img.closest('dialog, [role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state="closed"], [data-state="hidden"], [data-state="inactive"], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
+        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction };
       };
       // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
       const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
@@ -1787,6 +1800,30 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         }
         return undefined;
       };
+      // The class attributes of an element and its ancestors, for the colour-scheme pair check (theme-pair.ts runs on these in Node).
+      // Always the same layout (theme-pair.ts reads it by position): the element, its four nearest ancestors (blank past the top),
+      // then <html> and <body>, the only colour-scheme roots. A data-theme attribute is appended as a marker.
+      const classOf = (node: Element | null): string => (node === null ? "" : `${node.getAttribute("class") ?? ""}${node.hasAttribute("data-theme") ? " data-theme" : ""}`);
+      const themeClassesOf = (el: Element): string[] => {
+        const out: string[] = [];
+        let node: Element | null = el;
+        for (let depth = 0; depth <= 4; depth++) {
+          out.push(classOf(node));
+          node = node?.parentElement ?? null;
+        }
+        out.push(classOf(document.documentElement), classOf(document.body));
+        return out;
+      };
+      // The <source> children of the picture an image sits in (type and srcset), in order.
+      const pictureSourcesOf = (el: HTMLImageElement): { type: string; srcset: string; media: string }[] => {
+        const picture = el.closest("picture");
+        if (picture === null) return [];
+        return Array.from(picture.querySelectorAll(":scope > source"), (src) => ({
+          type: src.getAttribute("type") ?? "",
+          srcset: src.getAttribute("srcset") ?? "",
+          media: src.getAttribute("media") ?? "",
+        }));
+      };
       const images = Array.from(document.querySelectorAll("img"), (img, index) => {
         const rect = img.getBoundingClientRect();
         const hidden = light ? undefined : hiddenReasonOf(img, rect);
@@ -1799,6 +1836,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           renderedWidth: rect.width,
           renderedHeight: rect.height,
           srcset: img.getAttribute("srcset") ?? "",
+          ...(img.closest("picture") !== null ? { sources: pictureSourcesOf(img) } : {}),
           sizes: img.getAttribute("sizes") ?? undefined,
           classes: img.getAttribute("class") ?? "",
           nextImage: img.hasAttribute("data-nimg"),
@@ -1806,8 +1844,9 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           lazy: img.loading === "lazy",
           ...(img.getAttribute("fetchpriority") ? { fetchpriority: (img.getAttribute("fetchpriority") as string).toLowerCase() } : {}),
           ...(hidden !== undefined
-            ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}) }
+            ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}), ...(hidden.revealed ? { revealed: true as const } : {}) }
             : {}),
+          ...(hidden !== undefined ? { themeClasses: themeClassesOf(img) } : {}),
           layout: light ? undefined : layoutOf(img),
           ...(listGroup !== undefined ? { listGroup } : {}),
           locator: {
@@ -1845,7 +1884,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             // Hidden: the reason (see hiddenReasonOf). A hidden layer is measured only when its file was downloaded.
             hidden: hiddenInfo !== undefined,
             ...(hiddenInfo !== undefined
-              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}) }
+              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}), ...(hiddenInfo.revealed ? { revealed: true as const } : {}) }
               : {}),
             // Capped here as well: one character over the cap is enough for Node to skip the element.
             backgroundImage: (value.length > maxValue ? value.slice(0, maxValue + 1) : value).replace(/url\((["']?)data:[^)]*\)/g, 'url("data:")'),
@@ -1901,7 +1940,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             // A full read uses the same check as an image (hiddenReasonOf); a light read keeps the display and box check only.
             hidden: hiddenInfo !== undefined || (light && (cs.display === "none" || cs.visibility === "hidden" || rect.width === 0 || rect.height === 0)),
             ...(hiddenInfo !== undefined
-              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}) }
+              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}), ...(hiddenInfo.revealed ? { revealed: true as const } : {}) }
               : {}),
             locator: {
               testid: video.closest("[data-testid]")?.getAttribute("data-testid") ?? undefined,
@@ -1923,8 +1962,8 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         interface Candidate {
           el: Element;
           isVideo: boolean;
-          snap: { reason: HiddenReason; inPanel: boolean; hover: boolean };
-          apply: (info: { reason: HiddenReason; inPanel: boolean; hover: boolean } | undefined, unstable: boolean) => void;
+          snap: { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean };
+          apply: (info: { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined, unstable: boolean) => void;
         }
         const candidates: Candidate[] = [];
         // A copy the scan's scroll pass saw visible at some step is shown (see MARK_VISIBLE_SCRIPT in measure.ts).
@@ -1936,21 +1975,24 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             delete obj.hidden;
             delete obj.inPanel;
             delete obj.hover;
+            delete obj.revealed;
             return;
           }
           candidates.push({
             el: img,
             isVideo: false,
-            snap: { reason: obj.hidden, inPanel: obj.inPanel === true, hover: obj.hover === true },
+            snap: { reason: obj.hidden, inPanel: obj.inPanel === true, hover: obj.hover === true, revealed: obj.revealed === true },
             apply: (info, unstable) => {
               delete obj.hidden;
               delete obj.inPanel;
               delete obj.hover;
+              delete obj.revealed;
               if (unstable) (obj as { unstable?: "unknown" }).unstable = "unknown";
               if (info !== undefined) {
                 obj.hidden = info.reason;
                 if (info.inPanel) obj.inPanel = true;
                 if (info.hover) obj.hover = true;
+                if (info.revealed) obj.revealed = true;
               }
             },
           });
@@ -1962,23 +2004,26 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             delete obj.hiddenReason;
             delete obj.inPanel;
             delete obj.hover;
+            delete obj.revealed;
             obj.hidden = false;
             return;
           }
           candidates.push({
             el: video,
             isVideo: true,
-            snap: { reason: obj.hiddenReason, inPanel: obj.inPanel === true, hover: obj.hover === true },
+            snap: { reason: obj.hiddenReason, inPanel: obj.inPanel === true, hover: obj.hover === true, revealed: obj.revealed === true },
             apply: (info, unstable) => {
               delete obj.hiddenReason;
               delete obj.inPanel;
               delete obj.hover;
+              delete obj.revealed;
               obj.hidden = info !== undefined;
               if (unstable) obj.unstable = "unknown";
               if (info !== undefined) {
                 obj.hiddenReason = info.reason;
                 if (info.inPanel) obj.inPanel = true;
                 if (info.hover) obj.hover = true;
+                if (info.revealed) obj.revealed = true;
               }
             },
           });
@@ -2016,7 +2061,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         const second = checked.map((c) => hiddenReasonOf(c.el, c.el.getBoundingClientRect()));
         // Read 3: one pass, each candidate read after a scroll to it.
         // Read 3a: each candidate right after its own scroll (a display that a scroll shows is read at its own position).
-        const third: ({ reason: HiddenReason; inPanel: boolean; hover: boolean } | undefined)[] = [];
+        const third: ({ reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined)[] = [];
         for (const c of checked) {
           const box = c.el.getBoundingClientRect();
           window.scrollBy(box.left + box.width / 2 - window.innerWidth / 2, box.top + box.height / 2 - window.innerHeight / 2);
@@ -3254,6 +3299,8 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   // A theme image is shown in the dark colour scheme (see markThemeAtStep): hidden here in the light one, and not a never-shown
   // element, so it gets no "remove it" fix. Its light bytes are not a saving.
   if (img.theme === true) return skip("theme: shown in the dark colour scheme");
+  // A colour-scheme pair the emulated scheme cannot flip (a class switch, dark:hidden): the same rule, decided from the classes.
+  if (img.hidden !== undefined && isThemePair(img.themeClasses)) return skip("theme: a colour-scheme pair (dark: or light: classes)");
   // A hidden element is measured whatever its box: its file was downloaded, and that is what the page spends (see hidden).
   if (img.renderedWidth < MIN_RENDERED_PX && img.hidden === undefined) return skip("under 16 px");
   if (!img.currentSrc || img.currentSrc.startsWith("data:")) return skip("data URI");
@@ -3277,7 +3324,7 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   if (flatness !== undefined) instance.flatness = flatness;
   if (flatness?.flat === true) ctx.flatBuffers?.offer(img.currentSrc, response.buffer as Buffer, response.bytes);
 
-  const candidates = parseSrcset(img.srcset, ctx.pageUrl);
+  const candidates = servedCandidatesOf(img, ctx.pageUrl);
   if (candidates.length > 0) {
     const largest = Math.max(...candidates.map((c) => c.width));
     const need = neededWidth(img.renderedWidth, dpr, largest);
@@ -3898,7 +3945,7 @@ export function groupReports(instances: Instance[], viewportCount: number, frame
   for (const [key, members] of byKey) {
     const sizes = members[0].img.sizes;
     // Plain images with no srcset: a sizes proposal does nothing there, so the group is told the variant widths instead.
-    const plainGroup = members.every((m) => isPlainNoSrcset(m.kind, m.img.srcset, m.loader, framework));
+    const plainGroup = members.every((m) => isPlainNoSrcset(m.kind, m.img.srcset, m.loader, framework) && allSrcsetOf(m.img).trim() === "");
     const sources = members.map((m) => m.sourcePx).filter((w): w is number => w !== undefined);
     const srcsetWidths = plainGroup ? srcsetWidthsOf(members.map((m) => m.needed), sources.length > 0 ? Math.min(...sources) : undefined) : [];
     const points: SizePoint[] = members
@@ -5215,7 +5262,11 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
         for (const entry of analysedPages) {
           const added = jsFindings.get(entry.url);
           if (added === undefined) continue;
-          if (added.findings.length > 0) entry.analysed = { ...entry.analysed, resources: mergeResources(entry.analysed.resources ?? [], added.findings) };
+          if (added.findings.length > 0) {
+            // The page's own dev-server flag (see PageJsCss.devServer): a dev page keeps no build-only minify or compression saving.
+            const devServer = jsInputs.find((input) => input.pageUrl === entry.url)?.devServer === true;
+            entry.analysed = { ...entry.analysed, resources: mergeResources(entry.analysed.resources ?? [], added.findings, devServer) };
+          }
           if (added.notes.length > 0) entry.analysed = { ...entry.analysed, jsNotes: added.notes };
         }
       }

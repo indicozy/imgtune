@@ -15,6 +15,8 @@ import { completeFontFaces, fontFaceRulesOf, RESOURCE_BODY_MAX, type FontFaceRul
 import type { PageContextData } from "./capture.js";
 import { findingTier, LEAD_BYTES } from "./report.js";
 import { capClaimsPerFile } from "./claims.js";
+import { firstPartyTitle } from "./compression.js";
+import { DEV_SERVER_URL, devServerFindings } from "../js/findings.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceKind, ResourceRecord } from "./types.js";
 
 /** The kinds that are weak for their cost: a small saving is a lead, not a headline (the spec: svg minify, lottie, favicon). */
@@ -37,6 +39,36 @@ export function labelFinding(finding: ResourceFinding, pageUrl: string, late = f
     title: `${prefix}${finding.title}`,
     details: { ...finding.details, ...(thirdParty ? { thirdParty: true } : {}), ...(lead ? { lead: true } : {}), ...(lateFirst ? { late: true } : {}) },
   };
+}
+
+/**
+ * One saving per file where two resource lines claim the same bytes on different bases (val3 radix-website 7): an SVG's SVGO line
+ * and its compression line. A compression finding is a group (per host and type, or per vendor) summed over its files, so the
+ * file's own share is subtracted from the group and the other files' saving stays. A group left with nothing is dropped.
+ */
+export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[] {
+  const svgUrls = new Set(findings.filter((f) => f.kind === "svg").map((f) => f.url));
+  if (svgUrls.size === 0) return findings;
+  const out: ResourceFinding[] = [];
+  for (const f of findings) {
+    const perFile = f.kind === "compression" ? (f.details?.perFile as { url: string; bytes: number; brotli: number; saved: number }[] | undefined) : undefined;
+    if (perFile === undefined || !perFile.some((p) => svgUrls.has(p.url))) {
+      out.push(f);
+      continue;
+    }
+    const kept = perFile.filter((p) => !svgUrls.has(p.url));
+    if (kept.length === 0) continue;
+    const bytes = kept.reduce((sum, p) => sum + p.bytes, 0);
+    const brotli = kept.reduce((sum, p) => sum + p.brotli, 0);
+    const saved = kept.reduce((sum, p) => sum + p.saved, 0);
+    if (saved <= 0) continue;
+    const details = { ...f.details, perFile: kept, bytes, brotliBytes: brotli, files: kept.length, urls: kept.map((p) => p.url) };
+    const title = f.details?.host !== undefined
+      ? firstPartyTitle({ count: kept.length, contentType: String(f.details.contentType), host: String(f.details.host), bytes, brotli, saved })
+      : f.title;
+    out.push({ ...f, url: kept[0].url, bytes, savedBytes: saved, title, details });
+  }
+  return out;
 }
 
 /** The order of a page's findings: by tier (see findingTier), then by bytes saved, then by id. */
@@ -227,7 +259,9 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
     }
     // A finding about what a viewport shows (details.perViewport "all", e.g. an unused font face) is kept only when every
     // viewport reports it. Savings come first (first-party, then third-party, then leads), informational findings last.
-    const kept = [...byId.values()].filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
+    const devServer = views.some((v) => (v.resources ?? []).some((r) => DEV_SERVER_URL.test(r.url)));
+    const deduped = oneSavingPerFile([...byId.values()]);
+    const kept = (devServer ? devServerFindings(deduped) : deduped).filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
     // One claim per byte across the kinds on a file (see claims.ts), so the page's total never counts a file's bytes twice.
     return sortFindings(capClaimsPerFile(kept));
   }, run);

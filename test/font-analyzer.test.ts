@@ -238,6 +238,9 @@ describe("font analyzer: findings", () => {
     const family = out.find((f) => f.title.includes("could be one variable font"));
     expect(family).toBeDefined();
     expect(family!.savedBytes).toBe(0);
+    // The row is the family, not one of its files (val3 excalidraw 3): its url names the family, and its bytes are the sum.
+    expect(family!.url).toContain("#font-family=");
+    expect(family!.url).not.toMatch(/\.woff2?$/);
     expect(family!.title).toContain("3 static faces in 3 files");
     expect(family!.title).toContain("weights 300–700");
   });

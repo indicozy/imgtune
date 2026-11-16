@@ -53,8 +53,8 @@ export function isRunLevel(finding: ResourceFinding): boolean {
 
 /**
  * The key of a resource finding: its kind and URL, with the id suffix when the URL has several findings. Two kinds have no URL
- * identity. An aggregate over several files (a font family, id `font:<hash>-family`) has the URL of its first file, which is also
- * that file's own finding's URL: it is keyed by its id. A run-level finding (see isRunLevel) is keyed by its module identity (the
+ * identity. An aggregate over several files (a font family, id `font:<hash>-family`) has the origin of its files with the family as
+ * the fragment (font.ts), which is no file's URL: it is keyed by its id. A run-level finding (see isRunLevel) is keyed by its module identity (the
  * id hashes it) and its route type, not by the chunk file it came from: a rebuilt chunk has another URL and the same module.
  */
 export function resourceKeyOf(finding: ResourceFinding): string {

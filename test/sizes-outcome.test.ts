@@ -119,6 +119,20 @@ describe("applySizesOutcome", () => {
     expect(r.fix.noSaving).toBeUndefined();
     expect(r.fix.bytes.sizes).toBe(bytesOfWidth(1200) - bytesOfWidth(780));
     expect(r.fix.bytes.saved).toBe(r.fix.bytes.sizes);
+
+    // A record with a resize saving too (a plain image's estimate, see images.ts): the total keeps it beside the sizes part (val3 review 10).
+    const withResize = record({
+      current: "100vw",
+      proposed: "33vw",
+      widths: [390, 780, 1170, 1200, 2000],
+      servedWidth: 1200,
+      servedBytes: bytesOfWidth(1200),
+      viewports: [{ name: "desktop", dpr: 1, rendered: 475 }],
+    });
+    withResize.fix.bytes = { ...withResize.fix.bytes, resize: 700 };
+    await applySizesOutcome([withResize], new Map([["desktop", 1440]]), 1, bytesOf);
+    expect(withResize.fix.bytes.saved).toBe((withResize.fix.bytes.sizes ?? 0) + 700 + (withResize.fix.bytes.quality ?? 0));
+    expect(withResize.fix.bytes.resize).toBe(700);
   });
 
   it("does not count growth on an undersized image as a bytes rise (it is a sharpness fix)", async () => {

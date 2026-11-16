@@ -448,6 +448,10 @@ describe("preloadFindings: a preload that nothing uses", () => {
     const [f] = preloadFindings(input([], [unused, used]));
     expect(f.details).toMatchObject({ check: "media-preload", viewports: ["mobile"] });
     expect(f.fix[0]).toBe('preload only at (min-width: 1280px): add media="(min-width: 1280px)" to the link');
+    // Used at 1 of 2 views: the preload costs its bytes everywhere and saves them at the one unused view, so the saving is half per view.
+    expect(f.savedBytes).toBe(f.bytes / 2);
+    // The title states the averaged saving, not the full size (val3 review 10).
+    expect(f.title).toMatch(/\(font, [\d.]+ KB\/view saved on average over 2 views \([\d.]+ KB loaded\), mobile\)/);
   });
 
   it("does not judge a view where the link's media does not match, nor a view with no fetch or no page context", () => {

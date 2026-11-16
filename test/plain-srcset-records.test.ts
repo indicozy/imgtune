@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildImageRecords } from "../src/images.js";
+import { allSrcsetOf, servedCandidatesOf } from "../src/candidates.js";
 import type { Instance, ObservedImage } from "../src/remote.js";
 import type { Viewport } from "../src/types.js";
 
@@ -65,7 +66,7 @@ const build = (src: string, nextjs = false) => {
 
 describe("buildImageRecords: a plain image with no srcset", () => {
   it("gets the variant widths the viewports need, and books the whole saving as resize", () => {
-    const record = build("https://cdn.example.net/hero.jpg");
+    const record = build("https://example.test/hero.jpg");
     // Needs 176, 264, 190, 380 device px: rounded up to 10, then merged to three widths (190, 270, 380).
     expect(record.fix.srcset?.widths).toEqual([190, 270, 380]);
     expect(record.fix.srcset?.largest).toBe(380);
@@ -78,23 +79,26 @@ describe("buildImageRecords: a plain image with no srcset", () => {
   });
 
   it("keeps the existing advice on a page with Next.js detected", () => {
-    const record = build("https://cdn.example.net/hero.jpg", true);
+    const record = build("https://example.test/hero.jpg", true);
     expect(record.fix.srcset).toBeUndefined();
-    expect(record.fix.bytes.resize).toBeUndefined();
+    // The saving is a resize to the need (the framework builds the file); it is not a quality or format change (val3 bugs 6b, 7).
+    expect(record.fix.bytes.resize).toBe(record.fix.bytes.saved);
+    expect(record.fix.bytes.quality).toBe(0);
   });
 
   it("keeps a named adapter's advice: the loader there can resize by URL", () => {
     const record = build("https://res.cloudinary.com/demo/image/upload/v1/hero.jpg");
     expect(record.locator.loader).toBe("cloudinary");
     expect(record.fix.srcset).toBeUndefined();
-    expect(record.fix.bytes.resize).toBeUndefined();
+    // A named adapter resizes by its own URL rule, so it is not the host's fix (the vendor rule covers unknown hosts only).
+    expect(record.fix.vendor).toBeUndefined();
   });
 });
 
 describe("buildImageRecords: a plain file smaller than the layout needs (a 96 px avatar)", () => {
   // The file is 96 px. The desktop renders it at 64 CSS px (DPR 1); the phones render 56 CSS px at DPR 2 and DPR 3, so they want
   // 112 and 168 device px, more than the file has. The scan caps the need at the file's width (remote.ts baseline).
-  const AVATAR = "https://cdn.example.net/avatar.jpg";
+  const AVATAR = "https://example.test/avatar.jpg";
   // The served file is an original (no transform mark), so its width is the source's: 96 px (remote.ts plainSourceWidth).
   const avatar = (viewport: Viewport, renderedWidth: number, est: number): Instance => {
     const wanted = Math.ceil(renderedWidth * viewport.dpr);
@@ -123,6 +127,125 @@ describe("buildImageRecords: a plain file smaller than the layout needs (a 96 px
 
   it("says the source is smaller than the display: the wanted width, the DPR, and the file's width", () => {
     expect(record.fix.srcset).toMatchObject({ widths: [70, 96], largest: 96, source: 96, served: 96, display: 168, displayDpr: 3 });
+  });
+});
+
+
+describe("buildImageRecords: a single-src image never gets a sizes proposal alone (val3 bug 1)", () => {
+  const svgRecord = (refKind: Instance["kind"]) => {
+    const src = "https://cdn.example.net/icon.svg";
+    const instances = [plain(PHONE_A, 29, src, 0), plain(PHONE_B, 29, src, 0), plain(DESK_1X, 29, src, 0), plain(DESK, 29, src, 0)].map(
+      (inst) => ({ ...inst, format: "svg", kind: inst.viewport.name === "phone-a" ? refKind : inst.kind, exact: 0, est: 0, estAggressive: 0 }) as Instance,
+    );
+    const observations = [PHONE_A, PHONE_B, DESK_1X, DESK].map((viewport) => ({ viewport, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    return buildImageRecords({
+      pageUrl: PAGE,
+      observations: observations as never[],
+      instances,
+      refName: "phone-a",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    })[0];
+  };
+
+  it("an SVG with one src gets neither a sizes proposal nor a srcset, even when the reference viewport is a skipped copy", () => {
+    const record = svgRecord("skipped");
+    expect(record.fix.sizes).toBeUndefined();
+    expect(record.fix.srcset).toBeUndefined();
+    expect(record.fix.bytes.sizes ?? 0).toBe(0);
+  });
+
+  it("a raster single-src image with no saving gets no sizes proposal either", () => {
+    const src = "https://cdn.example.net/photo.jpg";
+    const { instances, observations } = viewportsOf(src);
+    const record = buildImageRecords({
+      pageUrl: PAGE,
+      observations: observations as never[],
+      instances: instances.map((i) => ({ ...i, est: 0, estAggressive: 0 }) as Instance),
+      refName: "phone-a",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    })[0];
+    expect(record.fix.sizes).toBeUndefined();
+  });
+});
+
+describe("buildImageRecords: a third-party image with no width parameter is the host's fix (val3 bug 5)", () => {
+  it("names the host and keeps the saving counted: no srcset, sizes, width or format is the repo's to apply", () => {
+    const record = build("https://cdn.vendor.example/hero.jpg");
+    expect(record.fix.vendor?.host).toBe("cdn.vendor.example");
+    expect(record.fix.vendor?.saved ?? 0).toBeGreaterThan(0);
+    expect(record.fix.srcset).toBeUndefined();
+    expect(record.fix.sizes).toBeUndefined();
+    expect(record.fix.width).toBeUndefined();
+    expect(record.fix.format).toBeUndefined();
+    expect(record.fix.quality).toBeUndefined();
+    // The saving is counted as it was before the vendor rule (the bytes are real, the owner can fix them at the host).
+    expect(record.fix.bytes.saved).toBe(record.fix.vendor?.saved);
+    expect(record.fix.bytes.saved).toBeGreaterThan(0);
+  });
+
+  it("keeps the advice for a third-party host whose URL names a width (the loader can resize it)", () => {
+    const record = build("https://cdn.vendor.example/hero.jpg?w=640");
+    expect(record.fix.vendor).toBeUndefined();
+    expect(record.fix.bytes.saved).toBeGreaterThan(0);
+  });
+});
+
+describe("buildImageRecords: a <picture> whose sources carry candidates is not a no-srcset image (val3 shadcn-svelte 2)", () => {
+  const SRC = (w: number) => `https://example.test/hero-${w}.avif`;
+  const SOURCES = [{ type: "image/avif", srcset: `${SRC(1050)} 1050w, ${SRC(1280)} 1280w, ${SRC(2560)} 2560w` }];
+  const pictureRecord = () => {
+    const served = SRC(1280);
+    const views: [Viewport, number][] = [[PHONE_A, 262], [PHONE_B, 602], [DESK_1X, 190], [DESK, 700]];
+    const instances = views.map(([viewport, rendered]) => {
+      const inst = plain(viewport, rendered, served, 0);
+      return { ...inst, pixelWidth: 1280, exact: 0, est: 0, estAggressive: 0, img: { ...inst.img, sources: SOURCES, srcset: "" } } as unknown as Instance;
+    });
+    const observations = [PHONE_A, PHONE_B, DESK_1X, DESK].map((viewport) => ({ viewport, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    return buildImageRecords({
+      pageUrl: PAGE,
+      observations: observations as never[],
+      instances,
+      refName: "phone-a",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    })[0];
+  };
+
+  it("gives no 'no srcset today' variant advice when the picture's source already holds a srcset", () => {
+    const record = pictureRecord();
+    expect(record.fix.srcset).toBeUndefined();
+    expect(record.fix.vendor).toBeUndefined();
+  });
+
+  it("the candidates the browser chooses from include the 2560 source, so a proposal is checked against it", () => {
+    expect(servedCandidatesOf({ currentSrc: SRC(1280), srcset: "", sources: SOURCES }, PAGE).map((c) => c.width)).toEqual([1050, 1280, 2560]);
+    expect(allSrcsetOf({ srcset: "", sources: SOURCES })).toContain("2560w");
+  });
+});
+
+describe("a third-party image with no saving gets no hint (val3 review 5)", () => {
+  it("a vendor image whose saving is zero has no vendor marker and no hint (a badge, a pixel, a correctly sized avatar)", async () => {
+    const { hasFix } = await import("../src/images.js");
+    const src = "https://img.shields.example/badge.svg";
+    const { instances, observations } = viewportsOf(src);
+    const record = buildImageRecords({
+      pageUrl: PAGE,
+      observations: observations as never[],
+      instances: instances.map((i) => ({ ...i, est: 0, estAggressive: 0 }) as Instance),
+      refName: "phone-a",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    })[0];
+    expect(record.fix.vendor).toBeUndefined();
+    expect(record.fix.srcset).toBeUndefined();
+    expect(record.fix.sizes).toBeUndefined();
+    expect(hasFix(record)).toBe(false);
   });
 });
 

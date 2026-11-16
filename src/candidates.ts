@@ -3,7 +3,7 @@
 // can be checked against every measured viewport before it is printed as a saving.
 
 import { sizesBranchAt } from "./sizes.js";
-import type { Candidate } from "./srcset-parse.js";
+import { parseSrcset, type Candidate } from "./srcset-parse.js";
 
 /** A srcset candidate that is this far below the need (and below the largest) is an undersized file. */
 export const UNDERSIZED_RATIO = 0.9;
@@ -225,4 +225,54 @@ export function undersizedProposal(
     }
   }
   return undefined;
+}
+
+/** A <picture>'s <source> element as the observer reads it: its media type and srcset. */
+export interface PictureSource {
+  type: string;
+  srcset: string;
+  /** The source's media condition (art direction: a different image per viewport), empty when it has none. */
+  media?: string;
+}
+
+/**
+ * The srcset candidates the browser chooses from for the file it serves. A <picture> hands the choice to a <source> (an AVIF
+ * source beside a JPEG <img>): the candidates of the first source whose srcset holds the served file, else the img's own srcset.
+ * The sharpness estimate reads the file the browser would get at a wider width, so it must come from the same source, not the
+ * JPEG fallback (a JPEG and an AVIF of one width differ by a third or more in bytes).
+ */
+export function servedCandidatesOf(img: { currentSrc: string; srcset: string; sources?: PictureSource[] }, pageUrl: string): Candidate[] {
+  return parseSrcset(servedSrcsetOf(img, pageUrl), pageUrl);
+}
+
+/**
+ * The srcset text the browser chooses from for the served file (see servedCandidatesOf): the <source> that holds the served file,
+ * else the img's own srcset (the fallback the browser served). Empty when that has no candidates.
+ */
+export function servedSrcsetOf(img: { currentSrc: string; srcset: string; sources?: PictureSource[] }, pageUrl: string): string {
+  const sources = (img.sources ?? []).filter((s) => s.srcset.trim() !== "");
+  const served = img.currentSrc;
+  if (served !== "") {
+    const holding = sources.find((source) => parseSrcset(source.srcset, pageUrl).some((c) => c.url === served));
+    if (holding !== undefined) return holding.srcset;
+  }
+  // The served file is in no source: it is the <img>'s own fallback, and its candidates are the img's own (no other source's).
+  return img.srcset;
+}
+
+/**
+ * Every candidate the browser could choose from for this image: its own srcset and the srcset of each <source> of its picture,
+ * joined into one srcset text. A width check over these never misses a larger source the picture offers.
+ */
+export function allSrcsetOf(img: { srcset: string; sources?: PictureSource[] }): string {
+  return [img.srcset, ...(img.sources ?? []).map((s) => s.srcset)].filter((t) => t.trim() !== "").join(", ");
+}
+
+/**
+ * The candidates a size proposal is checked against: the img's own srcset and the sources WITHOUT a media condition. An
+ * art-directed source (`<source media>`) shows a different picture at its viewports, so its candidates are not the same image's
+ * widths and do not judge a sizes value (val3 review 8).
+ */
+export function sizeCheckSrcsetOf(img: { srcset: string; sources?: PictureSource[] }): string {
+  return [img.srcset, ...(img.sources ?? []).filter((s) => (s.media ?? "").trim() === "").map((s) => s.srcset)].filter((t) => t.trim() !== "").join(", ");
 }

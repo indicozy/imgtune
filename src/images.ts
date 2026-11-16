@@ -14,9 +14,10 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
+import { isFirstParty } from "./third-party.js";
 import type { HiddenReason, Instance, ObservedImage, ViewportObservation } from "./remote.js";
 import { animatedTarget } from "./media-model.js";
 import type { AnimatedFix } from "./video-analysis.js";
@@ -187,6 +188,12 @@ export interface ImageFix {
   };
   format?: string;
   /**
+   * An image on another site whose URL has no width parameter (`tunable.width` false, see vendorHostOf): the host serves its
+   * variants and format, so no srcset, sizes, width or format line is the repo's to apply. Its saving stays counted in the
+   * totals, as it was before (the owner can fix it at the host). `saved` is the same saving, kept here for the host line.
+   */
+  vendor?: { host: string; saved: number };
+  /**
    * Two numbers, never netted: bytes the fix saves per page view, and sharpness bytes it adds on undersized images. The
    * saving is split: `sizes` is the measured saving of the smaller srcset candidate (exact), `resize` the saving of a
    * smaller file at the same format for a plain image with no srcset (est.), and `quality` the estimated quality and
@@ -240,6 +247,8 @@ export interface HiddenFix {
   inPanel: boolean;
   /** The element is shown by a :hover rule (a hover swap) at a hidden viewport. */
   hover?: true;
+  /** The element is shown after an interaction (a tooltip, menu, dialog, popover or a closed-state wrapper a component opens). */
+  revealed?: true;
   /** A hidden viewport was not re-read (past REVEAL_CAP), so the reason is the snapshot's and unverified. */
   unstable?: "unknown";
   /** The viewports where it is not shown on load. */
@@ -272,6 +281,7 @@ export interface HiddenEntry {
   hidden?: HiddenReason;
   inPanel: boolean;
   hover: boolean;
+  revealed?: boolean;
   /** The element has loading="lazy" (absent for a background layer). */
   lazy?: boolean;
   /** The reading was not re-read (see HiddenFix.unstable). */
@@ -285,17 +295,19 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   const reasons = [...new Set(hidden.map((e) => e.hidden).filter((r): r is HiddenReason => r !== undefined))];
   const inPanel = hidden.some((e) => e.inPanel);
   const hover = hidden.some((e) => e.hover);
+  const revealed = hidden.some((e) => e.revealed === true);
   const unstable = hidden.some((e) => e.unstable === true);
   const shownIn = entries.filter((e) => e.hidden === undefined).map((e) => e.viewport.name);
   const alreadyLazy = hidden.some((e) => e.lazy === true);
   const onlyClipped = reasons.every((r) => r === "clipped");
   // A responsive twin: shown on load somewhere, and hidden by a rule that is not a carousel's clipping.
   const action: HiddenAction =
-    shownIn.length > 0 && !onlyClipped ? "responsive" : reasons.includes("clipped") || inPanel || hover ? "lazy" : "never-shown-on-load";
+    shownIn.length > 0 && !onlyClipped ? "responsive" : reasons.includes("clipped") || inPanel || hover || revealed ? "lazy" : "never-shown-on-load";
   return {
     reasons,
     inPanel,
     ...(hover ? { hover: true as const } : {}),
+    ...(revealed ? { revealed: true as const } : {}),
     ...(unstable ? { unstable: "unknown" as const } : {}),
     viewports: hidden.map((e) => e.viewport.name),
     of: viewportCount,
@@ -319,6 +331,7 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
       hidden: m.kind === "hidden" ? m.img.hidden : undefined,
       inPanel: m.img.inPanel === true,
       hover: m.img.hover === true,
+      revealed: m.img.revealed === true,
       lazy: m.img.lazy === true,
       unstable: m.img.unstable === "unknown",
     })),
@@ -488,9 +501,10 @@ function tunableOf(member: Instance, pageUrl: string, loader: string): { width: 
 /** The sizes value of one element, per media branch, from its measured points and their layout chains. */
 /** The measured viewports of a group as the proposal check reads them. */
 function measuredPoints(members: Instance[]): ProposalPoint[] {
+  // The check covers the img's own srcset and the plain (non-art-directed) sources: sizeCheckSrcsetOf.
   return members
     .filter((m) => m.renderedWidth >= 1 && m.kind !== "hidden")
-    .map((m) => ({ viewport: m.viewport.name, viewportWidth: m.viewport.width, dpr: m.viewport.dpr, renderedWidth: m.renderedWidth, srcset: m.img.srcset }));
+    .map((m) => ({ viewport: m.viewport.name, viewportWidth: m.viewport.width, dpr: m.viewport.dpr, renderedWidth: m.renderedWidth, srcset: sizeCheckSrcsetOf(m.img) }));
 }
 
 function sizesOf(measured: { viewportWidth: number; renderedWidth: number; chain?: LayoutNode[] }[]): SizesResult | undefined {
@@ -504,7 +518,26 @@ function sizesOf(measured: { viewportWidth: number; renderedWidth: number; chain
 
 /** An image record that has something to fix: bytes saved, or a sizes value that differs from the current one. */
 export function hasFix(record: ImageRecord): boolean {
-  return record.fix.bytes.saved > 0 || (record.fix.sizes !== undefined && record.fix.sizes.value !== record.current.sizes);
+  // A vendor image has a fix (the host's), though no saving of ours.
+  return record.fix.vendor !== undefined || record.fix.bytes.saved > 0 || (record.fix.sizes !== undefined && record.fix.sizes.value !== record.current.sizes);
+}
+
+/**
+ * The host of an image on another site whose URL names no width (`tunable.width` false, see tunableOf), or undefined. The
+ * repo cannot make its variants: the fix is the host's. A same-site host (a first-party CDN the repo can configure) and a
+ * known adapter with its own width parameters are left alone.
+ */
+export function vendorHostOf(member: Instance, pageUrl: string, loader: string): string | undefined {
+  // Only a host no adapter knows (cdn:<host>, generic, unknown): a named adapter (cloudinary, next-default, ...) resizes by its own URL rule.
+  const unknownHost = loader === "generic" || loader === "unknown" || loader.startsWith("cdn:");
+  if (!unknownHost || tunableOf(member, pageUrl, loader).width) return undefined;
+  const url = member.img.currentSrc;
+  if (!url || url.startsWith("data:") || isFirstParty(pageUrl, url)) return undefined;
+  try {
+    return new URL(url).host;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -622,16 +655,25 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const savedSizesEff = keepSizes ? savedSizes : 0;
     // A plain image with no srcset: the sizes attribute does nothing without one, so no sizes proposal; its saving is the
     // resize (est.), not a re-encode.
-    const plainNoSrcset = isPlainNoSrcset(member.kind, member.img.srcset, locator.loader, input.nextjs === true);
+    // The gate reads every measured viewport: the reference viewport can be a skipped copy of the same element (an SVG icon under
+    // 16 px there). An SVG is a vector file, so its bytes are never a resize into variant files.
+    const plainNoSrcset =
+      isPlainNoSrcset(members.some((m) => m.kind === "plain") ? "plain" : member.kind, member.img.srcset, locator.loader, input.nextjs === true) &&
+      member.format !== "svg" &&
+      // A <picture> whose sources carry candidates is not a no-srcset image: the advice would say "no srcset" of a picture that has one.
+      !members.some((m) => allSrcsetOf(m.img).trim() !== "");
     const served = member.format;
     const animatedMember = members.find((m) => m.animated !== undefined);
     const lossless = losslessServed(served, animatedMember !== undefined);
+    // A plain image with no right candidate has only a same-format resize estimate: its saving is booked as a resize (below), and the
+    // AVIF proposal for a lossless file stays the advice it always was. The saving is never booked as the format change (val3 bugs 6b, 7).
+    const resizeOnly = member.kind === "plain" && member.right === undefined;
     const best = lossless ? (saved > 0 ? "avif" : served) : served;
 
     // A hidden fix first: an element never shown on load gets no animated encode either (its bytes are not a saving).
     const hiddenFix = hiddenFixOf(members, viewportCount);
     const fix: ImageFix = {
-      bytes: plainNoSrcset
+      bytes: plainNoSrcset || resizeOnly
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }
         : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
@@ -669,7 +711,9 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         };
         notes.push(`srcset: no srcset today; variants at ${widths.join("w, ")}w (the saving is a resize)`);
       }
-    } else if (keepSizes && !plainNoSrcset) {
+    } else if (keepSizes && allSrcsetOf(member.img).trim() !== "") {
+      // A sizes proposal needs a srcset to act on: without one the browser ignores sizes, so the proposal is never offered (a
+      // no-srcset image gets the variant advice above, or nothing).
       fix.sizes = { value: sizes.value, basis: sizes.basis, rung, branches: sizes.branches };
       const sized = sizes.branches.map((b) => b.basis);
       const formulas = sized.filter((b) => b === "layout-formula").length;
@@ -740,6 +784,19 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       delete record.fix.vector;
       if (hiddenFix.shownIn.length === 0) delete record.fix.sizes;
     }
+    const vendorHost = hiddenFix === undefined ? vendorHostOf(member, pageUrl, locator.loader) : undefined;
+    if (vendorHost !== undefined) {
+      // Only the advice the repo cannot apply is dropped. The saving stays counted (the bytes are real; the owner can fix them at the
+      // host). An image with no saving at all (a badge, a pixel, a correctly sized avatar) has no fix to name, so it gets no hint.
+      const saved = record.fix.bytes.saved;
+      if (saved > 0) record.fix.vendor = { host: vendorHost, saved };
+      delete record.fix.srcset;
+      delete record.fix.sizes;
+      delete record.fix.width;
+      delete record.fix.format;
+      own.clear();
+      if (saved > 0) record.evidence.notes.push(`third-party image on ${vendorHost} with no width parameter: the host serves the variants (saving counted, fix at the host)`);
+    }
     targets.set(record, own);
     records.push(record);
   }
@@ -762,7 +819,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     for (const [format, target] of entry.max) perFormat[format] = target;
     for (const record of entry.records) {
       // An image never shown has no quality claim: its file is not on screen at any viewport.
-      if (record.current.quality === undefined || record.hidden?.shownIn.length === 0) continue;
+      if (record.current.quality === undefined || record.hidden?.shownIn.length === 0 || record.fix.vendor !== undefined) continue;
       record.fix.quality = {
         perFormat,
         groupRule: "max-of-targets",

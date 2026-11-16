@@ -194,7 +194,9 @@ describe("buildImageRecords and the hints of a hidden image", () => {
     expect(fix?.action).toBe("lazy");
     expect(fix?.alreadyLazy).toBe(true);
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
-    expect(text).toMatch(/already lazy \(loading="lazy"\) and still loaded/);
+    // A slide clipped sideways: lazy does not defer it inside the vertical band, so the fix is to render the slides on demand (val3 item 3).
+    expect(text).toMatch(/already loading="lazy" and still loaded: a slide clipped sideways/);
+    expect(text).toMatch(/Render the off-screen slides on demand/);
     expect(text).not.toMatch(/add loading="lazy"/);
     const plain = hiddenFixCore(entries.map((e) => ({ ...e, lazy: false })), 2);
     expect(plain?.alreadyLazy).toBeUndefined();
@@ -222,6 +224,8 @@ describe("buildImageRecords and the hints of a hidden image", () => {
     const [hint] = hintsOf({ url: "https://example.test/", images: [record] } as never);
     expect(hint.hidden?.action).toBe("never-shown-on-load");
     expect(hint.bytes.saved).toBe(0);
+    // The loaded-but-not-shown bytes are in the JSON too, apart from the saving (val3 item 3: text and JSON agree).
+    expect(hint.bytes.notShown).toBe(10_000);
     expect(hint.sizes.proposed).toBeUndefined();
   });
 });
@@ -385,3 +389,77 @@ describe("scan of loaded-but-not-shown images", () => {
     expect(named(result.images, "opaImg")?.fix.quality).toBeUndefined();
   }, 180_000);
 });
+
+describe("hiddenLines: a lazy hint says what lazy can and cannot defer (val3 item 3)", () => {
+  it("names the component that fetches the file before the img exists (Radix Avatar) as a limit, for a non-carousel element", () => {
+    const entries = [
+      { viewport: { name: "mobile", width: 390 }, bytes: 20_000, hidden: "display" as const, inPanel: true, hover: false, lazy: true },
+      { viewport: { name: "desktop", width: 1280 }, bytes: 20_000, hidden: "display" as const, inPanel: true, hover: false, lazy: true },
+    ];
+    const fix = hiddenFixCore(entries, 2);
+    expect(fix?.action).toBe("lazy");
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/Radix Avatar's new Image\(\)/);
+    expect(text).not.toMatch(/add loading="lazy"/);
+  });
+
+  it("gives a not-yet-lazy sideways slide the caveat that lazy works only outside the vertical band", () => {
+    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false }];
+    const fix = hiddenFixCore(entries, 1);
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/add loading="lazy" only if the slide is outside the vertical lazy band/);
+    expect(text).toMatch(/render the off-screen slides on demand/);
+  });
+});
+
+describe("revealed by an interaction is load-on-demand, never remove, and apart from a hover swap (val3 radix-website 2, review 6)", () => {
+  it("a hidden element revealed by an interaction (a tooltip, menu, dialog or closed wrapper) gets the lazy action and the on-interaction wording", () => {
+    const entries = [
+      { viewport: { name: "mobile", width: 390 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: false, revealed: true, lazy: false },
+      { viewport: { name: "desktop", width: 1280 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: false, revealed: true, lazy: false },
+    ];
+    const fix = hiddenFixCore(entries, 2);
+    expect(fix?.action).toBe("lazy");
+    expect(fix?.revealed).toBe(true);
+    expect(fix?.hover).toBeUndefined();
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/shown on interaction \("mobile", "desktop"\): load it on demand/);
+    expect(text).not.toMatch(/a hover swap/);
+    expect(text).not.toMatch(/remove it/);
+  });
+
+  it("a real hover swap keeps its own wording", () => {
+    const entries = [{ viewport: { name: "desktop", width: 1280 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: true, lazy: false }];
+    const fix = hiddenFixCore(entries, 1);
+    expect(fix?.action).toBe("lazy");
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/a hover swap/);
+    expect(text).not.toMatch(/shown on interaction/);
+  });
+
+  it("a carousel slide clipped sideways inside an open accordion is not revealed: it keeps the sideways text", () => {
+    // The observer sets `revealed` only for a closed-state wrapper, so an open accordion's carousel carries no revealed flag.
+    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false }];
+    const fix = hiddenFixCore(entries, 1);
+    expect(fix?.revealed).toBeUndefined();
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/add loading="lazy" only if the slide is outside the vertical lazy band/);
+    expect(text).not.toMatch(/shown on interaction/);
+  });
+});
+
+describe("an animated hidden image keeps its notShown bytes in the JSON (val3 review 10)", () => {
+  it("the animated branch of hintsOf keeps bytes.notShown next to its encode saving", () => {
+    const record = {
+      id: "anim1", page: "https://example.test/", locator: { component: [], selector: "img#gif", classes: "", loader: "plain-img" },
+      tunable: { width: true, quality: true }, current: { src: "https://example.test/a.gif", srcsetCandidates: [], quality: 75 },
+      lazy: false, lcpViewports: [], perViewport: [], fix: { bytes: { saved: 0, addedForSharpness: 0 }, animated: { info: { format: "gif", frames: 3, durationMs: 1000, loop: 0 }, context: "img", perViewBytes: 50_000 } },
+      hidden: { reasons: ["clipped"], inPanel: false, viewports: ["mobile"], shownIn: [], of: 1, widths: { mobile: 390 }, action: "lazy", perViewBytes: 12_000 },
+      evidence: { rung: "measured-page", notes: [] },
+    };
+    const [hint] = hintsOf({ url: "https://example.test/", images: [record] } as never);
+    expect(hint.animated).toBeDefined();
+    expect(hint.bytes.notShown).toBe(12_000);
+  });
+});
+

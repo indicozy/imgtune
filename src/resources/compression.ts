@@ -96,6 +96,11 @@ interface Member {
   vendor?: string;
 }
 
+/** The title of a first-party compression group (also re-rendered when a file leaves the group). */
+export function firstPartyTitle(g: { count: number; contentType: string; host: string; bytes: number; brotli: number; saved: number }): string {
+  return `${g.count} ${g.contentType} file(s) from ${g.host} sent uncompressed: ${kb(g.bytes)}, brotli would send ${kb(g.brotli)} (saves ~${kb(g.saved)})`;
+}
+
 export const analyzer: ResourceAnalyzer = {
   kind: "compression",
   wants: wantsRecord,
@@ -162,7 +167,7 @@ export const analyzer: ResourceAnalyzer = {
           bytes,
           savedBytes: saved,
           estimate,
-          title: `${list.length} ${contentType} file(s) from ${host} sent uncompressed: ${kb(bytes)}, brotli would send ${kb(brotli)} (saves ~${kb(saved)})`,
+          title: firstPartyTitle({ count: list.length, contentType, host, bytes, brotli, saved }),
           fix: [
             `enable brotli (or gzip) for ${contentType} responses from ${host} at the server or CDN (nginx: \`brotli on; brotli_types ${contentType};\` or \`gzip on; gzip_types ${contentType};\`)`,
             `expected: ${kb(brotli)} per view for these files (brotli 11), from ${kb(bytes)}`,
@@ -174,6 +179,8 @@ export const analyzer: ResourceAnalyzer = {
             bytes,
             brotliBytes: brotli,
             urls: largest.slice(0, MAX_URLS).map((m) => m.url),
+            // Each file's own figures, so a finding can drop one file's share from the group (see oneSavingPerFile in phase.ts).
+            perFile: list.map((m) => ({ url: m.url, bytes: m.bytes, brotli: m.brotli, saved: m.saved })),
           },
         });
       }
