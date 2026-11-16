@@ -86,7 +86,7 @@ import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
-import { compareByRank, resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
+import { compareByRank, isOncePerSite, resourceLinesOf, resourceTotalsLine, savingOf } from "./resources/report.js";
 import { sortFindings } from "./resources/phase.js";
 import { startCoverage, stopCoverage, type CoverageRead } from "./js/capture.js";
 import { pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
@@ -5565,10 +5565,13 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
   const resourceRows = results.filter((r) => r.status === "ok").flatMap((r) => r.resources ?? []);
   const resourceTotals = resourceTotalsLine(resourceRows);
   if (resourceTotals !== undefined) {
-    lines.push("", mdText(resourceTotals));
+    // Written by imgtune (no page text in it): not escaped, or the colon and tilde show as entities.
+    lines.push("", resourceTotals);
     const largest = [...resourceRows].sort(compareByRank).slice(0, RESOURCE_MARKDOWN_ROWS);
     for (const finding of largest) {
-      const saved = finding.savedBytes > 0 ? ` saves ${kbNumber(finding.savedBytes)} KB${finding.estimate ? APPROX_MARK : ""}` : "";
+      // A favicon's saving is per first visit (see resources/report.ts), not a number of KB like the per-view ones.
+      const saving = isOncePerSite(finding) ? savingOf(finding) : `saves ${kbNumber(finding.savedBytes)} KB`;
+      const saved = finding.savedBytes > 0 ? ` ${saving}${finding.estimate ? APPROX_MARK : ""}` : "";
       lines.push(`- ${mdCode(`${finding.kind}: ${safeText(finding.title)}`)}${saved}`);
     }
   }

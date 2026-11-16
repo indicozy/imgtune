@@ -212,6 +212,7 @@
 - The predicted saving of a plain image's variant is taken at the variant width the hint serves (the need rounded up to a 10 px step, capped at the file's width), not at the exact need. Before, the six avatars of the starlight run were predicted 22.6% too high (median), because a 64 px resize was booked for a 70 px variant.
 - A theme image, hidden in the light colour scheme and shown in the dark one (a logo with `light:sl-hidden`, or under a `prefers-color-scheme` rule), is not reported as "never shown on load: remove it". The scan re-reads the never-shown candidates with the dark colour scheme emulated, and an element the dark read shows is a theme image: it gets no removal fix and no saving. The re-read is one extra page load per run, and only when a never-shown image exists. Before, the header logo of the starlight docs was told to be removed, which would have broken dark mode. The `data-theme` and class toggles are not emulated.
 - The sizes hint of a plain image whose file is narrower than the layout needs no longer prints "width 96px (device pixels needed)" next to the srcset line: that line gives the file's width and the wanted width.
+- `summary.md` writes its resource totals line as plain text, and a favicon's row in it says "per first visit" (it said "saves 14 KB" with no unit). Before, the totals line showed `resources&#58;` and `&#126;145 KB`.
 
 ## 0.3.0 (2026-11-15)
 

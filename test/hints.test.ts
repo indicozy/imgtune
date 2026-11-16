@@ -1076,6 +1076,17 @@ describe("markdown and the hints command with media", () => {
       steps: { audio: 100 * 1024, resolution: 500 * 1024, codec: 1000 * 1024, quality: 0 },
     });
     const withMedia = okPage("https://shop.example/bags", 200, 25, { viewports: ["desktop"], videos: [hero], mediaNote: "ffmpeg not found" });
+    const resourcePage = okPage("https://shop.example/r", 80, 40, {
+      resources: [
+        { id: "favicon:a", kind: "favicon", url: "https://shop.example/favicon.ico", bytes: 15052, savedBytes: 14500, estimate: false, title: "favicon /favicon.ico: 48x48, 14.7 KB per first visit", fix: [] },
+        { id: "compression:b", kind: "compression", url: "https://shop.example/app.js", bytes: 60000, savedBytes: 50000, estimate: true, title: "app.js sent uncompressed", fix: [] },
+      ],
+    } as Partial<PageResult>);
+    const resourceMd = renderMarkdown([resourcePage], false);
+    expect(resourceMd).toMatch(/^resources: 2 finding\(s\), saves ~49 KB\/view \(est\. in part\), ~14\.2 KB once per first visit \(favicon\)/m);
+    expect(resourceMd).toContain("saves 14.2 KB per first visit");
+    expect(resourceMd).not.toContain("&#58;");
+    expect(resourceMd).not.toContain("&#126;");
     const md = renderMarkdown([withMedia, okPage("https://shop.example/c/x", 80, 40, { mediaNote: "ffmpeg not found" })], false);
     expect(md).toContain("video: 2000 KB/view, 2000 KB/play, saveable 1600 KB/view (1600 KB/play) est.");
     expect(md).toContain('- `"Hero": 2000 KB/view, 2000 KB/play; av1 CRF 32, 960px, 400 KB est.`');
