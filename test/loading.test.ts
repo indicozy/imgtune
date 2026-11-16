@@ -171,6 +171,19 @@ describe("lcpFindings: the LCP image has no priority", () => {
     expect(lcpFindings(input([imageRecord("hero", ["iphone-15"])], [preloaded]))).toEqual([]);
   });
 
+  it("says nothing when the served page declares the image as a preload, even if the live DOM read does not hold the link", () => {
+    // The served HTML declares the image (servedImages); the DOM read after the scroll has no preload for it.
+    const declaredByServedPage = view("iphone-15", {
+      lcp: { kind: "image", index: 0 },
+      images: [observed(0, `${page}hero.jpg`)],
+      pageContext: { ...timingWith(900), servedImages: [`${page}hero.jpg`] },
+    });
+    expect(lcpFindings(input([imageRecord("hero", ["iphone-15"])], [declaredByServedPage]))).toEqual([]);
+    // Control: the same page with nothing declared by the served HTML still asks for fetchpriority.
+    const [f] = lcpFindings(input([imageRecord("hero", ["iphone-15"])], [lcpView(900)]));
+    expect(f.details).toMatchObject({ check: "lcp-priority", reason: "late" });
+  });
+
   it("asks for a preload when the markup does not name the image (inserted by script)", () => {
     const [f] = lcpFindings(input([imageRecord("hero", ["iphone-15"], { notInHtml: true })], [lcpView()]));
     expect(f.details).toMatchObject({ reason: "js-inserted" });

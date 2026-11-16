@@ -139,6 +139,32 @@ function preloadedImagesOf(input: LoadingInput): Set<string> {
       if (href !== undefined) out.add(href);
       for (const candidate of candidatesOf(link.imagesrcset ?? "", input.pageUrl)) out.add(candidate);
     }
+    // The served page's own image preloads (see servedImagePreloadsOf): the live DOM read may not hold them.
+    for (const url of view.pageContext?.servedImages ?? []) out.add(url);
+  }
+  return out;
+}
+
+/**
+ * The image URLs the served HTML declares as preloads: the href and each imagesrcset candidate of a <link rel=preload as=image>
+ * element, absolute. The browser gets them with the page, so an LCP image among them is preloaded, whether or not the DOM read
+ * after the scroll still holds the link. Attribute entities (&amp;) are decoded.
+ */
+export function servedImagePreloadsOf(html: string, base: string): string[] {
+  const out: string[] = [];
+  const attr = (tag: string, name: string): string | undefined => {
+    const value = new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, "i").exec(tag)?.[1];
+    return value?.replace(/&amp;/g, "&");
+  };
+  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+    if (!/^preload$/i.test(attr(tag, "rel") ?? "")) continue;
+    if ((attr(tag, "as") ?? "").toLowerCase() !== "image") continue;
+    const href = attr(tag, "href");
+    if (href !== undefined && href !== "") {
+      const url = absoluteOf(href, base);
+      if (url !== undefined) out.push(url);
+    }
+    out.push(...candidatesOf(attr(tag, "imagesrcset") ?? "", base));
   }
   return out;
 }

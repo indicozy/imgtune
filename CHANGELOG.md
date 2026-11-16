@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- An LCP image the served page preloads (a `<link rel=preload as=image>`, its href or a srcset candidate) is not reported as
+  "has no priority". The check read the preloads of the live page only, which missed some of them.
 - A third-party script with no saving left once the lines of its own files and the loading lines are counted is no finding.
   It is not listed in the findings, the hints or the totals (its presence and weight stay in the vendor table, used for the
   "on N of M pages" count). Before, such a vendor was listed with 0 KB saving.
