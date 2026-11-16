@@ -30,6 +30,7 @@ import {
   sourceCapLine,
   videoSourceCapLine,
   srcsetLineOf,
+  isLimitedSrcset,
 } from "../src/hints.js";
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
@@ -1356,6 +1357,16 @@ describe("plain images with no srcset: resized variants, booked as resize", () =
     expect(text).not.toMatch(/set sizes|sizes .* -> /);
   });
 
+  it("does not repeat a capped width when the srcset line gives the file's width and the display need", () => {
+    const limited = plain("p1");
+    limited.fix.width = 96;
+    limited.fix.srcset = { widths: [70, 96], largest: 96, source: 96, display: 168, displayDpr: 3 };
+    const [hint] = hintsOf(page([limited]));
+    const text = renderHint(hint, 1).join("\n");
+    expect(text).not.toContain("device pixels needed");
+    expect(text).toContain("the source is 96 px; the display needs up to 168 px at DPR 3; a larger source would be sharper");
+  });
+
   it("books the saving under resize, not quality, and keeps the format advice on its own line", () => {
     const [hint] = hintsOf(page([plain("p1")]));
     expect(savesText(hint)).toBe("saves 283 KB/view = resize 283 KB");
@@ -1368,6 +1379,12 @@ describe("plain images with no srcset: resized variants, booked as resize", () =
     expect(text).toContain("the source is 96 px; the display needs up to 168 px at DPR 3; a larger source would be sharper");
     expect(text).toContain("the variants stop at 96 px, so they do not cover that need");
     expect(text).not.toContain("largest needed");
+  });
+
+  it("tells a limited srcset from one whose variants cover the display", () => {
+    expect(isLimitedSrcset({ widths: [70, 96], largest: 96, source: 96, display: 168, displayDpr: 3 })).toBe(true);
+    expect(isLimitedSrcset({ widths: [190, 380], largest: 380 })).toBe(false);
+    expect(isLimitedSrcset({ widths: [190, 380], largest: 380, source: 380, display: 380 })).toBe(false);
   });
 
   it("keeps the plain largest-need wording when the file covers the display", () => {

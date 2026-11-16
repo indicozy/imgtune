@@ -403,12 +403,20 @@ export function qualityTarget(quality: NonNullable<Hint["quality"]>): string {
   return quality.snapFrom !== undefined ? ` q${quality.snapFrom} -> ${quality.target}${allowed}` : ` -> ${quality.target}${allowed}`;
 }
 
+/**
+ * A srcset advice whose layout wants more device px than the file has (its display need is above its source width): the variants
+ * stop at the source, so they do not cover the need, and the advice says so.
+ */
+export function isLimitedSrcset(srcset: Hint["srcset"] | undefined): boolean {
+  return srcset?.source !== undefined && srcset.display !== undefined && srcset.display > srcset.source;
+}
+
 /** The srcset advice of a plain image with no srcset: the variants to serve, and the srcset and sizes to add. */
 export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>): string {
   const candidates = srcset.widths.map((w) => `… ${w}w`).join(", ");
   const sizes = srcset.sizes !== undefined ? safeText(srcset.sizes) : "the rendered CSS width per viewport";
   const head = `srcset: no srcset today; serve variants at ${srcsetWidthLabel(srcset.widths)}`;
-  if (srcset.source !== undefined && srcset.display !== undefined && srcset.display > srcset.source) {
+  if (isLimitedSrcset(srcset) && srcset.source !== undefined && srcset.display !== undefined) {
     // The layout wants more pixels than the file has: the variants stop at the file's width, so they do not cover the need.
     const dpr = srcset.displayDpr !== undefined ? ` at DPR ${srcset.displayDpr}` : "";
     return (
@@ -432,7 +440,7 @@ export function groupSrcsetOf(group: { hints: Hint[] }): NonNullable<Hint["srcse
   // The widest limited layout of the group (its display need above the file's width) keeps its source and DPR.
   let limited: NonNullable<Hint["srcset"]> | undefined;
   for (const s of all) {
-    if (s.source !== undefined && s.display !== undefined && s.display > s.source && (limited?.display ?? 0) < s.display) limited = s;
+    if (isLimitedSrcset(s) && (limited?.display ?? 0) < (s.display ?? 0)) limited = s;
   }
   return {
     widths,
@@ -575,7 +583,8 @@ export function renderHint(hint: Hint, rank: number): string[] {
     lines.push(`   rung ${hint.rung}`);
     return lines;
   }
-  if (hint.width !== undefined) lines.push(`   width ${hint.width}px (device pixels needed)`);
+  // A limited srcset's line gives the file's width and the wanted width: the capped width line would repeat only one of them.
+  if (hint.width !== undefined && !isLimitedSrcset(hint.srcset)) lines.push(`   width ${hint.width}px (device pixels needed)`);
   if (hint.srcset !== undefined) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
   else if (hint.width === undefined && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
     lines.push(`   sizes ${safeText(hint.sizes.current ?? "none")} -> ${safeText(hint.sizes.proposed ?? "-")} (${hint.sizes.basis ?? "-"})`);
