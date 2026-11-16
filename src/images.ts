@@ -786,14 +786,16 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     }
     const vendorHost = hiddenFix === undefined ? vendorHostOf(member, pageUrl, locator.loader) : undefined;
     if (vendorHost !== undefined) {
-      // The saving stays counted (the bytes are real; the owner can fix them at the host). Only the advice the repo cannot apply is dropped.
-      record.fix.vendor = { host: vendorHost, saved: record.fix.bytes.saved };
+      // Only the advice the repo cannot apply is dropped. The saving stays counted (the bytes are real; the owner can fix them at the
+      // host). An image with no saving at all (a badge, a pixel, a correctly sized avatar) has no fix to name, so it gets no hint.
+      const saved = record.fix.bytes.saved;
+      if (saved > 0) record.fix.vendor = { host: vendorHost, saved };
       delete record.fix.srcset;
       delete record.fix.sizes;
       delete record.fix.width;
       delete record.fix.format;
       own.clear();
-      record.evidence.notes.push(`third-party image on ${vendorHost} with no width parameter: the host serves the variants (saving counted, fix at the host)`);
+      if (saved > 0) record.evidence.notes.push(`third-party image on ${vendorHost} with no width parameter: the host serves the variants (saving counted, fix at the host)`);
     }
     targets.set(record, own);
     records.push(record);

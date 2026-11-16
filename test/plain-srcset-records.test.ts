@@ -227,3 +227,25 @@ describe("buildImageRecords: a <picture> whose sources carry candidates is not a
     expect(allSrcsetOf({ srcset: "", sources: SOURCES })).toContain("2560w");
   });
 });
+
+describe("a third-party image with no saving gets no hint (val3 review 5)", () => {
+  it("a vendor image whose saving is zero has no vendor marker and no hint (a badge, a pixel, a correctly sized avatar)", async () => {
+    const { hasFix } = await import("../src/images.js");
+    const src = "https://img.shields.example/badge.svg";
+    const { instances, observations } = viewportsOf(src);
+    const record = buildImageRecords({
+      pageUrl: PAGE,
+      observations: observations as never[],
+      instances: instances.map((i) => ({ ...i, est: 0, estAggressive: 0 }) as Instance),
+      refName: "phone-a",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    })[0];
+    expect(record.fix.vendor).toBeUndefined();
+    expect(record.fix.srcset).toBeUndefined();
+    expect(record.fix.sizes).toBeUndefined();
+    expect(hasFix(record)).toBe(false);
+  });
+});
+
