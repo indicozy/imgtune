@@ -50,7 +50,11 @@
     "imgtune": "dist/cli.js"
   },
   "exports": {
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./engine": {
+      "types": "./dist/engine.d.ts",
+      "import": "./dist/engine.js"
+    }
   },
   "files": [
     "dist",
