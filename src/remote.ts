@@ -107,7 +107,7 @@ import type { Viewport } from "./types.js";
 import { IMGTUNE_VERSION } from "./version.js";
 import { count, measure, renderTiming, resetTiming, TIMING_ENABLED } from "./timing.js";
 import { mapLimit, settleLimit } from "./concurrency.js";
-import { getBlob, putBlob, readStagedJson, removeStage, stageDirOf, writeStagedJson } from "./stage.js";
+import { getBlob, getCoverage, putBlob, putCoverage, readStagedJson, removeStage, stageDirOf, writeStagedJson, type StagedCoverage } from "./stage.js";
 import { loadGroups } from "./loads.js";
 import { probeFfmpeg } from "./ffmpeg.js";
 import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
@@ -4543,12 +4543,14 @@ interface StagedPage {
   images?: number;
 }
 
-interface StagedObservation extends Omit<ViewportObservation, "responses" | "media" | "resources"> {
+interface StagedObservation extends Omit<ViewportObservation, "responses" | "media" | "resources" | "coverage"> {
   responses: { url: string; record: Omit<ResponseRecord, "buffer">; blob?: string }[];
   /** The resource records without their bodies; a body is a blob (see stagedMeasure). */
   resources?: { record: Omit<ResourceRecord, "body">; blob?: string }[];
   /** The media responses by URL, as entries: a Map does not survive JSON. */
   media?: [string, MediaRecord][];
+  /** The coverage read's file texts as blobs (see putCoverage): its text is megabytes per page, never inline in the JSON. */
+  coverageBlobs?: StagedCoverage;
 }
 
 /**
@@ -4574,7 +4576,7 @@ function stagedMeasure(
       if (pending === undefined) return;
       const staged: StagedObservation[] = [];
       for (const obs of pending) {
-        const { responses, media, resources, ...rest } = obs;
+        const { responses, media, resources, coverage, ...rest } = obs;
         const records: StagedObservation["responses"] = [];
         for (const [url, record] of responses) {
           const { buffer, ...meta } = record;
@@ -4590,6 +4592,7 @@ function stagedMeasure(
           responses: records,
           ...(media !== undefined ? { media: [...media] } : {}),
           ...(resources !== undefined ? { resources: stagedResources } : {}),
+          ...(coverage !== undefined ? { coverageBlobs: await putCoverage(stage.dir, coverage) } : {}),
         });
       }
       const state: StagedPage = { version: 1, url: pageUrl, options: stage.options, described, observations: staged };
@@ -4616,7 +4619,7 @@ async function unstagedObservations(stageDir: string, file: string): Promise<Vie
   if (state === undefined) throw new Error(`staged page is missing or unreadable: ${safeText(file)}`);
   const observations: ViewportObservation[] = [];
   for (const staged of state.observations) {
-    const { responses: records, media, resources, ...rest } = staged;
+    const { responses: records, media, resources, coverageBlobs, ...rest } = staged;
     const responses = new Map<string, ResponseRecord>();
     for (const { url, record, blob } of records) {
       responses.set(url, blob === undefined ? { ...record } : { ...record, buffer: await getBlob(stageDir, blob) });
@@ -4630,6 +4633,7 @@ async function unstagedObservations(stageDir: string, file: string): Promise<Vie
       responses,
       ...(media !== undefined ? { media: new Map(media) } : {}),
       ...(resources !== undefined ? { resources: resourceRecords } : {}),
+      ...(coverageBlobs !== undefined ? { coverage: await getCoverage(stageDir, coverageBlobs) } : {}),
     });
   }
   return observations;
@@ -4645,7 +4649,11 @@ async function resumeStaged(run: PageRun, url: string): Promise<{ page: Measured
   const state = await readStagedJson<StagedPage>(join(stage.dir, pageFileName(new URL(url))));
   if (state === undefined || state.url !== url || state.images === undefined || !sameRecordOptions(state.options, stage.options)) return undefined;
   for (const obs of state.observations) {
-    const blobs = [...obs.responses, ...(obs.resources ?? [])].map((entry) => entry.blob);
+    const blobs = [
+      ...[...obs.responses, ...(obs.resources ?? [])].map((entry) => entry.blob),
+      ...(obs.coverageBlobs?.js ?? []),
+      ...(obs.coverageBlobs?.css ?? []),
+    ];
     for (const blob of blobs) {
       if (blob === undefined) continue;
       if (!(await stat(join(stage.dir, "blobs", blob)).then(() => true, () => false))) return undefined;

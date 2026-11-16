@@ -10,10 +10,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { runScan, scanOnce, type ScanOptions } from "../src/remote.js";
-import { STAGE_DIR_NAME } from "../src/stage.js";
+import { getCoverage, putCoverage, STAGE_DIR_NAME } from "../src/stage.js";
+import type { CoverageRead } from "../src/js/capture.js";
 import type { Viewport } from "../src/types.js";
 
 const desktop: Viewport = { name: "desktop", width: 1280, height: 800, dpr: 1, mobile: false };
+/** A string only the served /app.js holds: it must never be in a staged page's JSON (its coverage text is a blob). */
+const COVERAGE_MARKER = "stage-coverage-marker-7f3a";
 
 describe("runScan stages each measured page", () => {
   let base = "";
@@ -61,6 +64,16 @@ describe("runScan stages each measured page", () => {
         hits[url] = (hits[url] ?? 0) + 1;
         res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
         return res.end(page('<img src="/pic.jpg" width="80" height="50" alt="">'));
+      }
+      if (url === "/js/a") {
+        hits[url] = (hits[url] ?? 0) + 1;
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        return res.end(page('<script src="/app.js"></script>'));
+      }
+      if (url === "/app.js") {
+        // Over KEEP_MIN_BYTES, so its text is kept in the page's coverage read (see js/capture.ts).
+        res.writeHead(200, { "content-type": "text/javascript" });
+        return res.end(`// ${COVERAGE_MARKER}\nwindow.stageMarker = 1;\n${"/* padding */ ".repeat(600)}`);
       }
       res.writeHead(404);
       res.end();
@@ -188,4 +201,53 @@ describe("runScan stages each measured page", () => {
       await rm(out, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it("stages a page's coverage text as blobs, not inline in its JSON, and resumes from them", async () => {
+    const out = await mkdtemp(join(tmpdir(), "imgtune-stage-coverage-"));
+    try {
+      const url = `${base}/js/a`;
+      await expect(
+        runScan(
+          [url],
+          scanOptions(out, {
+            log: (message) => {
+              if (message.startsWith("estimates:")) throw new Error("interrupted");
+            },
+          }),
+        ),
+      ).rejects.toThrow("interrupted");
+
+      const stageDir = join(out, STAGE_DIR_NAME);
+      const [stagedName] = jsonFilesIn(stageDir);
+      const stagedText = readFileSync(join(stageDir, stagedName), "utf8");
+      // The page JSON holds no file text: the marker lives only in the coverage blob.
+      expect(stagedText).not.toContain(COVERAGE_MARKER);
+      const staged = JSON.parse(stagedText) as { observations: { coverage?: unknown; coverageBlobs?: { js: string[] } }[] };
+      expect(staged.observations.some((obs) => obs.coverage !== undefined)).toBe(false);
+      expect(staged.observations.some((obs) => (obs.coverageBlobs?.js.length ?? 0) > 0)).toBe(true);
+
+      const results = await runScan([url], scanOptions(out, { resume: true }));
+      expect(results.every((r) => r.status === "ok" && r.complete === true)).toBe(true);
+      const [alone] = await runScan([url], scanOptions(await mkdtemp(join(tmpdir(), "imgtune-stage-coverage-alone-"))));
+      expect(results[0]?.page).toEqual(alone?.page);
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it("reads back the coverage entries it staged, text and ranges exactly", async () => {
+    const stageDir = await mkdtemp(join(tmpdir(), "imgtune-stage-coverage-rt-"));
+    try {
+      const coverage: CoverageRead = {
+        js: [{ url: "http://x/a.js", text: "var s = 'é\u{1F600}\"\\\n';", functions: [{ functionName: "f", isBlockCoverage: false, ranges: [{ startOffset: 0, endOffset: 5, count: 1 }] }] }],
+        css: [{ url: "http://x/a.css", text: "a{color:red}", ranges: [{ start: 0, end: 5 }] }],
+      };
+      const staged = await putCoverage(stageDir, coverage);
+      expect(staged.js).toHaveLength(1);
+      expect(staged.css).toHaveLength(1);
+      expect(await getCoverage(stageDir, staged)).toEqual(coverage);
+    } finally {
+      await rm(stageDir, { recursive: true, force: true });
+    }
+  });
 });
