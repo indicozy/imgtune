@@ -74,7 +74,16 @@ export interface Hint {
    * A plain image with no srcset (see isPlainNoSrcset): serve variants at these device-pixel widths and add a srcset and a
    * sizes. `largest` is the largest device px any viewport needs; `sizes` is the measured value, when one passed the check.
    */
-  srcset?: { widths: number[]; largest: number; sizes?: string };
+  srcset?: {
+    widths: number[];
+    largest: number;
+    sizes?: string;
+    /** Set when a layout needs more than the file's own width: the file's width (device px). */
+    source?: number;
+    /** The largest device px the layout wants (above `source`), and the DPR of the viewport that wants it. */
+    display?: number;
+    displayDpr?: number;
+  };
   /** How the file:line was found (see ImageLocator.via). */
   via?: string;
   /** The project owner chain above the element, nearest first; its first entry is file:line (see ImageLocator.ownerChain). */
@@ -398,7 +407,17 @@ export function qualityTarget(quality: NonNullable<Hint["quality"]>): string {
 export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>): string {
   const candidates = srcset.widths.map((w) => `… ${w}w`).join(", ");
   const sizes = srcset.sizes !== undefined ? safeText(srcset.sizes) : "the rendered CSS width per viewport";
-  return `srcset: no srcset today; serve variants at ${srcsetWidthLabel(srcset.widths)} (largest needed ${srcset.largest} px) and add srcset="${candidates}" sizes="${sizes}"`;
+  const head = `srcset: no srcset today; serve variants at ${srcsetWidthLabel(srcset.widths)}`;
+  if (srcset.source !== undefined && srcset.display !== undefined && srcset.display > srcset.source) {
+    // The layout wants more pixels than the file has: the variants stop at the file's width, so they do not cover the need.
+    const dpr = srcset.displayDpr !== undefined ? ` at DPR ${srcset.displayDpr}` : "";
+    return (
+      `${head} and add srcset="${candidates}" sizes="${sizes}"; ` +
+      `the source is ${srcset.source} px; the display needs up to ${srcset.display} px${dpr}; a larger source would be sharper ` +
+      `(the variants stop at ${srcset.source} px, so they do not cover that need)`
+    );
+  }
+  return `${head} (largest needed ${srcset.largest} px) and add srcset="${candidates}" sizes="${sizes}"`;
 }
 
 /**
@@ -410,7 +429,17 @@ export function groupSrcsetOf(group: { hints: Hint[] }): NonNullable<Hint["srcse
   if (all.length === 0 || all.length !== group.hints.length) return undefined;
   const widths = srcsetWidthsOf(all.flatMap((s) => s.widths), undefined);
   const sizes = all.find((s) => s.sizes !== undefined)?.sizes;
-  return { widths, largest: Math.max(...all.map((s) => s.largest)), ...(sizes !== undefined ? { sizes } : {}) };
+  // The widest limited layout of the group (its display need above the file's width) keeps its source and DPR.
+  let limited: NonNullable<Hint["srcset"]> | undefined;
+  for (const s of all) {
+    if (s.source !== undefined && s.display !== undefined && s.display > s.source && (limited?.display ?? 0) < s.display) limited = s;
+  }
+  return {
+    widths,
+    largest: Math.max(...all.map((s) => s.largest)),
+    ...(sizes !== undefined ? { sizes } : {}),
+    ...(limited !== undefined ? { source: limited.source, display: limited.display, displayDpr: limited.displayDpr } : {}),
+  };
 }
 
 /**

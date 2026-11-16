@@ -259,7 +259,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, isUndersized, neededWidth, rightCandidate, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal } from "./candidates.js";
+import { UNDERSIZED_RATIO, isUndersized, neededWidth, plainVariantNeed, rightCandidate, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2805,6 +2805,11 @@ export interface Instance {
   renderedWidth: number;
   needed: number;
   /**
+   * The device pixels the layout wants, before the cap at a plain file's own width (see baseline). Absent for a srcset (its need
+   * is capped at its largest candidate already) and for a skipped or hidden element.
+   */
+  wanted?: number;
+  /**
    * "hidden": the browser loaded the file but the element is not shown here (img.hidden). Its bytes count per view; it has no
    * saving, sizes or quality of its own.
    */
@@ -3240,11 +3245,17 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     return instance;
   }
 
-  // No w-descriptor srcset: a wider file than needed is estimated by a local resize at its own format (est.). An animated
-  // file gets no resize estimate: its saving is an encode.
+  // No w-descriptor srcset: the need is capped at the file's own width, as neededWidth caps a srcset's need at its largest candidate
+  // (no larger file is offered here, so the file is not undersized, see isUndersized). The wanted width is kept for the hint, which
+  // says the source is smaller. A wider file than the variant is estimated by a local resize at its own format (est.), to the
+  // variant width the hint would serve (plainVariantNeed): the variants are whole steps, so the exact need predicts the wrong bytes.
+  // An animated file gets no resize estimate: its saving is an encode.
   instance.kind = "plain";
-  if (ctx.estimates !== false && instance.animated === undefined && served.width > PLAIN_RESIZE_RATIO * needed && served.format) {
-    const resized = await measure("plain resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, needed));
+  instance.wanted = needed;
+  instance.needed = Math.min(needed, served.width);
+  const variant = plainVariantNeed(needed, served.width);
+  if (ctx.estimates !== false && instance.animated === undefined && served.width > PLAIN_RESIZE_RATIO * variant && served.format) {
+    const resized = await measure("plain resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, variant));
     if (resized) Object.assign(instance, approxEst(Math.max(0, response.bytes - resized.bytes), resized.approx));
   }
   return instance;

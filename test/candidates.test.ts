@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evalSizesSlot, sizesPxAt, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "../src/candidates.js";
+import { evalSizesSlot, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "../src/candidates.js";
 import { isPlainNoSrcset } from "../src/images.js";
 import { parseSrcset } from "../src/srcset-parse.js";
 
@@ -95,5 +95,22 @@ describe("isPlainNoSrcset (the gate of the no-srcset advice)", () => {
     expect(isPlainNoSrcset("plain", "", "cloudinary", false)).toBe(false);
     expect(isPlainNoSrcset("srcset", "", "plain-img", false)).toBe(false);
     expect(isPlainNoSrcset("plain", "", "plain-img", true)).toBe(false);
+  });
+});
+
+describe("plainVariantNeed: the variant a plain image's need is served from", () => {
+  it("rounds the need up to a whole step, and caps it at the file's own width", () => {
+    expect(plainVariantNeed(64, 96)).toBe(70);
+    expect(plainVariantNeed(12, 96)).toBe(20);
+    expect(plainVariantNeed(112, 96)).toBe(96);
+    expect(plainVariantNeed(168, 96)).toBe(96);
+  });
+
+  it("is the width the browser gets from the variants srcsetWidthsOf proposes", () => {
+    const widths = srcsetWidthsOf([64, 112, 168], 96);
+    expect(widths).toEqual([70, 96]);
+    const candidates = widths.map((width) => ({ url: `v${width}.jpg`, width }));
+    expect(rightCandidate(candidates, plainVariantNeed(64, 96)).width).toBe(70);
+    expect(rightCandidate(candidates, plainVariantNeed(168, 96)).width).toBe(96);
   });
 });

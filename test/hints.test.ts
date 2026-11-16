@@ -29,6 +29,7 @@ import {
   encoderRecipe,
   sourceCapLine,
   videoSourceCapLine,
+  srcsetLineOf,
 } from "../src/hints.js";
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
@@ -1359,6 +1360,20 @@ describe("plain images with no srcset: resized variants, booked as resize", () =
     const [hint] = hintsOf(page([plain("p1")]));
     expect(savesText(hint)).toBe("saves 283 KB/view = resize 283 KB");
     expect(renderHint(hint, 1).join("\n")).toContain("format jpeg -> avif");
+  });
+
+  it("says the source is smaller than the display when the layout needs more pixels than the file has", () => {
+    const text = srcsetLineOf({ widths: [70, 96], largest: 96, sizes: "(max-width: 640px) 56px, 64px", source: 96, display: 168, displayDpr: 3 });
+    expect(text).toContain("serve variants at 70w, 96w and add srcset=");
+    expect(text).toContain("the source is 96 px; the display needs up to 168 px at DPR 3; a larger source would be sharper");
+    expect(text).toContain("the variants stop at 96 px, so they do not cover that need");
+    expect(text).not.toContain("largest needed");
+  });
+
+  it("keeps the plain largest-need wording when the file covers the display", () => {
+    const text = srcsetLineOf({ widths: [190, 270, 380], largest: 380 });
+    expect(text).toContain("(largest needed 380 px)");
+    expect(text).not.toContain("a larger source");
   });
 
   it("writes the group's head and its srcset line the same way", () => {

@@ -90,3 +90,35 @@ describe("buildImageRecords: a plain image with no srcset", () => {
     expect(record.fix.bytes.resize).toBeUndefined();
   });
 });
+
+describe("buildImageRecords: a plain file smaller than the layout needs (a 96 px avatar)", () => {
+  // The file is 96 px. The desktop renders it at 64 CSS px (DPR 1); the phones render 56 CSS px at DPR 2 and DPR 3, so they want
+  // 112 and 168 device px, more than the file has. The scan caps the need at the file's width (remote.ts baseline).
+  const AVATAR = "https://cdn.example.net/avatar.jpg";
+  const avatar = (viewport: Viewport, renderedWidth: number, est: number): Instance => {
+    const wanted = Math.ceil(renderedWidth * viewport.dpr);
+    return { ...plain(viewport, renderedWidth, AVATAR, est), pixelWidth: 96, needed: Math.min(wanted, 96), wanted } as unknown as Instance;
+  };
+  const instances = [avatar(DESK_1X, 64, 200), avatar(PHONE_A, 56, 0), avatar(PHONE_B, 56, 0)];
+  const observations = [DESK_1X, PHONE_A, PHONE_B].map((viewport) => ({ viewport, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+  const record = buildImageRecords({
+    pageUrl: PAGE,
+    observations: observations as never[],
+    instances,
+    refName: "phone-a",
+    resolved: new Map(),
+    currentQuality: () => ({ quality: 75, assumed: true }),
+    nextjs: false,
+  })[0];
+
+  it("caps the need at the file's width, and never calls the file undersized (no larger file is offered)", () => {
+    expect(record.perViewport.map((p) => p.neededPx)).toEqual([64, 96, 96]);
+    expect(record.perViewport.every((p) => p.undersized === false)).toBe(true);
+    expect(record.fix.width).toBe(96);
+  });
+
+  it("says the source is smaller than the display: the wanted width, the DPR, and the file's width", () => {
+    expect(record.fix.srcset).toMatchObject({ widths: [70, 96], largest: 96, source: 96, display: 168, displayDpr: 3 });
+  });
+});
+

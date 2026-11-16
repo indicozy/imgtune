@@ -31,15 +31,21 @@ export function srcsetWidthLabel(widths: number[]): string {
 }
 
 /**
+ * The width of the variant a plain image's need is served from: the need rounded up to SRCSET_WIDTH_STEP, capped at the file's own
+ * width. The variants are whole steps, so the resize that predicts a variant's bytes is taken at this width, not at the exact need.
+ */
+export function plainVariantNeed(need: number, naturalWidth: number): number {
+  return Math.min(Math.ceil(need / SRCSET_WIDTH_STEP) * SRCSET_WIDTH_STEP, naturalWidth);
+}
+
+/**
  * The widths the variants of a plain image (no srcset today) need: each device-pixel need rounded up to SRCSET_WIDTH_STEP
  * and capped at the file's own width. More than SRCSET_MAX_WIDTHS are merged by joining the closest pair and keeping the
  * larger, so every need is still covered by a file at least as wide. Sorted ascending; empty when no need is known.
  */
 export function srcsetWidthsOf(needs: number[], naturalWidth: number | undefined): number[] {
   const cap = naturalWidth !== undefined && naturalWidth > 0 ? naturalWidth : Infinity;
-  const widths = [...new Set(needs.filter((n) => n > 0).map((n) => Math.min(Math.ceil(n / SRCSET_WIDTH_STEP) * SRCSET_WIDTH_STEP, cap)))].sort(
-    (a, b) => a - b,
-  );
+  const widths = [...new Set(needs.filter((n) => n > 0).map((n) => plainVariantNeed(n, cap)))].sort((a, b) => a - b);
   while (widths.length > SRCSET_MAX_WIDTHS) {
     let at = 0;
     for (let i = 1; i < widths.length - 1; i++) if (widths[i + 1] - widths[i] < widths[at + 1] - widths[at]) at = i;

@@ -155,8 +155,19 @@ export interface ImageFix {
    * A plain image with no srcset (see isPlainNoSrcset): the saving is a resize, and the fix is variant files at these widths
    * (device px) with a srcset and a sizes value. `largest` is the largest device px any viewport needs; `sizes` is the
    * measured sizes value, when one passed the check.
+   * `source` and `display`: a layout that wants more device px than the file has (see remote.ts baseline) gets the file's width and
+   * the wanted width. The variants stop at the file's width, so they do not cover `display`.
    */
-  srcset?: { widths: number[]; largest: number; sizes?: string };
+  srcset?: {
+    widths: number[];
+    largest: number;
+    sizes?: string;
+    /** Set when a layout needs more than the file's own width: the file's width (device px). */
+    source?: number;
+    /** The largest device px the layout wants (above `source`), and the DPR of the viewport that wants it. */
+    display?: number;
+    displayDpr?: number;
+  };
   quality?: {
     /** The max of the per-image targets of the group, per served format (the group rule). */
     perFormat: Record<string, number>;
@@ -288,6 +299,9 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
     perViewBytes: hidden.reduce((sum, e) => sum + e.bytes, 0) / viewportCount,
   };
 }
+
+/** The device px a viewport's instance wants: the uncapped need of a plain file, else its need. */
+const wantedOf = (m: Instance): number => m.wanted ?? m.needed;
 
 /** The hidden fix of an image element from its instances (one per viewport). */
 export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenFix | undefined {
@@ -631,7 +645,16 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       const needs = members.map((m) => m.needed);
       const widths = srcsetWidthsOf(needs, naturalWidth);
       if (widths.length > 0) {
-        fix.srcset = { widths, largest: Math.max(...needs), ...(keepSizes && sizes !== undefined ? { sizes: sizes.value } : {}) };
+        // The widest layout need, uncapped: above the file's own width, the variants cannot cover it (the hint says so).
+        const top = members.reduce((a, b) => (wantedOf(b) > wantedOf(a) ? b : a));
+        const display = wantedOf(top);
+        const limited = naturalWidth !== undefined && display > naturalWidth;
+        fix.srcset = {
+          widths,
+          largest: Math.max(...needs),
+          ...(limited ? { source: naturalWidth, display, displayDpr: top.viewport.dpr } : {}),
+          ...(keepSizes && sizes !== undefined ? { sizes: sizes.value } : {}),
+        };
         notes.push(`srcset: no srcset today; variants at ${widths.join("w, ")}w (the saving is a resize)`);
       }
     } else if (keepSizes && !plainNoSrcset) {
