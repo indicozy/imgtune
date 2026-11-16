@@ -167,15 +167,33 @@ describe("locateByText", () => {
     expect(out.finds.get("r6")).toMatchObject({ file: "templates/includes/card.html", line: 1, via: "rendition" });
   });
 
-  it("locates nothing when a read was cut short by the size cap", async () => {
+  it("a file over the size cap is skipped and named, and the rest is still searched", async () => {
     const big = "x".repeat(TEXT_LIMITS.fileBytes + 10);
     const root = await project({
       "src/Big.tsx": `const u = 'https://cdn.example.com/a/one.png'\n${big}`,
+      "src/Small.tsx": "const u = 'https://cdn.example.com/a/one.png'\n",
     });
     const out = await locateByText([record("r7", "https://cdn.example.com/a/one.png")], { root, owners: () => undefined });
-    expect(out.complete).toBe(false);
-    expect(out.located).toBe(0);
-    expect(out.none).toBe(1);
+    expect(out.complete).toBe(true);
+    expect(out.skipped).toEqual(["src/Big.tsx"]);
+    expect(out.finds.get("r7")).toMatchObject({ file: "src/Small.tsx", line: 1 });
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("the file-count cap stops the search and names the cap", async () => {
+    const root = await project({ "src/a.tsx": "const u = 'https://cdn.example.com/a/one.png'\n", "src/b.tsx": "const v = 1\n" });
+    const limits = TEXT_LIMITS as { files: number };
+    const saved = limits.files;
+    limits.files = 1;
+    try {
+      const out = await locateByText([record("r8", "https://cdn.example.com/a/one.png")], { root, owners: () => undefined });
+      expect(out.complete).toBe(false);
+      expect(out.stopped).toBe("the file-count cap of 1 files");
+      expect(out.located).toBe(0);
+    } finally {
+      limits.files = saved;
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
 

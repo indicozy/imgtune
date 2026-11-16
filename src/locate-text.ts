@@ -139,30 +139,40 @@ export async function listSourceTexts(root: string, deadline: number): Promise<{
 }
 
 /** The lines of each listed file, read within the byte budget and the deadline. Any file that could not be read fully is a cut. */
-export async function readSourceLines(root: string, files: string[], deadline: number): Promise<{ lines: Map<string, string[]>; complete: boolean; stopped?: string }> {
+export async function readSourceLines(
+  root: string,
+  files: string[],
+  deadline: number,
+): Promise<{ lines: Map<string, string[]>; complete: boolean; stopped?: string; skipped: string[] }> {
   const lines = new Map<string, string[]>();
+  const skipped: string[] = [];
   let bytes = 0;
   for (const file of files) {
-    if (Date.now() > deadline) return { lines, complete: false, stopped: "the time limit" };
+    if (Date.now() > deadline) return { lines, complete: false, stopped: "the time limit", skipped };
     const path = join(root, ...file.split("/"));
     let info;
     try {
       info = await stat(path);
     } catch {
-      return { lines, complete: false };
+      return { lines, complete: false, stopped: `${file} could not be read`, skipped };
     }
     if (!info.isFile()) continue;
-    if (info.size > TEXT_LIMITS.fileBytes || bytes + info.size > TEXT_LIMITS.bytes) return { lines, complete: false, stopped: "the byte cap" };
+    // A file over the size cap is skipped and named (a generated bundle, say), not a cut: the rest is still searched.
+    if (info.size > TEXT_LIMITS.fileBytes) {
+      skipped.push(file);
+      continue;
+    }
+    if (bytes + info.size > TEXT_LIMITS.bytes) return { lines, complete: false, stopped: `the byte cap of ${TEXT_LIMITS.bytes} bytes`, skipped };
     bytes += info.size;
     let text: string;
     try {
       text = await readFile(path, "utf8");
     } catch {
-      return { lines, complete: false };
+      return { lines, complete: false, stopped: `${file} could not be read`, skipped };
     }
     lines.set(file, text.split("\n"));
   }
-  return { lines, complete: true };
+  return { lines, complete: true, skipped };
 }
 
 const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -370,6 +380,8 @@ export interface TextLocate {
   complete: boolean;
   /** Why the search stopped early, when it did (the cap or the time limit, named). */
   stopped?: string;
+  /** Files over the size cap, skipped and not searched (named, so the reader can see what was left out). */
+  skipped: string[];
 }
 
 /**
@@ -382,13 +394,14 @@ export async function locateByText(
   targets: ImageRecord[],
   opts: { root: string; owners: (record: ImageRecord) => string[] | undefined; ms?: number },
 ): Promise<TextLocate> {
-  const result: TextLocate = { finds: new Map(), searched: targets.length, located: 0, ambiguous: 0, none: 0, complete: true };
+  const result: TextLocate = { finds: new Map(), searched: targets.length, located: 0, ambiguous: 0, none: 0, complete: true, skipped: [] };
   if (targets.length === 0) return result;
   const deadline = Date.now() + (opts.ms ?? TEXT_LIMITS.ms);
   const listed = await listSourceTexts(opts.root, deadline);
   const read = listed.complete ? await readSourceLines(opts.root, listed.files, deadline) : undefined;
   const built = read?.complete ? buildCorpus(read.lines, deadline) : undefined;
   const corpus = built?.corpus;
+  result.skipped = read?.skipped ?? [];
   if (corpus === undefined) {
     result.complete = false;
     result.none = targets.length;

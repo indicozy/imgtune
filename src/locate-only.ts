@@ -8,7 +8,7 @@ import { writeFileAtomic } from "./atomic.js";
 import { DEFAULT_VIEWPORTS } from "./config.js";
 import { applyLocate, applyLocateVideos, devImagesOf, devVideosOf, isFlagged, isFlaggedVideo, joinLocate, joinKeyOfImage, joinKeyOfRecord, joinVideos, locateReasons, readMeasuredScan, resolvedCountOf, resolvedVideoCountOf, type DevImage, type LocateSummary, type MeasuredPage } from "./locate-join.js";
 import { observeLight, rootOf } from "./remote.js";
-import { applyTextFinds, locateByText, projectRelative } from "./locate-text.js";
+import { applyTextFinds, locateByText, projectRelative, TEXT_LIMITS } from "./locate-text.js";
 import { parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import type { PageResult } from "./remote.js";
 import { unreadSourceNote } from "./source-root.js";
@@ -227,8 +227,12 @@ export async function locateCommand(argv: string[], cwd: string, log: (message: 
     lines.push(
       text.complete
         ? `text search of the project's sources, for ${text.searched} image(s) with no file:line: located ${text.located}; ambiguous ${text.ambiguous} (more than one line matches); no match ${text.none}`
-        : `text search stopped early (a walk or read cap, or the time limit): nothing is located by text; ${text.searched} image(s) not located`,
+        : `text search stopped early: ${text.stopped ?? "a cap or the time limit"}. Located ${text.located} by text before it stopped; the other ${text.searched - text.located} were not searched or not unique`,
     );
+  }
+  if (text.skipped.length > 0) {
+    const shown = text.skipped.slice(0, 10).map((f) => safeText(f)).join(", ");
+    lines.push(`text search skipped ${text.skipped.length} file(s) over ${TEXT_LIMITS.fileBytes / (1024 * 1024)} MB (not searched): ${shown}${text.skipped.length > 10 ? ", and more" : ""}`);
   }
   const resolvedVideos = resolvedVideoCountOf(located.videos ?? []);
   if (flaggedVideos > 0) lines.push(`flagged videos: ${flaggedVideos}; located (file:line): ${resolvedVideos}; joined to the dev page: ${videoJoin.pairs.size}; not located: ${flaggedVideos - resolvedVideos}`);
