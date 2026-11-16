@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- An LCP image the served page preloads (a `<link rel=preload as=image>`, its href or a srcset candidate) is not reported as
+  "has no priority". The check read the preloads of the live page only, which missed some of them.
+- A third-party script with no saving left once the lines of its own files and the loading lines are counted is no finding.
+  It is not listed in the findings, the hints or the totals, and no output lists it now. Before, such a vendor was listed with
+  0 KB saving.
+- An inline `<script>` (no `src`) is reported under the same floor as an inline stylesheet: a saving under 1 KB, or under 5%
+  of its transfer bytes, is no finding. Before, a row another line had claimed down to 0 KB stayed in the list.
+
 - `imgtune index` writes nothing into the scanned app's `.imgtune/cache`. Its result cache, its asset digests and its per-page scan output go under the index folder: the folder of `--out-index`, else `.imgtune/index/` in the working directory (`cache/` and `scan/<timestamp>/`). `check` and `audit` keep their cache in `.imgtune/cache`.
 - Dev-server index (`imgtune index`). Run it against a dev server (`next dev`, `astro dev`, `vite`) on the repository, and it
   writes `.imgtune/index/<commit>.json`: for each page, the project files that render its elements (React and Next.js owners,

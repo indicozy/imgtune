@@ -12,7 +12,7 @@ import { MAX_INPUT_PIXELS, openImage } from "./image-open.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
 import { hiddenPagesLine, hiddenVideoPagesLine, commentHints, hiddenSummaryLine, videoRowOf, videoTotalsLine } from "./hints.js";
 import { lcpLinesOf } from "./lcp.js";
-import { loadingFindingsOf, loadingViewOf, normalizedUrlKey, notInDocument, servedPreloadsOf, withoutDoubleClaims } from "./loading.js";
+import { loadingFindingsOf, loadingViewOf, normalizedUrlKey, notInDocument, servedImagePreloadsOf, servedPreloadsOf, withoutDoubleClaims } from "./loading.js";
 import type { EmbedVendor } from "./embeds.js";
 import { MAX_MAX_QUALITIES, MIN_MAX_QUALITIES, planQualityCap, qualitiesLine } from "./qualities-cap.js";
 import type { LocateSummary } from "./locate-join.js";
@@ -2630,6 +2630,8 @@ async function readGroup(
           }
           const lcpImage = lcp?.kind === "image" ? seen.images.find((img) => img.index === lcp.index) : undefined;
           if (documentHtml !== undefined && lcpImage !== undefined && notInDocument(lcpImage.currentSrc, documentHtml)) lcpImage.notInHtml = true;
+          // The image preloads the served page declares, with their srcset candidates: the LCP check counts them as preloaded.
+          if (documentHtml !== undefined && pageContext !== undefined) pageContext.servedImages = servedImagePreloadsOf(documentHtml, pageUrl);
           // A preload the served HTML and its Link header do not name was inserted by script: marked runtime (not judged, loading.ts).
           if (documentHtml !== undefined && pageContext?.preloads !== undefined) {
             // Declared by the served page: a <link rel=preload> element or a Link header entry, compared by its normalised URL.

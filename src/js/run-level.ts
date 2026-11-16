@@ -42,7 +42,9 @@ export function mergeResources(existing: ResourceFinding[], added: ResourceFindi
   const kept = existing.map((f) =>
     f.kind === "loading" && f.details?.check === "unused-preload" && f.savedBytes > 0 && ran.has(f.url) ? { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "executed" } } : f,
   );
-  const merged = capClaimsPerFile([...kept, ...withoutLoadingClaims(kept, added)]);
+  // A vendor row whose saving is 0 once the claims are counted is no finding: its files' own lines and loading lines hold the bytes.
+  // The vendor table keeps its presence and weight (vendors.ts); the row is not in the findings, the hints or the totals.
+  const merged = capClaimsPerFile([...kept, ...withoutLoadingClaims(kept, added)]).filter((f) => !(f.id.startsWith("js:vendor:") && f.savedBytes <= 0));
   return merged.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
 }
 
@@ -72,8 +74,8 @@ export function capClaimsPerFile(findings: ResourceFinding[]): ResourceFinding[]
       if (saved < f.savedBytes) capped.set(f, saved);
     }
   }
-  // A css or minify line cut by another line's claim is judged again on what it keeps: below the floor it is no finding, and
-  // above it the title states the kept saving (a css title says its saving in KB; a minify title says the file's share).
+  // A css, minify or inline js line cut by another line's claim is judged again on what it keeps: below the floor it is no
+  // finding, and above it the title states the kept saving (a css title says its saving in KB; a minify title says the file's share).
   const out: ResourceFinding[] = [];
   for (const f of findings) {
     if (!capped.has(f)) {
@@ -81,7 +83,7 @@ export function capClaimsPerFile(findings: ResourceFinding[]): ResourceFinding[]
       continue;
     }
     const saved = capped.get(f) ?? 0;
-    const isBlock = f.kind === "css" || (f.kind === "js" && f.id.includes(":minify:"));
+    const isBlock = f.kind === "css" || (f.kind === "js" && (f.id.includes(":minify:") || f.details?.inline === true));
     if (isBlock && (saved < TINY_SAVING_BYTES || saved < TINY_SAVING_SHARE * f.bytes)) continue;
     const title = f.title.replace(/\(\d+(?:\.\d)? KB of transfer\)/, `(${kibOf(saved)} of transfer)`);
     out.push({ ...f, savedBytes: saved, title });

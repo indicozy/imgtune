@@ -1,7 +1,7 @@
 // The preloads the served page declares (loading.ts servedPreloadsOf): only a <link rel=preload> element in the HTML, or a Link
 // header preload, counts. A file name that only appears in another attribute (an image srcset) is not a declared preload.
 import { describe, expect, it } from "vitest";
-import { normalizedUrlKey, servedPreloadsOf } from "../src/loading.js";
+import { normalizedUrlKey, servedImagePreloadsOf, servedPreloadsOf } from "../src/loading.js";
 
 const keyOf = (href: string): string => normalizedUrlKey(href, PAGE) ?? "";
 
@@ -34,3 +34,18 @@ describe("servedPreloadsOf", () => {
     expect(a).toBe(b);
   });
 });
+
+describe("servedImagePreloadsOf", () => {
+  it("reads the href and the imagesrcset candidates of each <link rel=preload as=image>, absolute and entity-decoded", () => {
+    const html = `<link rel="preload" as="image" href="//shop.example/cdn/hero.png?format=pjpg&amp;v=1&amp;width=2200" imagesrcset="//shop.example/cdn/hero.png?format=pjpg&amp;v=1&amp;width=2200 1x, //shop.example/cdn/hero.png?format=pjpg&amp;v=1&amp;width=3198 2x">`;
+    const urls = servedImagePreloadsOf(html, PAGE);
+    expect(urls).toContain("https://shop.example/cdn/hero.png?format=pjpg&v=1&width=2200");
+    expect(urls).toContain("https://shop.example/cdn/hero.png?format=pjpg&v=1&width=3198");
+  });
+
+  it("ignores fonts, scripts, modulepreloads and other rels", () => {
+    const html = `<link rel="preload" as="font" href="/f.woff2"><link rel="modulepreload" href="/m.js"><link rel="stylesheet" as="image" href="/s.png"><link rel="preload" as="script" href="/a.js">`;
+    expect(servedImagePreloadsOf(html, PAGE)).toEqual([]);
+  });
+});
+
