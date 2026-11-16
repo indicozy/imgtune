@@ -2,6 +2,7 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A tracking beacon is not a page image. An element drawn at 2 by 2 CSS pixels or less whose file is a 2 by 2 pixel image, has no body, or was never fetched (an ad tag's pixel) is left out of the image list, the findings, the totals and the page's image URL set hash. Before, such a pixel could be reported as an image and made a page look like a different page on the next run.
 - A navigation that a replayed redirect aborts (a redirect that lands on a 204, `ERR_ABORTED`) no longer ends the run. The
   page it belongs to has its own result. Any other internal unhandled rejection is printed, the run goes on, and the exit code
   is 1.
