@@ -270,6 +270,11 @@
 - A video preload's saving is the bytes on load averaged over the viewports measured, the basis of the video's own claim. It was the
   largest viewport's bytes, so one video read as 4568 KB/view in the claim and 3452 KB in its loading finding (svelte-dev 5 addendum).
 
+- A font finding's bytes are what the page transferred (the wire size), not the decoded body the analysis read. An unused face is
+  reported only where it is unused at every viewport (a face used at one viewport is no longer "not used" in another's row), so the
+  font row and the preload row no longer contradict each other (svelte-dev 6, 9). Open: the after scan of svelte-dev still transfers
+  the dm-serif face, so that row's bytes are real transfer; why the browser fetches it after the preload is gone is not yet explained.
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

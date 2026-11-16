@@ -296,7 +296,8 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
     const { record: r, info, format, label } = item;
     const name = fileName(r.url);
     const displayFamily = printable(item.face?.family ?? info.families[0] ?? name, 60);
-    const bytes = r.bytes;
+    // The bytes are what the page transferred (the wire size), not the decoded body the analysis read (val4 svelte-dev 6, 9).
+    const bytes = r.transferBytes ?? r.bytes;
     const id = `font:${hashOf(r.url)}`;
     const common = {
       kind: "font" as const,
@@ -327,6 +328,8 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
         id,
         savedBytes: bytes,
         estimate: false,
+        // Unused at every viewport that loads the face, or not a finding: a face used at another viewport is not "not used".
+        details: { ...common.details, perViewport: "all" },
         title: `font ${name}: ${label}, ${kb(bytes)}, not used (${reason})`,
         fix: [
           `Remove the @font-face and any <link rel="preload"> for ${displayFamily} (${name}), or stop requesting this weight and style.`,
@@ -403,10 +406,10 @@ function duplicateFinding(r: ResourceRecord, first: ResourceRecord): ResourceFin
     id: `font:${hashOf(r.url)}-dup`,
     kind: "font",
     url: r.url,
-    bytes: r.bytes,
-    savedBytes: r.bytes,
+    bytes: r.transferBytes ?? r.bytes,
+    savedBytes: r.transferBytes ?? r.bytes,
     estimate: false,
-    title: `font ${name}: same bytes as ${fileName(first.url)}, downloaded again (${kb(r.bytes)})`,
+    title: `font ${name}: same bytes as ${fileName(first.url)}, downloaded again (${kb(r.transferBytes ?? r.bytes)})`,
     fix: [
       `Load ${fileName(first.url)} from one URL only: keep one @font-face src for it and drop the other copy and any preload that fetches it.`,
     ],

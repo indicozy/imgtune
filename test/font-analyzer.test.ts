@@ -186,6 +186,22 @@ describe("font analyzer: findings", () => {
     expect(unused!.estimate).toBe(false);
   });
 
+  it("an unused face's bytes are what the page transferred, and it is marked for every viewport (val4 svelte-dev 6, 9)", async () => {
+    const body = fixture("synthetic-sans-regular.woff2");
+    const url = "https://page.example.test/fonts/unused.woff2";
+    const out = await analyzer.analyze(
+      [record(url, body, { transferBytes: 1234 })],
+      ctx({
+        usedFonts: [{ family: "Other Family", weight: 400, style: "normal" }],
+        fontFaces: [{ family: "Synthetic Sans", weight: "400", style: "normal", status: "unloaded", url }],
+      }),
+    );
+    const unused = out.find((f) => f.title.includes("not used"));
+    expect(unused?.bytes).toBe(1234);
+    expect(unused?.savedBytes).toBe(1234);
+    expect(unused?.details?.perViewport).toBe("all");
+  });
+
   it("a face the browser rendered with (status loaded) is never called unused", async () => {
     const body = fixture("synthetic-sans-regular.woff2");
     const url = "https://page.example.test/fonts/used.woff2";
