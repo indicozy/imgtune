@@ -39,6 +39,27 @@ export function labelFinding(finding: ResourceFinding, pageUrl: string, late = f
   };
 }
 
+/**
+ * One saving per file where two lines claim the same bytes under different bases (val3 excalidraw 1, radix-website 7):
+ * a third-party script with a vendor line and a file line (both "third-party (ask the vendor)") keeps the larger saving; an SVG
+ * with an SVGO line keeps that line and drops the compression line on the same bytes (its brotli basis is the same file).
+ */
+export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[] {
+  const svgUrls = new Set(findings.filter((f) => f.kind === "svg").map((f) => f.url));
+  const best = new Map<string, ResourceFinding>();
+  for (const f of findings) {
+    if (f.kind === "compression" && svgUrls.has(f.url)) continue;
+    if (f.kind !== "js" || !f.title.startsWith("third-party") || f.url === "") continue;
+    const prev = best.get(f.url);
+    if (prev === undefined || f.savedBytes > prev.savedBytes) best.set(f.url, f);
+  }
+  return findings.filter((f) => {
+    if (f.kind === "compression" && svgUrls.has(f.url)) return false;
+    if (f.kind !== "js" || !f.title.startsWith("third-party") || f.url === "") return true;
+    return best.get(f.url) === f;
+  });
+}
+
 /** The order of a page's findings: by tier (see findingTier), then by bytes saved, then by id. */
 export function sortFindings(findings: ResourceFinding[]): ResourceFinding[] {
   return findings.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
@@ -227,7 +248,7 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
     }
     // A finding about what a viewport shows (details.perViewport "all", e.g. an unused font face) is kept only when every
     // viewport reports it. Savings come first (first-party, then third-party, then leads), informational findings last.
-    const kept = [...byId.values()].filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
+    const kept = oneSavingPerFile([...byId.values()]).filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
     // One claim per byte across the kinds on a file (see claims.ts), so the page's total never counts a file's bytes twice.
     return sortFindings(capClaimsPerFile(kept));
   }, run);
