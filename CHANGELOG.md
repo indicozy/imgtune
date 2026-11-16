@@ -2,6 +2,15 @@
 
 ## 0.4.0 (2026-11-16)
 
+- `scan --locate-only` finds the source of an image the dev build cannot name, by a search of the project text. Before, an Astro,
+  Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the
+  flagged images on the validation apps: vuetify-docs, astrowind, bakerydemo, tldraw). A flagged image with no file after the join is
+  now searched for in the project: by its URL (the query taken out), by the name of the asset its bundler built (Astro, Vite, Next), or
+  by its Wagtail rendition. A match is kept only when exactly one line is left after the element's Vue component files and its alt text
+  narrow the candidates; two matches, or a walk cut short by a size or time cap, locate nothing. The hint says "located by text search"
+  and marks the line unverified unless the line itself names an image element. The search skips node_modules, dist, build and the
+  framework output folders. The "joined, no file" reason counts only what the text search did not locate.
+
 - Programmatic engine API: `imgtune/engine` (createEngine, scanPage) for running scans in-process with a shared browser,
   progress events and abort.
 - License: imgtune 0.4.0 and later is licensed under FSL-1.1-MIT (free to use, modify and run, including in companies and CI,

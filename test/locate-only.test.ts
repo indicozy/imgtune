@@ -122,16 +122,20 @@ describe("the measured, locate and sizes-only flow on a local server", () => {
     }
   }, 180_000);
 
-  it("never guesses a join: a dev page with a different number of the image joins nothing and exits 1", async () => {
+  it("never guesses a join: a dev page with a different number of the image joins nothing; its file:line is only a text match", async () => {
     devState.extra = true;
     try {
       const result = await locateCommand([devUrl, "--locate-only", "--from", join(dir, "measured.json"), "--locate-out", join(dir, "extra.json")], dir, quiet);
-      expect(result.exitCode).toBe(1);
+      // The join is refused, so the dev page gives no file. The project's source names the URL once, so the text search
+      // (locate-text.ts) locates it, labelled as a text match: the run succeeds on that, never on a join.
+      expect(result.exitCode).toBe(0);
       expect(result.output).toMatch(/different number of this URL and alt/);
+      expect(result.output).toMatch(/located by text|text search of the project/);
       const out = JSON.parse(await readFile(join(dir, "extra.json"), "utf8")) as PageResult;
       expect(out.locate?.joined).toBe(0);
       expect(out.locate?.reasons).toEqual({ "count-differs": 1 });
-      expect(out.images?.[0].locator.file).toBeUndefined();
+      expect(out.images?.[0].locator.via).toBe("text-search");
+      expect(out.images?.[0].locator.file).toBe("src/components/ProductCard.tsx");
     } finally {
       devState.extra = false;
     }

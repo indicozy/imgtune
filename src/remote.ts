@@ -1247,6 +1247,11 @@ export interface ObservedLocator {
    * [[FunctionLocation]], nearest first). Read only for the images a locate asks for (see observeViewport).
    */
   functionLocations?: StackFrame[];
+  /**
+   * The component files above an image (Vue's dev build: type.__file, nearest first, absolute). A text search (locate-text.ts)
+   * narrows its candidates to these files. Absent on the other stacks.
+   */
+  frameworkFiles?: string[];
 }
 
 /**
@@ -1593,6 +1598,17 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         }
         return owners;
       };
+      // Vue (dev): the component files above an element, nearest first (type.__file, set by the dev build). Empty on other stacks.
+      const frameworkFilesOf = (el: Element): string[] => {
+        const files: string[] = [];
+        let inst = (el as unknown as { __vueParentComponent?: { type?: { __file?: unknown }; parent?: unknown } }).__vueParentComponent;
+        for (let hops = 0; inst && files.length < maxOwners && hops < 60; hops++) {
+          const file = inst.type?.__file;
+          if (typeof file === "string" && file.length > 0 && file.length <= 1024 && !files.includes(file)) files.push(file);
+          inst = inst.parent as typeof inst;
+        }
+        return files;
+      };
       const cssPath = (el: Element): string => {
         const parts: string[] = [];
         let cur: Element | null = el;
@@ -1797,6 +1813,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             alt: img.getAttribute("alt")?.slice(0, 120) ?? undefined,
             selector: cssPath(img),
             owners: ownersOf(fiberOf(img)),
+            ...(frameworkFilesOf(img).length > 0 ? { frameworkFiles: frameworkFilesOf(img) } : {}),
           },
         };
       });

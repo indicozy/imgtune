@@ -441,7 +441,7 @@ describe("the hints note", () => {
       flaggedAt({ file: "src/d.tsx" }),
     ];
     const located = { ...result, images, locate: block } as unknown as PageResult;
-    expect(locateNoteOf(located, [])).toMatch(/located on the dev page at iphone-15: 3 of 4 flagged image\(s\) have a file:line/);
+    expect(locateNoteOf(located, [])).toMatch(/located at iphone-15: 3 of 4 flagged image\(s\) have a file:line/);
     const none = { ...result, images: images.map((r) => ({ ...r, locator: {} })), locate: block } as unknown as PageResult;
     expect(locateNoteOf(none, [])).toMatch(/at iphone-15: 0 of 4 flagged image/);
     expect(locateNoteOf(result, [{ file: "a.tsx" } as unknown as Hint])).toBeUndefined();
@@ -458,8 +458,8 @@ describe("the hints note", () => {
       { kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator: { file: "src/b.tsx", line: 7 } },
     ];
     const one = { ...result, images, locate: flagged } as unknown as PageResult;
-    expect(locateNoteOf(one, [], "/products/1")).toBe("located on the dev page at iphone-15 (/products/1): 2 of 2 flagged image(s) have a file:line (the others: see scan --locate-only)");
-    expect(locateNoteOf(one, [], undefined)).toMatch(/^located on the dev page at iphone-15: 2 of 2/);
+    expect(locateNoteOf(one, [], "/products/1")).toBe("located at iphone-15 (/products/1): 2 of 2 flagged image(s) have a file:line (from the dev page, or from a text search of the project: see each hint; the others: see scan --locate-only)");
+    expect(locateNoteOf(one, [], undefined)).toMatch(/^located at iphone-15: 2 of 2/);
   });
 });
 

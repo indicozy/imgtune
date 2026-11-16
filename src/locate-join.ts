@@ -9,6 +9,7 @@ import { DEFAULT_VIEWPORTS } from "./config.js";
 import type { ImageLocator, ImagePerViewport, ImageRecord, ResolvedSource } from "./images.js";
 import { cleanOwnerChain, COMPONENT_NAME, projectPath, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
 import { ID_PATTERN } from "./recheck.js";
+import { textSourcePath } from "./locate-text.js";
 import { parseSrcset } from "./srcset-parse.js";
 import type { ObservedImage, ObservedVideo, PageResult, ViewportObservation } from "./remote.js";
 import type { VideoRecord } from "./video-analysis.js";
@@ -58,6 +59,8 @@ export interface DevImage {
   via?: LocatorVia;
   /** The project owner chain above the element (see OwnerSource). */
   ownerChain?: OwnerSource[];
+  /** The framework's own component files above the element, as the dev build gives them (absolute paths; Vue's type.__file). */
+  frameworkFiles?: string[];
 }
 
 /** Why a flagged record did not join: a code for the summary, and the text for the reader. */
@@ -283,6 +286,7 @@ export function devImagesOf(
       kind: source?.check,
       via: source?.via,
       ownerChain: source?.ownerChain,
+      ...(img.locator?.frameworkFiles?.length ? { frameworkFiles: img.locator.frameworkFiles } : {}),
     };
   });
 }
@@ -477,7 +481,7 @@ const isFiniteNumber = (value: unknown): value is number => typeof value === "nu
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const LOCATE_REASON_CODES: readonly string[] = ["not-measured", "no-dev-image", "count-differs", "alt-differs", "no-order", "joined-no-file"];
 const LOCATE_BY: readonly string[] = ["alt-order", "url-unique"];
-const LOCATOR_KINDS: readonly string[] = ["image", "owner", "unread", "unchecked"];
+const LOCATOR_KINDS: readonly string[] = ["image", "owner", "unread", "unchecked", "text"];
 /** Short labels from the scan file (dates, versions): printable, bounded, nothing that could format or inject text. */
 const SAFE_LABEL = /^[A-Za-z0-9 ._:+-]{1,40}$/;
 const MAX_URL_LENGTH = 2048;
@@ -558,7 +562,7 @@ export function cleanRecord(raw: unknown): ImageRecord | undefined {
   }
   const locator: ImageLocator = { ...record.locator };
   if (locator.file !== undefined) {
-    const file = typeof locator.file === "string" ? projectPath(locator.file) : undefined;
+    const file = typeof locator.file !== "string" ? undefined : locator.via === "text-search" ? textSourcePath(locator.file) : projectPath(locator.file);
     if (file === undefined || file !== locator.file) {
       delete locator.file;
       delete locator.line;
@@ -573,7 +577,7 @@ export function cleanRecord(raw: unknown): ImageRecord | undefined {
     if (chain.length > 0) locator.ownerChain = chain;
     else delete locator.ownerChain;
   }
-  if (locator.via !== undefined && locator.via !== "react-dev" && locator.via !== "prod-sourcemap") delete locator.via;
+  if (locator.via !== undefined && locator.via !== "react-dev" && locator.via !== "prod-sourcemap" && locator.via !== "text-search") delete locator.via;
   if (locator.line !== undefined && !(Number.isInteger(locator.line) && locator.line >= 0)) {
     delete locator.line;
   }

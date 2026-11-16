@@ -611,6 +611,8 @@ export function renderHint(hint: Hint, rank: number): string[] {
   if (hint.sizesAuto !== undefined) lines.push(`   alternative: sizes="${safeText(hint.sizesAuto)}" (Chrome, Edge, Firefox 150+; Safari falls back to ${safeText(hint.sizes.proposed ?? "-")})`);
   if (hint.via === "prod-sourcemap") {
     lines.push("   located via the production source map: the component's definition; the image is inside it");
+  } else if (hint.via === "text-search") {
+    lines.push("   located by text search (no framework source data on the page): the project's source names this image's URL or asset on this line; check the line before you edit it");
   }
   if (hint.background === true) {
     lines.push("   css background: no sizes in CSS; serve a file at that width, or image-set() with the density or width variants");
@@ -1371,7 +1373,7 @@ export function locateNoteOf(result: PageResult, hints: Hint[], label?: string):
     // Only a flagged image with a resolved project file and line counts: a joined element whose dev build gave no file is not located.
     const resolved = resolvedCountOf(result.images ?? []);
     const where = label === undefined ? "" : ` (${safeText(label)})`;
-    return `located on the dev page at ${safeText(l.viewport)}${where}: ${resolved} of ${l.flagged} flagged image(s) have a file:line (the others: see scan --locate-only)`;
+    return `located at ${safeText(l.viewport)}${where}: ${resolved} of ${l.flagged} flagged image(s) have a file:line (from the dev page, or from a text search of the project: see each hint; the others: see scan --locate-only)`;
   }
   const without = hints.filter((h) => h.file === undefined).length;
   if (without === 0) return undefined;

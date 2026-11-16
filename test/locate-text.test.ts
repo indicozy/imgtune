@@ -1,0 +1,181 @@
+import { describe, expect, it } from "vitest";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ImageRecord } from "../src/images.js";
+import { applyTextFinds, expandBraces, locateByText, projectRelative, textKeysOf, textSourcePath, TEXT_LIMITS } from "../src/locate-text.js";
+import { cleanRecord } from "../src/locate-join.js";
+
+const PAGE = "http://127.0.0.1:4400/";
+
+function record(id: string, src: string, alt = ""): ImageRecord {
+  return {
+    id,
+    page: PAGE,
+    locator: { component: [], selector: "img", classes: "", loader: "plain-img", alt, urlPattern: src },
+    tunable: { width: true, quality: true },
+    current: { src, srcsetCandidates: [], format: "jpeg" },
+    perViewport: [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 200, neededPx: 600, servedBytes: 200_000, undersized: false, loaded: true }],
+    fix: { sizes: { value: "200px", basis: "layout-formula", rung: "measured-page", branches: [] }, bytes: { saved: 40_000, addedForSharpness: 0 } },
+    evidence: { rung: "measured-page", notes: ["sizes: layout-formula"] },
+  } as unknown as ImageRecord;
+}
+
+/** A throwaway project folder with the given files (relative path to text). */
+async function project(files: Record<string, string>): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "imgtune-text-"));
+  for (const [file, text] of Object.entries(files)) {
+    const path = join(root, file);
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeFile(path, text);
+  }
+  return root;
+}
+
+describe("textKeysOf", () => {
+  it("keys an absolute CDN URL by its path, without the query (the source writes its own query)", () => {
+    expect(textKeysOf("https://images.unsplash.com/photo-1519389950473-47ba0277781c?w=640&q=80", PAGE)).toEqual([
+      { kind: "url", needle: "https://images.unsplash.com/photo-1519389950473-47ba0277781c" },
+    ]);
+  });
+
+  it("keys a same-origin file by its path", () => {
+    expect(textKeysOf("/images/team/john.png?v=2", PAGE)).toEqual([{ kind: "url", needle: "/images/team/john.png" }]);
+  });
+
+  it("reads the file a next/image URL resizes", () => {
+    expect(textKeysOf("/_next/image?url=%2Fimages%2Fa.png&w=64&q=75", PAGE)).toEqual([{ kind: "url", needle: "/images/a.png" }]);
+  });
+
+  it("keys an Astro, Vite and Next built name by its source base name", () => {
+    expect(textKeysOf("/_astro/hero-image.DomMquzz_ZCSEAq.webp", PAGE)).toEqual([{ kind: "asset", base: "hero-image" }]);
+    expect(textKeysOf("/assets/tldraw_sdk_logo_light-ZH3sFs1a.png", PAGE)).toEqual([{ kind: "asset", base: "tldraw_sdk_logo_light" }]);
+    expect(textKeysOf("/_next/static/media/hero.0a1b2c3d4e.png", PAGE)).toEqual([{ kind: "asset", base: "hero" }]);
+  });
+
+  it("adds the Wagtail rendition of a /media/images file after its URL", () => {
+    const keys = textKeysOf("/media/images/breads1.2e16d0ba.format-avif.fill-800x650.avif", PAGE);
+    expect(keys).toEqual([
+      { kind: "url", needle: "/media/images/breads1.2e16d0ba.format-avif.fill-800x650.avif" },
+      { kind: "rendition", token: "fill-800x650" },
+    ]);
+  });
+
+  it("gives no key for a data or blob URL", () => {
+    expect(textKeysOf("data:image/png;base64,AAAA", PAGE)).toEqual([]);
+    expect(textKeysOf("blob:http://127.0.0.1:4400/1234", PAGE)).toEqual([]);
+  });
+});
+
+describe("expandBraces and the result paths", () => {
+  it("expands a brace group of renditions", () => {
+    expect(expandBraces("fill-{250x320-c100,433x487-c100} sizes")).toEqual(["fill-250x320-c100 sizes", "fill-433x487-c100 sizes"]);
+  });
+
+  it("accepts a project source path and refuses a parent, an absolute or a non-source one", () => {
+    expect(textSourcePath("components/Card.vue")).toBe("components/Card.vue");
+    expect(textSourcePath("templates/includes/card/picture-card.html")).toBe("templates/includes/card/picture-card.html");
+    expect(textSourcePath("../x.vue")).toBeUndefined();
+    expect(textSourcePath("/etc/x.vue")).toBeUndefined();
+    expect(textSourcePath("assets/logo.png")).toBeUndefined();
+  });
+
+  it("makes a project-relative path of a file under the root", () => {
+    expect(projectRelative("/w/app", "/w/app/src/A.vue")).toBe("src/A.vue");
+    expect(projectRelative("/w/app", "/w/other/A.vue")).toBeUndefined();
+  });
+});
+
+describe("locateByText", () => {
+  it("locates a unique URL literal, skipping node_modules, dist and build output", async () => {
+    const root = await project({
+      "src/Gallery.vue": "<template>\n  <img :src=\"avatar\" />\n</template>\n<script>\nconst avatar = 'https://cdn.example.com/docs/images/mice/10.png'\n</script>\n",
+      "node_modules/pkg/index.js": "const a = 'https://cdn.example.com/docs/images/mice/10.png'\n",
+      "dist/assets/app.js": "const b = 'https://cdn.example.com/docs/images/mice/10.png'\n",
+    });
+    const r = record("r1", "https://cdn.example.com/docs/images/mice/10.png?w=40");
+    const out = await locateByText([r], { root, owners: () => undefined });
+    expect(out.complete).toBe(true);
+    expect(out.located).toBe(1);
+    // The URL is a data entry (no image element on its line): located, but labelled as text, not as an image.
+    expect(out.finds.get("r1")).toMatchObject({ file: "src/Gallery.vue", line: 5, via: "url", kind: "text" });
+  });
+
+  it("does not guess between two files that both write the URL, and narrows to the owner files when the dev page gives them", async () => {
+    const root = await project({
+      "src/Dashboard.vue": "<script>\nconst items = [\n  { avatar: 'https://cdn.example.com/mice/10.png' },\n]\n</script>\n",
+      "src/examples/slot-loader.vue": "<script>\nconst x = 'https://cdn.example.com/mice/10.png'\n</script>\n",
+    });
+    const r = record("r2", "https://cdn.example.com/mice/10.png");
+    const none = await locateByText([r], { root, owners: () => undefined });
+    expect(none.located).toBe(0);
+    expect(none.ambiguous).toBe(1);
+    const owned = await locateByText([r], { root, owners: () => ["src/Dashboard.vue"] });
+    expect(owned.finds.get("r2")).toMatchObject({ file: "src/Dashboard.vue", line: 3 });
+  });
+
+  it("uses the alt text to choose between two lines of one owner file", async () => {
+    const root = await project({
+      "src/Hero.astro": "<Image src='/a/one.png' alt='First' />\n<Image src='/a/one.png' alt='Second' />\n",
+    });
+    const r = record("r3", "https://cdn.example.com/a/one.png", "Second");
+    // The URL is written on two lines of one file: the alt text picks the one with it nearby.
+    const out = await locateByText([r], { root, owners: () => undefined });
+    expect(out.located).toBe(0);
+    const url = await locateByText([record("r4", "/a/one.png", "Second")], { root, owners: () => undefined });
+    expect(url.located).toBe(1);
+    expect(url.finds.get("r4")).toMatchObject({ file: "src/Hero.astro", line: 2 });
+  });
+
+  it("follows an imported asset to the line that uses its import name, not to the import", async () => {
+    const root = await project({
+      "src/pages/index.tsx": "import tldrawSdkLogoLight from '../../assets/tldraw_sdk_logo_light.png'\n\nexport function Page() {\n  return <img alt=\"tldraw SDK\" src={tldrawSdkLogoLight} />\n}\n",
+    });
+    const r = record("r5", "https://site.example/assets/tldraw_sdk_logo_light-ZH3sFs1a.png");
+    const out = await locateByText([r], { root, owners: () => undefined });
+    expect(out.located).toBe(1);
+    expect(out.finds.get("r5")).toMatchObject({ file: "src/pages/index.tsx", line: 4, via: "asset", kind: "image" });
+  });
+
+  it("locates a Wagtail rendition written once in a template, expanding brace groups", async () => {
+    const root = await project({
+      "templates/includes/card.html": "{% picture page.image format-{avif,webp,jpeg} fill-{250x320-c100,433x487-c100} %}\n",
+      "templates/other.html": "<p>nothing here</p>\n",
+    });
+    const r = record("r6", "https://site.example/media/images/breads1.2e16d0ba.format-avif.fill-433x487-c100.avif");
+    const out = await locateByText([r], { root, owners: () => undefined });
+    expect(out.finds.get("r6")).toMatchObject({ file: "templates/includes/card.html", line: 1, via: "rendition" });
+  });
+
+  it("locates nothing when a read was cut short by the size cap", async () => {
+    const big = "x".repeat(TEXT_LIMITS.fileBytes + 10);
+    const root = await project({
+      "src/Big.tsx": `const u = 'https://cdn.example.com/a/one.png'\n${big}`,
+    });
+    const out = await locateByText([record("r7", "https://cdn.example.com/a/one.png")], { root, owners: () => undefined });
+    expect(out.complete).toBe(false);
+    expect(out.located).toBe(0);
+    expect(out.none).toBe(1);
+  });
+});
+
+describe("applyTextFinds and the round trip", () => {
+  it("writes the find on the record, and a text-search result survives the saved-scan check", async () => {
+    const root = await project({ "src/Gallery.vue": "<script>\nconst a = 'https://cdn.example.com/x/y.png'\n</script>\n" });
+    const r = record("r8", "https://cdn.example.com/x/y.png");
+    const out = await locateByText([r], { root, owners: () => undefined });
+    const [located] = applyTextFinds([r], out.finds);
+    expect(located.locator).toMatchObject({ file: "src/Gallery.vue", line: 2, via: "text-search", kind: "text", verified: false });
+    expect(located.evidence.notes.some((n) => /found by text search/.test(n))).toBe(true);
+    const kept = cleanRecord(located);
+    expect(kept?.locator.file).toBe("src/Gallery.vue");
+    expect(kept?.locator.via).toBe("text-search");
+    expect(kept?.locator.kind).toBe("text");
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("does not change a record that already has a file from the dev build", () => {
+    const r = { ...record("r9", "https://cdn.example.com/x.png"), locator: { ...record("r9", "https://cdn.example.com/x.png").locator, file: "src/Dev.tsx", line: 7 } } as ImageRecord;
+    expect(applyTextFinds([r], new Map([["r9", { file: "src/Other.tsx", line: 1, kind: "text", basis: "x", via: "url" }]]))[0]).toBe(r);
+  });
+});

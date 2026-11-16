@@ -1,0 +1,344 @@
+// The source-text fallback of `scan --locate-only`. Where the dev build gives no project file and line (Astro, Django and
+// Wagtail templates, a Vue page with no owner data, an imported asset on a bundler), a flagged image is searched for in the
+// project's own sources by its URL, by the name of the asset its bundler built, or by the Wagtail rendition it asks for. A
+// result is kept only when exactly one line matches once the element's owner files (Vue's component chain, read on the dev
+// page) and its alt text narrow the candidates. The walk and the reads are bounded: a walk cut short by a cap proves nothing,
+// so it locates nothing. A text match is labelled as one: the line is the place the URL or asset is written, which is not
+// always the element's markup.
+
+import { readFile, readdir, stat } from "node:fs/promises";
+import { join, sep } from "node:path";
+import type { ImageRecord } from "./images.js";
+
+/** Bounds of the text search: files listed, bytes read, one file's size, and the whole search's time. */
+export const TEXT_LIMITS = { files: 20_000, bytes: 96 * 1024 * 1024, fileBytes: 2 * 1024 * 1024, ms: 15_000 } as const;
+
+/** Folders that hold no project source: dependencies, build output, caches, virtual environments, version control. */
+const SKIP_DIRS = new Set([
+  "node_modules", ".git", "dist", "build", "out", ".next", ".nuxt", ".output", ".astro", ".svelte-kit", ".vercel", ".netlify",
+  ".turbo", ".cache", ".parcel-cache", "coverage", "vendor", "__pycache__", ".venv", "venv", "target",
+]);
+
+/** The file names a text search reads: scripts, the component formats, and the server templates of the Python, PHP and Ruby stacks. */
+const SOURCE_NAME = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|mdx|html?|njk|twig|liquid|erb|php|hbs|ejs|jinja2?|j2|py)$/i;
+/** A project path the text search may name in a result (checked again when a saved scan is read). */
+const RESULT_PATH = /^[\w@.\-/[\]() +]+$/;
+const ASSET_EXT = "(?:png|jpe?g|webp|avif|gif|svg)";
+
+/** A bundler's built name of an image: Astro (`/_astro/name.HASH.ext`), Vite (`/assets/name-HASH.ext`), Next (`/_next/static/media/name.HASH.ext`). */
+const BUILT_ASSETS: readonly RegExp[] = [
+  /^\/_astro\/(.+?)\.[A-Za-z0-9_-]{8}(?:_[A-Za-z0-9_-]+)?\.(?:avif|webp|png|jpe?g|gif|svg)$/i,
+  /^\/assets\/(.+?)-[A-Za-z0-9_-]{8}\.(?:png|jpe?g|webp|avif|gif|svg)$/i,
+  /^\/_next\/static\/media\/(.+?)\.[0-9a-f]{8,}\.(?:png|jpe?g|webp|avif|gif|svg)$/i,
+];
+/** A Wagtail rendition filter: fill-WxH[-cN], fit/min/max-WxH, width-N, height-N. */
+const RENDITION = /^(?:fill|fit|min|max)-\d+x\d+(?:-c\d+)?$|^(?:width|height)-\d+$/;
+/** A line that names an image element: an <img>, <Image>, <picture>, <source>, <video>, a srcset, or a server template image tag. */
+const IMAGE_ON_LINE = /<(?:img|Image|picture|source|video)(?=[\s/>]|$)|\bsrc[sS]et\s*[={]|\{%\s*(?:picture|image)\b|\{\{\s*(?:picture|image)\b/;
+/** An import or a require: its line names a module, so its file name is not the render site. */
+const IMPORT_LINE = /^\s*import\b|\brequire\s*\(/;
+/** The binding an import or a require gives a module. */
+const BINDING = /(?:^\s*import\s+(?:type\s+)?|(?:const|let|var)\s+)([A-Za-z_$][\w$]*)\s*(?:from\b|=\s*require\s*\()/;
+
+/** One way to find an image in the sources, most specific first. */
+export type TextKey = { kind: "url"; needle: string } | { kind: "asset"; base: string } | { kind: "rendition"; token: string };
+
+/** The keys to search for an image URL, most specific first. Empty when the URL is not an http(s) one. */
+export function textKeysOf(src: string, pageUrl: string, depth = 0): TextKey[] {
+  let url: URL;
+  let page: URL;
+  try {
+    url = new URL(src, pageUrl);
+    page = new URL(pageUrl);
+  } catch {
+    return [];
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return [];
+  // next/image: the file it resizes is the url parameter (one level; a nested proxy is not followed).
+  if (url.pathname === "/_next/image" && depth === 0) {
+    const inner = url.searchParams.get("url");
+    return inner ? textKeysOf(inner, pageUrl, 1) : [];
+  }
+  for (const re of BUILT_ASSETS) {
+    const m = re.exec(url.pathname);
+    if (m && !m[1].includes("/") && m[1] !== "") return [{ kind: "asset", base: m[1] }];
+  }
+  const keys: TextKey[] = [];
+  const origin = url.origin === page.origin ? "" : url.origin;
+  const needle = `${origin}${url.pathname}`;
+  if (url.pathname.length > 1 && needle.length >= 8) keys.push({ kind: "url", needle });
+  if (url.pathname.startsWith("/media/images/")) {
+    const token = (url.pathname.split("/").pop() ?? "").split(".").find((s) => RENDITION.test(s));
+    if (token !== undefined) keys.push({ kind: "rendition", token });
+  }
+  return keys;
+}
+
+/** A project-relative path a text result may carry: relative, no parent segment, a source name, and plain characters. */
+export function textSourcePath(path: string): string | undefined {
+  if (path.length === 0 || path.length > 256 || path.startsWith("/") || path.includes("\\")) return undefined;
+  if (path.split("/").some((s) => s === "..")) return undefined;
+  if (!RESULT_PATH.test(path) || !SOURCE_NAME.test(path)) return undefined;
+  return path;
+}
+
+/** The source files under `root`, relative and sorted, and whether the walk was complete (no cap or time limit cut it). */
+export async function listSourceTexts(root: string, deadline: number): Promise<{ files: string[]; complete: boolean }> {
+  const files: string[] = [];
+  let complete = true;
+  const walk = async (dir: string, rel: string): Promise<void> => {
+    if (!complete) return;
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => undefined);
+    if (entries === undefined) {
+      if (rel !== "") complete = false;
+      return;
+    }
+    for (const entry of entries) {
+      if (Date.now() > deadline || files.length >= TEXT_LIMITS.files) {
+        complete = false;
+        return;
+      }
+      const full = join(dir, entry.name);
+      const path = rel === "" ? entry.name : `${rel}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (!SKIP_DIRS.has(entry.name)) await walk(full, path);
+      } else if (entry.isFile() && SOURCE_NAME.test(entry.name)) {
+        files.push(path);
+      }
+    }
+  };
+  await walk(root, "");
+  return { files: files.sort(), complete };
+}
+
+/** The lines of each listed file, read within the byte budget and the deadline. Any file that could not be read fully is a cut. */
+export async function readSourceLines(root: string, files: string[], deadline: number): Promise<{ lines: Map<string, string[]>; complete: boolean }> {
+  const lines = new Map<string, string[]>();
+  let bytes = 0;
+  for (const file of files) {
+    if (Date.now() > deadline) return { lines, complete: false };
+    const path = join(root, ...file.split("/"));
+    let info;
+    try {
+      info = await stat(path);
+    } catch {
+      return { lines, complete: false };
+    }
+    if (!info.isFile()) continue;
+    if (info.size > TEXT_LIMITS.fileBytes || bytes + info.size > TEXT_LIMITS.bytes) return { lines, complete: false };
+    bytes += info.size;
+    let text: string;
+    try {
+      text = await readFile(path, "utf8");
+    } catch {
+      return { lines, complete: false };
+    }
+    lines.set(file, text.split("\n"));
+  }
+  return { lines, complete: true };
+}
+
+const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A line's variants with its one-level brace groups expanded (`fill-{a,b}` gives `fill-a` and `fill-b`), bounded. */
+export function expandBraces(text: string, depth = 0): string[] {
+  const m = /\{([^{}]*,[^{}]*)\}/.exec(text);
+  if (!m || depth > 3) return [text];
+  const out: string[] = [];
+  for (const alt of m[1].split(",")) {
+    out.push(...expandBraces(text.slice(0, m.index) + alt + text.slice(m.index + m[0].length), depth + 1));
+    if (out.length >= 64) break;
+  }
+  return out.slice(0, 64);
+}
+
+/** A candidate line: the file, its 0-based line, and what matched it (the basis the result states). */
+interface Candidate {
+  file: string;
+  index: number;
+  basis: string;
+}
+
+/** Every line that a key matches, before any narrowing. */
+function candidatesOf(key: TextKey, lines: Map<string, string[]>): Candidate[] {
+  const out: Candidate[] = [];
+  if (key.kind === "url") {
+    for (const [file, rows] of lines) {
+      rows.forEach((row, index) => {
+        if (row.includes(key.needle)) out.push({ file, index, basis: "its URL is written on this line" });
+      });
+    }
+    return out;
+  }
+  if (key.kind === "rendition") {
+    const token = new RegExp(`(?<![\\w-])${escapeRe(key.token)}(?![\\w-])`);
+    for (const [file, rows] of lines) {
+      rows.forEach((row, index) => {
+        if (!row.includes(key.token) && !row.includes("{")) return;
+        if (token.test(row) || (row.includes("{") && expandBraces(row).some((v) => token.test(v)))) {
+          out.push({ file, index, basis: `its rendition ${key.token} is written on this line` });
+        }
+      });
+    }
+    return out;
+  }
+  // An asset: the file named by its base (any served format). An import binds it to a name; the render site is a line of the
+  // importing file that uses the name. A line that names the file itself (a prop or a list entry) is a candidate too.
+  const named = new RegExp(`(?:^|[\\/'"\`(=\\s])${escapeRe(key.base)}\\.${ASSET_EXT}(?![\\w-])`);
+  for (const [file, rows] of lines) {
+    const idents = new Set<string>();
+    rows.forEach((row) => {
+      if (!IMPORT_LINE.test(row) || !named.test(row)) return;
+      const bound = BINDING.exec(row);
+      if (bound) idents.add(bound[1]);
+    });
+    rows.forEach((row, index) => {
+      if (IMPORT_LINE.test(row)) return;
+      if (named.test(row)) {
+        out.push({ file, index, basis: `the file name ${key.base} is written on this line` });
+        return;
+      }
+      for (const ident of idents) {
+        if (new RegExp(`\\b${escapeRe(ident)}\\b`).test(row)) {
+          out.push({ file, index, basis: `the asset ${key.base}, imported as ${ident}, is used on this line` });
+          return;
+        }
+      }
+    });
+  }
+  return out;
+}
+
+/** The narrowing of the candidates: the element's owner files, then its alt text. Undefined when no single line is left. */
+function narrow(candidates: Candidate[], lines: Map<string, string[]>, owners: Set<string> | undefined, alt: string | undefined): Candidate[] {
+  let left = candidates;
+  if (left.length > 1 && owners !== undefined && owners.size > 0) {
+    const inOwners = left.filter((c) => owners.has(c.file));
+    if (inOwners.length > 0) left = inOwners;
+  }
+  if (left.length > 1 && alt !== undefined && alt.trim() !== "") {
+    // The alt on the candidate's own line wins; otherwise one within three lines of it (a multi-line element).
+    const same = left.filter((c) => (lines.get(c.file)?.[c.index] ?? "").includes(alt));
+    if (same.length > 0) {
+      left = same;
+    } else {
+      const near = left.filter((c) => {
+        const rows = lines.get(c.file) ?? [];
+        const from = Math.max(0, c.index - 3);
+        const to = Math.min(rows.length - 1, c.index + 3);
+        for (let i = from; i <= to; i++) if (rows[i].includes(alt)) return true;
+        return false;
+      });
+      if (near.length > 0) left = near;
+    }
+  }
+  return left;
+}
+
+/** The text result of one flagged image. `image`: its line renders an image; `text`: it is where the URL or asset is named. */
+export interface TextFind {
+  file: string;
+  /** 1-based, as a file:line is printed. */
+  line: number;
+  kind: "image" | "text";
+  /** What matched (for the record's note). */
+  basis: string;
+  /** The key that found it: url, asset or rendition. */
+  via: TextKey["kind"];
+}
+
+/** The outcome of the text search over the flagged images that had no file:line. */
+export interface TextLocate {
+  /** The found lines, by record id. */
+  finds: Map<string, TextFind>;
+  /** Images searched. */
+  searched: number;
+  /** Images with exactly one line left (also in `finds`). */
+  located: number;
+  /** Images whose keys matched more than one line after narrowing. */
+  ambiguous: number;
+  /** Images whose keys matched nothing. */
+  none: number;
+  /** False when a cap or the time limit cut the walk or the reads: nothing is then located. */
+  complete: boolean;
+}
+
+/**
+ * Searches the project for each record's image. `owners` gives the project-relative files of the element's dev owners, when the
+ * dev page had them (Vue's component chain). Keys are tried in order (URL, then the asset, then the rendition): the first key
+ * that leaves one line wins, and a key that matches several lines is kept as ambiguous unless a later key finds one.
+ */
+export async function locateByText(
+  targets: ImageRecord[],
+  opts: { root: string; owners: (record: ImageRecord) => string[] | undefined },
+): Promise<TextLocate> {
+  const result: TextLocate = { finds: new Map(), searched: targets.length, located: 0, ambiguous: 0, none: 0, complete: true };
+  if (targets.length === 0) return result;
+  const deadline = Date.now() + TEXT_LIMITS.ms;
+  const listed = await listSourceTexts(opts.root, deadline);
+  const read = await readSourceLines(opts.root, listed.files, deadline);
+  result.complete = listed.complete && read.complete;
+  if (!result.complete) {
+    result.none = targets.length;
+    return result;
+  }
+  const lines = read.lines;
+  const memo = new Map<string, Candidate[]>();
+  for (const record of targets) {
+    const keys = textKeysOf(record.current.src ?? "", record.page);
+    const owners = opts.owners(record);
+    const ownerSet = owners !== undefined ? new Set(owners) : undefined;
+    const alt = record.locator.alt;
+    let found: TextFind | undefined;
+    let sawAmbiguous = false;
+    for (const key of keys) {
+      const memoKey = JSON.stringify(key);
+      let all = memo.get(memoKey);
+      if (all === undefined) {
+        all = candidatesOf(key, lines);
+        memo.set(memoKey, all);
+      }
+      const left = narrow(all, lines, ownerSet, alt);
+      if (left.length === 1) {
+        const c = left[0];
+        const rows = lines.get(c.file) ?? [];
+        // An image only when the matched line itself names an image element: a URL written in a data entry is "text".
+        const kind = IMAGE_ON_LINE.test(rows[c.index] ?? "") ? "image" : "text";
+        found = { file: c.file, line: c.index + 1, kind, basis: c.basis, via: key.kind };
+        break;
+      }
+      if (left.length > 1) sawAmbiguous = true;
+    }
+    if (found !== undefined) {
+      result.finds.set(record.id, found);
+      result.located++;
+    } else if (sawAmbiguous) {
+      result.ambiguous++;
+    } else {
+      result.none++;
+    }
+  }
+  return result;
+}
+
+/** A project-relative path of an absolute one under `root`, with forward slashes; undefined when it is outside. */
+export function projectRelative(root: string, absolute: string): string | undefined {
+  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+  if (!absolute.startsWith(prefix)) return undefined;
+  return absolute.slice(prefix.length).split(sep).join("/");
+}
+
+/**
+ * The records with a text find written on them: the file and line, the kind, `via: "text-search"`, and a note that says how it was
+ * found. A record that already has a file (from the dev build) is returned unchanged.
+ */
+export function applyTextFinds(records: ImageRecord[], finds: Map<string, TextFind>): ImageRecord[] {
+  return records.map((record) => {
+    const find = finds.get(record.id);
+    if (find === undefined || record.locator.file !== undefined) return record;
+    const locator = { ...record.locator, file: find.file, line: find.line, kind: find.kind, verified: find.kind === "image", via: "text-search" as const };
+    const notes = record.evidence.notes.filter((note) => !/^(source|component): /.test(note));
+    notes.push(`source: ${find.file}:${find.line} (found by text search: ${find.basis}; ${find.kind === "image" ? "the line renders an image" : "the line names the image; check it renders it"})`);
+    return { ...record, locator, evidence: { ...record.evidence, notes } };
+  });
+}
