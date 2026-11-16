@@ -596,11 +596,12 @@ export function preloadFindings(input: LoadingInput): ResourceFinding[] {
     const bytes = Math.max(...unused.map((v) => fetchedBytesOf(v, href) ?? 0));
     const file = fileOf(href);
     const viewports = unused.map((v) => v.viewport);
-    const detail = `${as}, ${kbOf(bytes)}/view`;
     // The preload costs its bytes at every view and the fix saves them only at the unused views: the saving is the average per view
     // (a font used at 2 of 6 views saves 4/6 of its bytes per view, not all of them).
     const viewCount = Math.max(input.views.length, used.length + unused.length, 1);
     const savedPerView = (bytes * unused.length) / viewCount;
+    // The title states the averaged figure when the preload is used at some views (the saving), and the full size it costs when loaded.
+    const detail = used.length === 0 ? `${as}, ${kbOf(bytes)}/view` : `${as}, ${kbOf(savedPerView)}/view saved on average over ${viewCount} views (${kbOf(bytes)} loaded)`;
     const base = { id: `loading:preload:${as}:${sha1(href).slice(0, 12)}`, kind: "loading" as const, url: href, bytes, savedBytes: savedPerView, estimate: false };
     if (used.length === 0) {
       out.push({
