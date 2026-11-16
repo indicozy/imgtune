@@ -56,6 +56,12 @@ export function hashOf(buffer: Buffer): string {
   return hash;
 }
 
+/** Optional observers of the jobs: `job` after each job (done of total), `stop` checked before each job starts. */
+export interface EstimateHooks {
+  job?: (done: number, total: number) => void;
+  stop?: () => boolean;
+}
+
 export class EstimateRegistry {
   private readonly jobs = new Map<string, Job>();
   private readonly outcomes = new Map<string, Outcome>();
@@ -107,16 +113,19 @@ export class EstimateRegistry {
   }
 
   /** Runs every collected job once, `limit` at a time. A job under the threshold is skipped; a job that throws gives no value. */
-  async runJobs(limit: number): Promise<void> {
+  async runJobs(limit: number, hooks: EstimateHooks = {}): Promise<void> {
     this.ran = true;
     const list = [...this.jobs.entries()];
+    let done = 0;
     await mapLimit(list, limit, async ([key, job]) => {
+      if (hooks.stop?.() === true) return;
       if (job.maxSaving < ESTIMATE_MIN_SAVING_BYTES) {
         this.skipped++;
-        return;
+      } else {
+        const run = await countGpuFallbacks(() => job.run().catch(() => undefined));
+        this.outcomes.set(key, { value: run.value, fallbacks: run.fallbacks });
       }
-      const run = await countGpuFallbacks(() => job.run().catch(() => undefined));
-      this.outcomes.set(key, { value: run.value, fallbacks: run.fallbacks });
+      hooks.job?.(++done, list.length);
     });
   }
 
@@ -130,10 +139,16 @@ export class EstimateRegistry {
  * `analyse` runs again to read the results. For one page (a single scan or a test) this is the two phases of a whole run.
  * Also gives the CPU fallbacks of the jobs it read.
  */
-export async function withEstimates<T>(analyse: (store: EstimateStore) => Promise<T>, limit: number): Promise<{ value: T; fallbacks: number }> {
+export async function withEstimates<T>(
+  analyse: (store: EstimateStore) => Promise<T>,
+  limit: number,
+  hooks: EstimateHooks & { collected?: (value: T) => void } = {},
+): Promise<{ value: T; fallbacks: number }> {
   const registry = new EstimateRegistry();
-  await analyse(registry.collector());
-  await registry.runJobs(limit);
+  // The collect pass always runs: the optional call must not skip it when there is no `collected` hook.
+  const collected = await analyse(registry.collector());
+  hooks.collected?.(collected);
+  await registry.runJobs(limit, hooks);
   const tally = { fallbacks: 0 };
   const value = await analyse(registry.reader(tally));
   return { value, fallbacks: tally.fallbacks };
