@@ -260,7 +260,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, rightCandidate, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal } from "./candidates.js";
+import { UNDERSIZED_RATIO, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, type PictureSource } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1228,6 +1228,8 @@ export interface ObservedImage {
   theme?: true;
   /** A hidden element's own and ancestors' class attributes (nearest first; a data-theme ancestor carries a marker): see isThemePair. */
   themeClasses?: string[];
+  /** The <source> elements of the <picture> the image sits in (type and srcset), when it sits in one: see servedCandidatesOf. */
+  sources?: PictureSource[];
   /** Hidden at the snapshot and not re-read (past REVEAL_CAP): its reason is the snapshot's, unverified. */
   unstable?: "unknown";
 }
@@ -1800,6 +1802,12 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         }
         return out;
       };
+      // The <source> children of the picture an image sits in (type and srcset), in order.
+      const pictureSourcesOf = (el: HTMLImageElement): { type: string; srcset: string }[] => {
+        const picture = el.closest("picture");
+        if (picture === null) return [];
+        return Array.from(picture.querySelectorAll(":scope > source"), (src) => ({ type: src.getAttribute("type") ?? "", srcset: src.getAttribute("srcset") ?? "" }));
+      };
       const images = Array.from(document.querySelectorAll("img"), (img, index) => {
         const rect = img.getBoundingClientRect();
         const hidden = light ? undefined : hiddenReasonOf(img, rect);
@@ -1812,6 +1820,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           renderedWidth: rect.width,
           renderedHeight: rect.height,
           srcset: img.getAttribute("srcset") ?? "",
+          ...(img.closest("picture") !== null ? { sources: pictureSourcesOf(img) } : {}),
           sizes: img.getAttribute("sizes") ?? undefined,
           classes: img.getAttribute("class") ?? "",
           nextImage: img.hasAttribute("data-nimg"),
@@ -3293,7 +3302,7 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   if (flatness !== undefined) instance.flatness = flatness;
   if (flatness?.flat === true) ctx.flatBuffers?.offer(img.currentSrc, response.buffer as Buffer, response.bytes);
 
-  const candidates = parseSrcset(img.srcset, ctx.pageUrl);
+  const candidates = servedCandidatesOf(img, ctx.pageUrl);
   if (candidates.length > 0) {
     const largest = Math.max(...candidates.map((c) => c.width));
     const need = neededWidth(img.renderedWidth, dpr, largest);
