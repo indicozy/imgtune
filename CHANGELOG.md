@@ -207,6 +207,7 @@
 - The hints command prints the locate line once per page that has flagged images, and names the page when several are given. Before, a page with no flagged image printed "located on the dev page at <viewport>: 0 of 0 flagged image(s)", so the line appeared twice for two pages.
 - The resource totals line in the check summary is plain text. Before, `summary.md` showed `resources&#58;` and `&#126;145 KB`.
 - A "split or lazy-load" finding on a framework runtime file is labelled "framework runtime: not counted" and saves nothing, so it is not in the totals. A file is framework runtime when its unused bytes are all react, react-dom, react-router, scheduler, next, astro, svelte, vue or nuxt code (the source map's module attribution), or, with no source map, when its name is a bundler's runtime name (`entry.client`, `jsx-runtime`, `framework-`, `main-app`). Before, the react-router runtime chunks were counted as about 71 KB per view of savings that the site cannot act on.
+- `locate` joins an Astro image on the dev server: the dev page's `/_image/?href=<source>` URL and the built `/_astro/<name>.<hash>.<ext>` file join by the source file's base name. Before, the URL join matched 0 of 6 flagged images on the starlight dev page and reported no file:line for any of them.
 
 ## 0.3.0 (2026-11-15)
 
