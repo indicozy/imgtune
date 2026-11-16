@@ -86,8 +86,11 @@ function fileOf(url: string): string {
 /** Transfer bytes per source byte of a file: the compressed size spread over its size. */
 const ratioOf = (c: ChunkInput): number => (c.totalBytes > 0 ? c.transferBytes / c.totalBytes : 0);
 
-/** The file-level finding: the share of the file unused on the page, applied to its transfer bytes. */
-function fileFinding(c: ChunkInput, unusedShare: number, key: string): ResourceFinding {
+/**
+ * The file-level finding: the share of the file unused on the page, applied to its transfer bytes. `inline`: the file is one of the
+ * page's inline blocks (its URL is the page's), so its saving is a share of the document's transfer bytes (see page-input.ts).
+ */
+function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: boolean): ResourceFinding {
   const file = fileOf(c.url);
   const saved = unusedShare * c.transferBytes;
   return {
@@ -100,7 +103,7 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string): ResourceF
     title: `${file}: ${pct(unusedShare)} unused on this page (${kib(saved)} of transfer)`,
     fix: [`split or lazy-load: ${file} uses ${pct(1 - unusedShare)} on this page`],
     // The sizes are of the captured text (decoded); the saving is the unused share of the transfer bytes.
-    details: { unusedShare, decodedBytes: c.totalBytes, usedBytes: c.usedBytes },
+    details: { unusedShare, decodedBytes: c.totalBytes, usedBytes: c.usedBytes, ...(inline ? { inline: true } : {}) },
   };
 }
 
@@ -310,9 +313,10 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
       if (c.totalBytes > 0 && !flagged) {
         const unusedShare = (c.totalBytes - c.usedBytes) / c.totalBytes;
         if (unusedShare >= FILE_UNUSED_MIN) {
-          const file = fileFinding(c, unusedShare, key);
-          // A CSS file's tiny saving is not a finding (see tinySaving); a JS file's line stands as before.
-          if (c.kind !== "css" || !tinySaving(file.savedBytes, c)) perPage[i].push(file);
+          const inline = c.url === pages[i].pageUrl;
+          const file = fileFinding(c, unusedShare, key, inline);
+          // A CSS file's or an inline block's tiny saving is not a finding (see tinySaving); a first-party JS file's line stands as before.
+          if (!((c.kind === "css" || inline) && tinySaving(file.savedBytes, c))) perPage[i].push(file);
           claimedShare = unusedShare;
         }
       }

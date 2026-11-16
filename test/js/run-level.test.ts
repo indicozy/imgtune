@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { pageJsCssInput, type PageJsCssInput } from "../../src/js/page-input.js";
 import { isJsCss, jsCssLinesOf, mergeResources, runJsCssFindings } from "../../src/js/run-level.js";
@@ -110,6 +111,19 @@ describe("mergeResources", () => {
     const cover = finding("loading:doc2", 4000, { kind: "loading", url: pageUrl, bytes: 10000 });
     const cut = finding("css:inline2", 6000, { kind: "css", url: pageUrl, bytes: 10000, title: `${pageUrl}: 60% unused on this page (5.9 KB of transfer)` });
     const kept = mergeResources([cover], [cut]).find((f) => f.id === "css:inline2");
+    expect(kept?.savedBytes).toBe(6000);
+    expect(kept?.title).toContain("5.9 KB of transfer");
+  });
+
+  it("drops an inline js row whose claim is cut below the floor, and keeps the title number equal to a kept saving", () => {
+    const pageUrl = `${SITE}/`;
+    const loading = finding("loading:doc", 5508, { kind: "loading", url: pageUrl, bytes: 5508 });
+    const inlineJs = finding("js:inline", 750, { url: pageUrl, bytes: 1047, details: { inline: true }, title: `${pageUrl}: 72% unused on this page (0.7 KB of transfer)` });
+    expect(mergeResources([loading], [inlineJs]).map((f) => f.id)).toEqual(["loading:doc"]);
+    // Above the floor after the cut: the row stays, with the kept saving (6000 of 8000 is left) in its title.
+    const cover = finding("loading:doc2", 4000, { kind: "loading", url: pageUrl, bytes: 10000 });
+    const big = finding("js:inline2", 8000, { url: pageUrl, bytes: 10000, details: { inline: true }, title: `${pageUrl}: 80% unused on this page (7.8 KB of transfer)` });
+    const kept = mergeResources([cover], [big]).find((f) => f.id === "js:inline2");
     expect(kept?.savedBytes).toBe(6000);
     expect(kept?.title).toContain("5.9 KB of transfer");
   });
@@ -278,6 +292,37 @@ describe("one claim per byte: inline blocks, variants of one file, and preloads"
     const merged = mergeResources([preload], [js]);
     expect(merged.find((f) => f.id === "js:1")?.savedBytes).toBe(0);
     expect(merged.find((f) => f.id === "loading:preload:script:1")?.savedBytes).toBe(1000);
+  });
+});
+
+describe("an inline block's tiny saving is not a finding", () => {
+  const page = `${SITE}/`;
+  const document = (transferBytes: number, bytes: number) => ({
+    url: page,
+    pageUrl: page,
+    viewport: "d",
+    resourceType: "document",
+    contentType: "text/html",
+    bytes,
+    transferBytes,
+    status: 200,
+    thirdParty: false,
+  });
+  const inlineOf = async (documentTransfer: number, text: number) => {
+    // Random text, so the block does not gzip to a few bytes: its transfer is its share of the document or its gzip size, the smaller.
+    const coverage: CoverageRead = { js: [{ url: page, text: randomBytes(text).toString("base64").slice(0, text), functions: [fn(0, text)] }], css: [] };
+    const input = await pageJsCssInput(page, [{ coverage, resources: [document(documentTransfer, 10000)] }], noMap, budgeted);
+    const out = await runJsCssFindings([input!], () => "all");
+    return out.get(page) ?? [];
+  };
+
+  it("emits no inline js row whose saving is under the floor, and emits one above it", async () => {
+    // A 1 KB document of 10 KB: the block's share of the transfer is 400 B, all unused, under the floor.
+    expect((await inlineOf(1000, 4000)).filter((f) => f.details?.inline === true)).toEqual([]);
+    // A 20 KB document: the block's share is 8 KB, its gzip size about 3 KB, all unused: above the floor, so the row stays.
+    const big = (await inlineOf(20000, 4000)).filter((f) => f.details?.inline === true);
+    expect(big).toHaveLength(1);
+    expect(big[0]!.savedBytes).toBeGreaterThan(1024);
   });
 });
 
