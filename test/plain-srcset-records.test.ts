@@ -65,7 +65,7 @@ const build = (src: string, nextjs = false) => {
 
 describe("buildImageRecords: a plain image with no srcset", () => {
   it("gets the variant widths the viewports need, and books the whole saving as resize", () => {
-    const record = build("https://cdn.example.net/hero.jpg");
+    const record = build("https://example.test/hero.jpg");
     // Needs 176, 264, 190, 380 device px: rounded up to 10, then merged to three widths (190, 270, 380).
     expect(record.fix.srcset?.widths).toEqual([190, 270, 380]);
     expect(record.fix.srcset?.largest).toBe(380);
@@ -78,7 +78,7 @@ describe("buildImageRecords: a plain image with no srcset", () => {
   });
 
   it("keeps the existing advice on a page with Next.js detected", () => {
-    const record = build("https://cdn.example.net/hero.jpg", true);
+    const record = build("https://example.test/hero.jpg", true);
     expect(record.fix.srcset).toBeUndefined();
     expect(record.fix.bytes.resize).toBeUndefined();
   });
@@ -94,7 +94,7 @@ describe("buildImageRecords: a plain image with no srcset", () => {
 describe("buildImageRecords: a plain file smaller than the layout needs (a 96 px avatar)", () => {
   // The file is 96 px. The desktop renders it at 64 CSS px (DPR 1); the phones render 56 CSS px at DPR 2 and DPR 3, so they want
   // 112 and 168 device px, more than the file has. The scan caps the need at the file's width (remote.ts baseline).
-  const AVATAR = "https://cdn.example.net/avatar.jpg";
+  const AVATAR = "https://example.test/avatar.jpg";
   // The served file is an original (no transform mark), so its width is the source's: 96 px (remote.ts plainSourceWidth).
   const avatar = (viewport: Viewport, renderedWidth: number, est: number): Instance => {
     const wanted = Math.ceil(renderedWidth * viewport.dpr);
@@ -165,5 +165,25 @@ describe("buildImageRecords: a single-src image never gets a sizes proposal alon
       nextjs: false,
     })[0];
     expect(record.fix.sizes).toBeUndefined();
+  });
+});
+
+describe("buildImageRecords: a third-party image with no width parameter is the host's fix (val3 bug 5)", () => {
+  it("names the host and keeps the estimate apart: no srcset, sizes, width or format is the repo's, and nothing is counted", () => {
+    const record = build("https://cdn.vendor.example/hero.jpg");
+    expect(record.fix.vendor?.host).toBe("cdn.vendor.example");
+    expect(record.fix.vendor?.saved ?? 0).toBeGreaterThan(0);
+    expect(record.fix.srcset).toBeUndefined();
+    expect(record.fix.sizes).toBeUndefined();
+    expect(record.fix.width).toBeUndefined();
+    expect(record.fix.format).toBeUndefined();
+    expect(record.fix.quality).toBeUndefined();
+    expect(record.fix.bytes.saved).toBe(0);
+  });
+
+  it("keeps the advice for a third-party host whose URL names a width (the loader can resize it)", () => {
+    const record = build("https://cdn.vendor.example/hero.jpg?w=640");
+    expect(record.fix.vendor).toBeUndefined();
+    expect(record.fix.bytes.saved).toBeGreaterThan(0);
   });
 });

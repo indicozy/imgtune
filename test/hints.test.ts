@@ -1455,3 +1455,25 @@ describe("a text-search locate is labelled in every view", () => {
     expect(locationNote(hints[0])).toBe(" (text search)");
   });
 });
+
+describe("renderHint: a third-party image with no width parameter (val3 bug 5)", () => {
+  const vendorHint: Hint = {
+    id: "v5a1b2c3d4e5",
+    page: "https://shop.example/",
+    component: [],
+    selector: "img.card",
+    sizes: { current: undefined, proposed: undefined, basis: undefined } as unknown as Hint["sizes"],
+    vendor: { host: "cdn.vendor.example", saved: 40 * 1024 },
+    bytes: { saved: 0, addedForSharpness: 0 },
+    rung: "measured-page",
+    notes: [],
+  } as unknown as Hint;
+
+  it("says the fix is at the image host, with no srcset, sizes or variant advice, and counts nothing here", () => {
+    const text = renderHint(vendorHint, 1).join("\n");
+    expect(text).toContain('fix at the image host "cdn.vendor.example"');
+    expect(text).toContain("Not counted in the totals; ~40 KB/view if it served smaller variants (estimate).");
+    expect(text).toContain("0 KB/view counted here (third-party: ask the vendor)");
+    expect(text).not.toMatch(/srcset|serve variants|sizes /);
+  });
+});

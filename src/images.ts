@@ -17,6 +17,7 @@ import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind,
 import { srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
+import { isFirstParty } from "./third-party.js";
 import type { HiddenReason, Instance, ObservedImage, ViewportObservation } from "./remote.js";
 import { animatedTarget } from "./media-model.js";
 import type { AnimatedFix } from "./video-analysis.js";
@@ -186,6 +187,12 @@ export interface ImageFix {
     qualityAssumed: boolean;
   };
   format?: string;
+  /**
+   * An image on another site whose URL has no width parameter (`tunable.width` false, see vendorHostOf): the host serves its
+   * variants and format, so no srcset, sizes, width, format or quality change is ours. Its bytes are not a saving of the repo
+   * (the third-party rule of a resource: labelled, and counted apart). `saved` is the estimate the host would earn, kept apart.
+   */
+  vendor?: { host: string; saved: number };
   /**
    * Two numbers, never netted: bytes the fix saves per page view, and sharpness bytes it adds on undersized images. The
    * saving is split: `sizes` is the measured saving of the smaller srcset candidate (exact), `resize` the saving of a
@@ -504,7 +511,24 @@ function sizesOf(measured: { viewportWidth: number; renderedWidth: number; chain
 
 /** An image record that has something to fix: bytes saved, or a sizes value that differs from the current one. */
 export function hasFix(record: ImageRecord): boolean {
-  return record.fix.bytes.saved > 0 || (record.fix.sizes !== undefined && record.fix.sizes.value !== record.current.sizes);
+  // A vendor image has a fix (the host's), though no saving of ours.
+  return record.fix.vendor !== undefined || record.fix.bytes.saved > 0 || (record.fix.sizes !== undefined && record.fix.sizes.value !== record.current.sizes);
+}
+
+/**
+ * The host of an image on another site whose URL names no width (`tunable.width` false, see tunableOf), or undefined. The
+ * repo cannot make its variants: the fix is the host's. A same-site host (a first-party CDN the repo can configure) and a
+ * known adapter with its own width parameters are left alone.
+ */
+export function vendorHostOf(member: Instance, pageUrl: string, loader: string): string | undefined {
+  if (loader === "plain-img" || tunableOf(member, pageUrl, loader).width) return undefined;
+  const url = member.img.currentSrc;
+  if (!url || url.startsWith("data:") || isFirstParty(pageUrl, url)) return undefined;
+  try {
+    return new URL(url).host;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -746,6 +770,17 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       delete record.fix.vector;
       if (hiddenFix.shownIn.length === 0) delete record.fix.sizes;
     }
+    const vendorHost = hiddenFix === undefined ? vendorHostOf(member, pageUrl, locator.loader) : undefined;
+    if (vendorHost !== undefined) {
+      record.fix.vendor = { host: vendorHost, saved: record.fix.bytes.saved };
+      record.fix.bytes = { saved: 0, addedForSharpness: 0, sizes: 0, quality: 0 };
+      delete record.fix.srcset;
+      delete record.fix.sizes;
+      delete record.fix.width;
+      delete record.fix.format;
+      own.clear();
+      record.evidence.notes.push(`third-party image on ${vendorHost} with no width parameter: the host serves the variants (not counted)`);
+    }
     targets.set(record, own);
     records.push(record);
   }
@@ -768,7 +803,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     for (const [format, target] of entry.max) perFormat[format] = target;
     for (const record of entry.records) {
       // An image never shown has no quality claim: its file is not on screen at any viewport.
-      if (record.current.quality === undefined || record.hidden?.shownIn.length === 0) continue;
+      if (record.current.quality === undefined || record.hidden?.shownIn.length === 0 || record.fix.vendor !== undefined) continue;
       record.fix.quality = {
         perFormat,
         groupRule: "max-of-targets",

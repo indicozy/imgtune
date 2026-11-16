@@ -130,6 +130,8 @@ export interface Hint {
    * saving (bytes.saved counts the shown viewports' fixes only).
    */
   hidden?: HiddenFix;
+  /** A third-party image with no width parameter: the host serves the variants (see ImageFix.vendor). Not a saving of the repo. */
+  vendor?: { host: string; saved: number };
   /** An animated image (GIF, animated WebP or APNG): its animation and encode candidates (see video-analysis.ts). */
   animated?: AnimatedFix;
   /** The image's served URL, named by the animated hint's fallback. Set with `animated`. */
@@ -287,6 +289,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     if (measured.length > 0) hint.measured = measured;
     if (record.fix.width !== undefined) hint.width = record.fix.width;
     if (record.fix.srcset !== undefined) hint.srcset = { ...record.fix.srcset };
+    if (record.fix.vendor !== undefined) hint.vendor = { ...record.fix.vendor };
     const cdn = record.fix.cdnQuality;
     if (cdn !== undefined) {
       hint.qualityNote = cdn.handled
@@ -604,8 +607,17 @@ export function renderHint(hint: Hint, rank: number): string[] {
     return lines;
   }
   // A limited srcset's line gives the file's width and the wanted width: the capped width line would repeat only one of them.
-  if (hint.width !== undefined && !isLimitedSrcset(hint.srcset)) lines.push(`   width ${hint.width}px (device pixels needed)`);
-  if (hint.srcset !== undefined) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
+  if (hint.vendor !== undefined) {
+    // A third-party image with no width parameter: no variant, sizes or format change is the repo's to make (ImageFix.vendor).
+    lines.push(
+      `   fix at the image host ${JSON.stringify(safeText(hint.vendor.host))}: the URL names no width, so the host serves the variants and the format. ` +
+        `Ask the vendor, or use its resize parameters. Not counted in the totals; ~${kb(hint.vendor.saved)}/view if it served smaller variants (estimate).`,
+    );
+  }
+  if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) lines.push(`   width ${hint.width}px (device pixels needed)`);
+  if (hint.vendor !== undefined) {
+    // No srcset or sizes line: the host's variants are the fix (see above).
+  } else if (hint.srcset !== undefined) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
   else if (hint.width === undefined && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
     lines.push(`   sizes ${safeText(hint.sizes.current ?? "none")} -> ${safeText(hint.sizes.proposed ?? "-")} (${hint.sizes.basis ?? "-"})`);
   }
@@ -631,9 +643,12 @@ export function renderHint(hint: Hint, rank: number): string[] {
   if (hint.qualityNote !== undefined) lines.push(`   ${safeText(hint.qualityNote)}`);
   // An animated hint's saving is an estimate from the sample encodes, and its rung is that estimate, not the image measurement.
   const animated = hint.animated !== undefined;
-  lines.push(
-    `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness (separate)  rung ${animated ? "estimate" : hint.rung}`,
-  );
+  if (hint.vendor !== undefined) lines.push(`   0 KB/view counted here (third-party: ask the vendor)  rung ${hint.rung}`);
+  else {
+    lines.push(
+      `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness (separate)  rung ${animated ? "estimate" : hint.rung}`,
+    );
+  }
   if (hint.vector !== undefined && hint.vector.wins !== true) lines.push(...vector);
   return lines;
 }
@@ -1567,7 +1582,9 @@ function commentLine(hint: Hint): string {
       : quoted(hint.component[0] ?? hint.selector);
   const component = hint.file !== undefined && hint.component[0] !== undefined ? ` (${quoted(hint.component[0])})` : "";
   const sizes =
-    hint.srcset !== undefined
+    hint.vendor !== undefined
+      ? `third-party host ${quoted(hint.vendor.host)} serves the variants`
+      : hint.srcset !== undefined
       ? `serve variants at ${srcsetWidthLabel(hint.srcset.widths)}`
       : hint.width !== undefined
         ? `width ${hint.width}px`
