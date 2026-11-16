@@ -264,6 +264,12 @@
   (the iphone-se viewport's 4828 B over six). A viewport served from a media source is outside the record's saving and sharpness;
   a picture with no plain source keeps every viewport.
 
+- A video on another site is "third-party", not "self-hosted": the list's header counts the two kinds, and a third-party file gets a
+  file line (its host, and that its encoding is the host's) with only the markup's preload lever. The re-encode, codec, width, audio
+  and poster lines are not offered for a file the repo does not serve (svelte-dev 5: sveltejs.github.io's preview MP4).
+- A video preload's saving is the bytes on load averaged over the viewports measured, the basis of the video's own claim. It was the
+  largest viewport's bytes, so one video read as 4568 KB/view in the claim and 3452 KB in its loading finding (svelte-dev 5 addendum).
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

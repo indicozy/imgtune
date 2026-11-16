@@ -1001,6 +1001,31 @@ describe("video hints (levers, target, bytes, evidence)", () => {
     expect(text).toContain("loads 500 KB/view before play");
   });
 
+  it("calls a video on another site third-party, not self-hosted, and offers only the markup's preload lever (val4 svelte-dev 5)", () => {
+    const video = videoOf({
+      page: "http://127.0.0.1:4306/",
+      src: "https://sveltejs.github.io/assets/svelte-origins-preview.mp4",
+      attributes: { autoplay: false, muted: true, loop: true, playsinline: true, preload: "" },
+      levers: { info: [], codec: { missing: "av1" }, posterMissing: true, loading: { perViewBytes: 500 * 1024, belowFold: true } },
+      widths: clusterVideoWidths([{ viewport: "desktop", viewportWidth: 1280, boxWidth: 480, dpr: 2 }], 2, 1920),
+      estimate: candidateOf({ codec: "av1-mp4", width: 960, quality: 32, bytes: 400 * 1024, vmafBar: 93 }),
+      steps: { audio: 100 * 1024, resolution: 500 * 1024, codec: 1000 * 1024, quality: 0 },
+    });
+    const text = [renderVideoHints([video]), ...videoLines(video, 1)].join("\n");
+    expect(text).toContain("1 video(s) on the page(s), third-party files (not in this repo):");
+    expect(text).not.toContain("self-hosted");
+    expect(text).toContain("file: third-party (sveltejs.github.io), not in this repo");
+    expect(text).toContain("loads 500 KB/view before play");
+    expect(text).not.toContain("re-encode");
+    expect(text).not.toContain("AV1");
+    expect(text).not.toContain("poster:");
+  });
+
+  it("says self-hosted for a video on the page's own site", () => {
+    const video = videoOf({ page: "https://example.test/", src: "https://example.test/intro.mp4" });
+    expect(renderVideoHints([video])).toContain("1 video(s) on the page(s), self-hosted files:");
+  });
+
   it("prints page-derived names as JSON strings, so a quote or a newline stays data", () => {
     const video = videoOf({ locator: { component: [], selector: 'video."x"\n<b>', classes: "", loader: "video" } });
     const header = videoLines(video, 1)[0];

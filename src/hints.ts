@@ -20,6 +20,7 @@ import type { AnimatedFix, VideoRecord } from "./video-analysis.js";
 import { resourceLinesOf } from "./resources/report.js";
 import { VECTOR_BAR, VECTOR_LOOKS_MIN_BYTES, type VectorFix } from "./vector-art.js";
 import { perViewBytesOf } from "./vector-phase.js";
+import { isFirstParty } from "./third-party.js";
 
 export const DEFAULT_HINT_LIMIT = 10;
 
@@ -1401,6 +1402,27 @@ function targetLines(video: VideoRecord, plan: WidthPlan): string[] {
  * levers; the target sources (or the widths table in audit); the evidence; and the saving. Without steps, the target and its
  * bytes only. Without an encode, the reason.
  */
+/** The loading lever's line: the preload's bytes per view and the action (the markup's own attribute). */
+function loadingLineOf(video: VideoRecord): string {
+  const loading = video.levers.loading as NonNullable<VideoRecord["levers"]["loading"]>;
+  const attr = video.attributes.preload === "" ? "no preload attribute" : `preload=${JSON.stringify(safeText(video.attributes.preload))}`;
+  const action = video.attributes.autoplay
+    ? "autoplay fetches the file on load: lazy-load the video until it is in view"
+    : loading.belowFold
+      ? 'below the fold: set preload="none"'
+      : 'set preload="metadata"';
+  return `   loading: ${attr} loads ${kb(loading.perViewBytes)}/view before play: ${action}`;
+}
+
+/** The host name of a URL, or the text itself when it does not parse. */
+function hostOfUrl(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 export function videoLines(video: VideoRecord, rank = 1): string[] {
   const lines = [`${rank}. ${safeText(video.id)}  ${JSON.stringify(safeText(videoWhere(video)))}  ${safeText(video.page)}`];
   lines.push(`   bytes: ${kb(video.bytes.perView)}/view (${viewBasisOf(video)}), ${kb(video.bytes.perPlay)}/play`);
@@ -1410,6 +1432,14 @@ export function videoLines(video: VideoRecord, rank = 1): string[] {
     lines.push(`   not encoded: ${reasonText(NEVER_SHOWN)}`);
     return lines;
   }
+  // A file on another site is the host's: its encode, codec, width, audio and poster are not in this repo, so only the markup's
+  // own levers (the preload) and the notes are offered (svelte-dev 5: the sveltejs.github.io file was called self-hosted).
+  if (!isFirstParty(video.page, video.src)) {
+    lines.push(`   file: third-party (${safeText(hostOfUrl(video.src))}), not in this repo: its encoding, codec and poster are the host's to set`);
+    if (video.levers.loading !== undefined) lines.push(loadingLineOf(video));
+    for (const note of video.levers.info) lines.push(`   info: ${safeText(note)}`);
+    return lines;
+  }
   const est = video.estimate;
   if (est !== undefined && video.steps !== undefined) {
     const s = video.steps;
@@ -1417,16 +1447,7 @@ export function videoLines(video: VideoRecord, rank = 1): string[] {
     lines.push(`   resolution: serve ${est.width}px: saves ${kb(s.resolution)}/play est.`);
     lines.push(`   re-encode (${codecName(est.codec)} CRF ${est.quality}): saves ${kb(s.codec)}/play est.`);
   }
-  if (video.levers.loading !== undefined) {
-    const loading = video.levers.loading;
-    const attr = video.attributes.preload === "" ? "no preload attribute" : `preload=${JSON.stringify(safeText(video.attributes.preload))}`;
-    const action = video.attributes.autoplay
-      ? "autoplay fetches the file on load: lazy-load the video until it is in view"
-      : loading.belowFold
-        ? 'below the fold: set preload="none"'
-        : 'set preload="metadata"';
-    lines.push(`   loading: ${attr} loads ${kb(loading.perViewBytes)}/view before play: ${action}`);
-  }
+  if (video.levers.loading !== undefined) lines.push(loadingLineOf(video));
   if (video.levers.codec !== undefined) lines.push("   codec: no AV1 source: serve AV1 first, H.264 fallback");
   if (video.levers.posterMissing === true) lines.push('   poster: none: add poster="<first frame>" (audited as an image)');
   for (const note of video.levers.info) lines.push(`   info: ${safeText(note)}`);
@@ -1455,7 +1476,11 @@ export function videoLines(video: VideoRecord, rank = 1): string[] {
 export function renderVideoHints(videos: VideoRecord[]): string {
   if (videos.length === 0) return "";
   const body = videos.flatMap((video, i) => videoLines(video, i + 1));
-  return `${videos.length} video(s) on the page(s), self-hosted files:\n${body.join("\n")}\n`;
+  const thirdParty = videos.filter((video) => !isFirstParty(video.page, video.src)).length;
+  const selfHosted = videos.length - thirdParty;
+  const kind =
+    thirdParty === 0 ? "self-hosted files" : selfHosted === 0 ? "third-party files (not in this repo)" : `${selfHosted} self-hosted, ${thirdParty} third-party (not in this repo)`;
+  return `${videos.length} video(s) on the page(s), ${kind}:\n${body.join("\n")}\n`;
 }
 
 /**

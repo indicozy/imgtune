@@ -328,7 +328,9 @@ describe("videoFindings: a video that loads a large file before play", () => {
     const v = { ...videoRecord({ preload: "metadata", poster: "/still.webp", bytes: [900 * 1024, 40 * 1024] }), bytes: { perView: 0, perPlay: 71 * 1024 * 1024, perViewBasis: "observed" as const, browserDependent: false, fullBytesKnown: true } };
     const [f] = videoFindings({ ...input([], []), videos: [v] });
     expect(f.details?.viewports).toEqual(["mobile"]);
-    expect(f.savedBytes).toBe(900 * 1024);
+    // The saving is the mean over the two measured viewports (900 KB at mobile, 40 KB at desktop), the video claim's basis.
+    expect(f.savedBytes).toBe(((900 + 40) / 2) * 1024);
+    expect(f.title).toContain("loads 470 KB/view before play");
   });
 });
 

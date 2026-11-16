@@ -412,7 +412,10 @@ export function videoFindings(input: LoadingInput): ResourceFinding[] {
     const rows = [...loaded.entries()].filter(([, bytes]) => bytes >= LARGE_PRELOAD_BYTES || noPoster);
     if (rows.length === 0) continue;
     const viewports = rows.map(([viewport]) => viewport);
-    const bytes = Math.max(...rows.map(([, b]) => b));
+    // The saving is the bytes on load averaged over the viewports measured, the basis of the video's own claim (media-model.ts):
+    // not the largest viewport's bytes, which overstated it (svelte-dev's preload of 4568 KB/view was booked as 3452 KB).
+    const measured = [...seen].filter((viewport) => !unmeasured.has(viewport));
+    const bytes = measured.length > 0 ? measured.reduce((sum, viewport) => sum + (loaded.get(viewport) ?? 0), 0) / measured.length : 0;
     const where = whereOfLocator(first.locator);
     const more = elements > 1 ? ` (and ${elements - 1} more ${elements === 2 ? "element" : "elements"} of this file)` : "";
     out.push({
@@ -422,7 +425,7 @@ export function videoFindings(input: LoadingInput): ResourceFinding[] {
       bytes,
       savedBytes: bytes,
       estimate: first.bytes.browserDependent,
-      title: `video ${where}: preload=${kind} loads ${kbOf(bytes)} before play${noPoster ? ", no poster" : ""} (${names(viewports)})${more}`,
+      title: `video ${where}: preload=${kind} loads ${kbOf(bytes)}/view before play${noPoster ? ", no poster" : ""} (${names(viewports)})${more}`,
       fix: [`set preload="none" and give the <video> a poster image (a still frame at its rendered width) ${where}`],
       details: { check: "video-preload", viewports, preload: kind, poster: !noPoster, elements, measured: true },
       locator: { selector: first.locator.selector, ...(first.locator.file !== undefined ? { file: first.locator.file, line: first.locator.line } : {}) },
