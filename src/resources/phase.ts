@@ -44,19 +44,38 @@ export function labelFinding(finding: ResourceFinding, pageUrl: string, late = f
  * a third-party script with a vendor line and a file line (both "third-party (ask the vendor)") keeps the larger saving; an SVG
  * with an SVGO line keeps that line and drops the compression line on the same bytes (its brotli basis is the same file).
  */
-export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[] {
-  const svgUrls = new Set(findings.filter((f) => f.kind === "svg").map((f) => f.url));
+/** The URLs a dev server serves (Vite and Astro dev): its client, its module ids and its file system, and a content-hash query. */
+export const DEV_SERVER_URL = /\/@vite\/client|\/@id\/|\/@fs\/|\/node_modules\/\.vite\/|[?&]v=[0-9a-f]{6,}/;
+
+/** The file of a URL without its `v` query (Vite's ?v=<hash>, which names one module twice). */
+const withoutViQuery = (url: string): string => url.replace(/([?&])v=[0-9a-f]{6,}(&|$)/, (_m, sep: string, end: string) => (end === "&" ? sep : "")).replace(/\?$/, "");
+
+/**
+ * One saving per file where lines claim the same bytes (val3 excalidraw 1, radix-website 7, astro-bloomfolio 3):
+ * a third-party script with a vendor line and a file line keeps the larger saving; an SVG keeps its SVGO line and drops the
+ * compression line on the same bytes. A dev server (devServer) serves unminified, uncompressed modules: its minify and compression
+ * savings are not a production saving, so they are dropped, and a module the dev server names twice (`?v=`) keeps one line.
+ */
+export function oneSavingPerFile(findings: ResourceFinding[], devServer = false): ResourceFinding[] {
+  const live = devServer ? findings.filter((f) => !(f.kind === "compression" || f.id.includes(":minify:"))) : findings;
+  const svgUrls = new Set(live.filter((f) => f.kind === "svg").map((f) => f.url));
   const best = new Map<string, ResourceFinding>();
-  for (const f of findings) {
+  const keyOf = (f: ResourceFinding): string | undefined => {
+    if (f.kind === "js" && f.title.startsWith("third-party") && f.url !== "") return `tp:${f.url}`;
+    if (devServer && f.kind === "js" && f.url !== "" && withoutViQuery(f.url) !== f.url) return `dev:${f.kind}:${withoutViQuery(f.url)}:${f.id.split(":")[1] ?? ""}`;
+    return undefined;
+  };
+  for (const f of live) {
     if (f.kind === "compression" && svgUrls.has(f.url)) continue;
-    if (f.kind !== "js" || !f.title.startsWith("third-party") || f.url === "") continue;
-    const prev = best.get(f.url);
-    if (prev === undefined || f.savedBytes > prev.savedBytes) best.set(f.url, f);
+    const key = keyOf(f);
+    if (key === undefined) continue;
+    const prev = best.get(key);
+    if (prev === undefined || f.savedBytes > prev.savedBytes) best.set(key, f);
   }
-  return findings.filter((f) => {
+  return live.filter((f) => {
     if (f.kind === "compression" && svgUrls.has(f.url)) return false;
-    if (f.kind !== "js" || !f.title.startsWith("third-party") || f.url === "") return true;
-    return best.get(f.url) === f;
+    const key = keyOf(f);
+    return key === undefined || best.get(key) === f;
   });
 }
 
@@ -248,7 +267,8 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
     }
     // A finding about what a viewport shows (details.perViewport "all", e.g. an unused font face) is kept only when every
     // viewport reports it. Savings come first (first-party, then third-party, then leads), informational findings last.
-    const kept = oneSavingPerFile([...byId.values()]).filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
+    const devServer = views.some((v) => (v.resources ?? []).some((r) => DEV_SERVER_URL.test(r.url)));
+    const kept = oneSavingPerFile([...byId.values()], devServer).filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
     // One claim per byte across the kinds on a file (see claims.ts), so the page's total never counts a file's bytes twice.
     return sortFindings(capClaimsPerFile(kept));
   }, run);

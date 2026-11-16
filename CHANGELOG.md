@@ -241,6 +241,7 @@
 - One saving per file where two lines claim the same bytes. A third-party script listed with a vendor line and a file line keeps the larger saving (excalidraw: `latest.js` was summed twice, at 4808 and 5894 bytes). An SVG with an SVGO line no longer also counts its compression line on the same bytes, since the two are on different bases (radix-website 7).
 - A preload used at some viewports saves its bytes only at the viewports that do not use it, averaged over the page's viewports (excalidraw's Assistant-SemiBold preload, used at 2 of 6 viewports, saved all 20 KB per view; it saves 4/6 of that, about 13.5 KB).
 - A font family with several static faces is labelled as the family. Its row's URL names the family (the files' origin with the family as the fragment), not its first file: excalidraw's row was labelled `Assistant-Bold.woff2` while its 81 KB bytes summed four faces.
+- A dev server's resource findings no longer carry minify or compression savings: the page is served unminified and uncompressed, so its "not minified, saves ~995 KB/view" was not a production saving (astro-bloomfolio 3). A dev page is recognised by its URLs (Vite's `/@vite/client`, `/@id/`, `/@fs/`, `node_modules/.vite`, a `?v=<hash>` query). A module named twice by `?v=` keeps one line.
 
 ## 0.3.0 (2026-11-15)
 
