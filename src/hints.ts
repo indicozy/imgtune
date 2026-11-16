@@ -125,6 +125,8 @@ export interface Hint {
   qualityNote?: string;
   /** The CDN negotiates the format of a jpeg or png: no format change is proposed. */
   formatNote?: string;
+  /** The framework whose component builds the variant files, from the loader or the file (see makeFileLine). */
+  framework?: "next" | "astro";
   /**
    * The browser loaded the file but the element is not shown at some viewports (see HiddenFix). Its bytes are not in the
    * saving (bytes.saved counts the shown viewports' fixes only).
@@ -290,6 +292,8 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     if (record.fix.width !== undefined) hint.width = record.fix.width;
     if (record.fix.srcset !== undefined) hint.srcset = { ...record.fix.srcset };
     if (record.fix.vendor !== undefined) hint.vendor = { ...record.fix.vendor };
+    if (record.locator.loader.startsWith("next")) hint.framework = "next";
+    else if (hint.file?.endsWith(".astro")) hint.framework = "astro";
     const cdn = record.fix.cdnQuality;
     if (cdn !== undefined) {
       hint.qualityNote = cdn.handled
@@ -649,8 +653,38 @@ export function renderHint(hint: Hint, rank: number): string[] {
       `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness (separate)  rung ${animated ? "estimate" : hint.rung}`,
     );
   }
+  const make = makeFileLine(hint);
+  if (make !== undefined) lines.push(`   ${make}`);
   if (hint.vector !== undefined && hint.vector.wins !== true) lines.push(...vector);
   return lines;
+}
+
+/**
+ * How an agent makes the new files a hint asks for (variant widths, a new format): the framework prop that builds them where the
+ * component is Next.js or Astro, else a command on the source file (sharp, the library the image step already uses). Undefined
+ * when the hint asks for no new file (a vendor image, or a format already in use with no variants).
+ */
+export function makeFileLine(hint: Hint): string | undefined {
+  if (hint.vendor !== undefined) return undefined;
+  const widths = hint.srcset?.widths ?? [];
+  const best = hint.format?.best !== undefined && hint.format.best !== hint.format.current && hint.formatNote === undefined ? hint.format.best : undefined;
+  if (widths.length === 0 && best === undefined) return undefined;
+  const ext = best ?? hint.format?.current ?? "webp";
+  if (hint.framework === "next") {
+    return `make it: next/image builds the variants from the width and sizes props (no file to make); the format comes from next.config images.formats (avif, webp)`;
+  }
+  if (hint.framework === "astro") {
+    const formats = ext === "avif" ? '["avif", "webp"]' : `["${ext}"]`;
+    return widths.length > 0
+      ? `make it: Astro <Image> or <Picture> builds the files: widths={[${widths.join(", ")}]} formats={${formats}} (the build writes them)`
+      : `make it: Astro <Image> or <Picture> writes the file: formats={${formats}}`;
+  }
+  const input = hint.src !== undefined ? "<the file the page serves>" : "<source file>";
+  if (widths.length > 0) {
+    const steps = widths.map((w) => `npx sharp-cli -i ${input} -o <name>-${w}w.${ext} resize ${w}`).join("; ");
+    return `make it (sharp, one file per width): ${steps}`;
+  }
+  return `make it (sharp): npx sharp-cli -i ${input} -o <name>.${ext}`;
 }
 
 /** The hints of one file:line across pages: the grouped view, one entry per call site. */
