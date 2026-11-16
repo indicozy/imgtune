@@ -5,10 +5,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { SourceMapData } from "../../src/locate.js";
+import { SegmentTable } from "../../src/segment-table.js";
 import { chunkFilesOf, dependencyNamesOf, moduleFileOf, ownerFilesOf, projectFileOf, sourceFileOf, type PageOwnerRead } from "../../src/diff/index-read.js";
 import { loadSourceMap } from "../../src/remote.js";
 
-const MAP: SourceMapData = { sources: ["file:///proj/components/Card.tsx"], lines: [] };
+const MAP: SourceMapData = { sources: ["file:///proj/components/Card.tsx"], lines: SegmentTable.fromNested([]) };
 
 describe("projectFileOf", () => {
   it("takes an absolute path under the project folder relative to it", () => {
@@ -38,9 +39,9 @@ describe("chunkFilesOf and dependencyNamesOf", () => {
           "file:///x/node_modules/react/index.js",
           "webpack://@scope/ui/./src/Button.tsx",
         ],
-        lines: [],
+        lines: SegmentTable.fromNested([]),
       },
-      "https://s.test/b.css": { sources: ["webpack://shop/./app/globals.css"], lines: [] },
+      "https://s.test/b.css": { sources: ["webpack://shop/./app/globals.css"], lines: SegmentTable.fromNested([]) },
     };
     const loadMap = async (chunk: string) => maps[chunk];
     const out = await chunkFilesOf(["https://s.test/a.js", "https://s.test/b.css", "https://s.test/none.js"], loadMap, { dependencies: new Set(["next", "@scope/ui"]) });
@@ -66,7 +67,7 @@ describe("ownerFilesOf", () => {
     const maps: Record<string, SourceMapData> = {
       "file:///proj/.next/server/card.js": {
         sources: ["file:///proj/components/Card.tsx"],
-        lines: [[[0, 0, 4, 0]]],
+        lines: SegmentTable.fromNested([[[0, 0, 4, 0]]]),
       },
     };
     const read: PageOwnerRead = {
@@ -176,13 +177,13 @@ describe("dev module URLs (Vite, Astro dev: no source map is served)", () => {
 
   it("a module with a map is named by its map's sources, not by its URL (Nuxt serves app/ under /_nuxt/)", async () => {
     const chunk = `${ORIGIN}/_nuxt/pages/admin/index.vue`;
-    const out = await chunkFilesOf([chunk], async () => ({ sources: ["../../../app/pages/admin/index.vue"], lines: [] }), { origin: ORIGIN, projectDir: "/home/x/repo/app" });
+    const out = await chunkFilesOf([chunk], async () => ({ sources: ["../../../app/pages/admin/index.vue"], lines: SegmentTable.fromNested([]) }), { origin: ORIGIN, projectDir: "/home/x/repo/app" });
     expect(out.files).toEqual(["app/pages/admin/index.vue"]);
   });
 
   it("chunk files of a map with relative sources are the files those sources name", async () => {
     const chunk = `${ORIGIN}/@fs/home/x/repo/packages/ui/reactUtils.ts`;
-    const out = await chunkFilesOf([chunk], async () => ({ sources: ["reactUtils.ts"], lines: [] }), { origin: ORIGIN, projectDir: "/home/x/repo/app" });
+    const out = await chunkFilesOf([chunk], async () => ({ sources: ["reactUtils.ts"], lines: SegmentTable.fromNested([]) }), { origin: ORIGIN, projectDir: "/home/x/repo/app" });
     expect(out.mapped).toBe(1);
     expect(out.files).toEqual(["../packages/ui/reactUtils.ts"]);
   });

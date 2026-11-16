@@ -145,7 +145,7 @@ export function attributeUnused(file: FileCoverage, source: string, map: SourceM
   starts.forEach((lineStart, line) => {
     const lineEnd = line + 1 < starts.length ? starts[line + 1] : source.length;
     const at = (column: number): number => lineStart + Math.min(column, lineEnd - lineStart);
-    const sourced = (map.lines[line] ?? []).filter((s) => s.length >= 4).sort((a, b) => a[0] - b[0]);
+    const sourced = (map.lines.lineAt(line) ?? []).filter((s) => s.length >= 4).sort((a, b) => a[0] - b[0]);
     if (sourced.length === 0) {
       count(undefined, lineStart, lineEnd);
       return;
