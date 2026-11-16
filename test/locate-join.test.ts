@@ -441,7 +441,7 @@ describe("the hints note", () => {
       flaggedAt({ file: "src/d.tsx" }),
     ];
     const located = { ...result, images, locate: block } as unknown as PageResult;
-    expect(locateNoteOf(located, [])).toMatch(/located on the dev page at iphone-15: 3 of 4 flagged image\(s\) have a file:line/);
+    expect(locateNoteOf(located, [])).toMatch(/located at iphone-15: 3 of 4 flagged image\(s\) have a file:line/);
     const none = { ...result, images: images.map((r) => ({ ...r, locator: {} })), locate: block } as unknown as PageResult;
     expect(locateNoteOf(none, [])).toMatch(/at iphone-15: 0 of 4 flagged image/);
     expect(locateNoteOf(result, [{ file: "a.tsx" } as unknown as Hint])).toBeUndefined();
@@ -458,8 +458,8 @@ describe("the hints note", () => {
       { kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator: { file: "src/b.tsx", line: 7 } },
     ];
     const one = { ...result, images, locate: flagged } as unknown as PageResult;
-    expect(locateNoteOf(one, [], "/products/1")).toBe("located on the dev page at iphone-15 (/products/1): 2 of 2 flagged image(s) have a file:line (the others: see scan --locate-only)");
-    expect(locateNoteOf(one, [], undefined)).toMatch(/^located on the dev page at iphone-15: 2 of 2/);
+    expect(locateNoteOf(one, [], "/products/1")).toBe("located at iphone-15 (/products/1): 2 of 2 flagged image(s) have a file:line (from the dev page, or from a text search of the project: see each hint; the others: see scan --locate-only)");
+    expect(locateNoteOf(one, [], undefined)).toMatch(/^located at iphone-15: 2 of 2/);
   });
 });
 
@@ -663,6 +663,21 @@ describe("the locate command's reasons and verdict", () => {
     const reasons = locateReasons(join, resolved);
     expect(reasons).toEqual({ "joined-no-file": 1, "no-order": 1, "no-dev-image": 1 });
     expect(Object.values(reasons).reduce((a, b) => a + b, 0)).toBe(records.length - resolved);
+  });
+
+  it("a record the text search located leaves the not-located reasons: only what is still not located counts", () => {
+    // The same four as above; the no-dev-image one and the joined-no-file one are located by a text search.
+    const records = [
+      measured("nofile", { domIndex: 1 }),
+      measured("located", { domIndex: 2, url: "/img/x.jpg" }),
+      measured("noorder", { domIndex: undefined }),
+      measured("gone", { domIndex: 4, url: "/img/gone.jpg" }),
+    ];
+    const devs = [dev(1), dev(2, { pattern: "/img/x.jpg", file: "src/X.tsx", line: 5 })];
+    const join = joinLocate(records, "iphone-15", devs, always);
+    const found = new Set(["nofile", "gone"]);
+    const reasons = locateReasons(join, 1 + 1, found);
+    expect(reasons).toEqual({ "no-order": 1 });
   });
 
   it("with joined elements and none resolved, the verdict is a failure and never 'next: imgtune hints'", () => {

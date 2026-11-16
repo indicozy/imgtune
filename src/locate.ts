@@ -270,7 +270,7 @@ export function loaderName(src: string, pageUrl: string): string {
  * or from its stack frames resolved through the chunk's source map. Undefined when none resolves.
  */
 /** How a locator was found: the React dev data (owner source or stack frames), or a production source map. */
-export type LocatorVia = "react-dev" | "prod-sourcemap";
+export type LocatorVia = "react-dev" | "prod-sourcemap" | "text-search";
 
 /**
  * A production build has no React owner source. The owner components' function locations (read by the browser through
@@ -378,9 +378,9 @@ export function cleanOwnerChain(raw: unknown): OwnerSource[] {
  * What a resolved source is, once checked against the project file. `image`: the line (or its window) holds an image.
  * `owner`: the file:line is the call site of the component that renders the image; the image itself is elsewhere (the
  * component is named in the hint). `unread`: the project file is not readable from the scan's directory. `unchecked`:
- * the page is not local, so no project file is read.
+ * the page is not local, so no project file is read. `text`: a source-text match (locate-text.ts) that does not render the image itself.
  */
-export type LocatorKind = "image" | "owner" | "unread" | "unchecked";
+export type LocatorKind = "image" | "owner" | "unread" | "unchecked" | "text";
 
 /** Lines on each side of a resolved line that are searched for an image token. */
 export const SOURCE_WINDOW = 3;

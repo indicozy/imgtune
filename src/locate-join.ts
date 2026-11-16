@@ -9,6 +9,7 @@ import { DEFAULT_VIEWPORTS } from "./config.js";
 import type { ImageLocator, ImagePerViewport, ImageRecord, ResolvedSource } from "./images.js";
 import { cleanOwnerChain, COMPONENT_NAME, projectPath, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
 import { ID_PATTERN } from "./recheck.js";
+import { textSourcePath } from "./locate-text.js";
 import { parseSrcset } from "./srcset-parse.js";
 import type { ObservedImage, ObservedVideo, PageResult, ViewportObservation } from "./remote.js";
 import type { VideoRecord } from "./video-analysis.js";
@@ -38,6 +39,11 @@ export interface LocateSummary {
   noOrder: number;
   /** How many flagged images were not joined, by reason. */
   reasons: Record<string, number>;
+  /**
+   * Flagged images that a text search located although their dev element did not join, by the join reason (the reason the dev
+   * page did not match them). Kept visible: a mismatched dev page is still a mismatch, even when the text search finds the file.
+   */
+  textNotJoined?: Record<string, number>;
 }
 
 /** An image element of the dev page at the locate viewport, with its source when the dev build resolved one. */
@@ -58,6 +64,8 @@ export interface DevImage {
   via?: LocatorVia;
   /** The project owner chain above the element (see OwnerSource). */
   ownerChain?: OwnerSource[];
+  /** The framework's own component files above the element, as the dev build gives them (absolute paths; Vue's type.__file). */
+  frameworkFiles?: string[];
 }
 
 /** Why a flagged record did not join: a code for the summary, and the text for the reader. */
@@ -283,6 +291,7 @@ export function devImagesOf(
       kind: source?.check,
       via: source?.via,
       ownerChain: source?.ownerChain,
+      ...(img.locator?.frameworkFiles?.length ? { frameworkFiles: img.locator.frameworkFiles } : {}),
     };
   });
 }
@@ -417,8 +426,13 @@ export function reasonCounts(join: LocateJoin): Record<string, number> {
  * The reasons a flagged image is not located, by code: the joins' reasons, plus "joined-no-file" for an image whose dev element
  * matched but whose dev build gave no project file and line. Together they add up to the flagged images that are not located.
  */
-export function locateReasons(join: LocateJoin, resolved: number): Record<string, number> {
-  const counts = reasonCounts(join);
+export function locateReasons(join: LocateJoin, resolved: number, found: ReadonlySet<string> = new Set()): Record<string, number> {
+  // A record the text search located (`found`, by id) is no longer not located: its join reason does not count.
+  const counts: Record<string, number> = {};
+  for (const [record, reason] of join.reasons) {
+    if (found.has(record.id)) continue;
+    counts[reason.code] = (counts[reason.code] ?? 0) + 1;
+  }
   const noFile = join.pairs.size - resolved;
   if (noFile > 0) counts["joined-no-file"] = noFile;
   return counts;
@@ -477,7 +491,7 @@ const isFiniteNumber = (value: unknown): value is number => typeof value === "nu
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const LOCATE_REASON_CODES: readonly string[] = ["not-measured", "no-dev-image", "count-differs", "alt-differs", "no-order", "joined-no-file"];
 const LOCATE_BY: readonly string[] = ["alt-order", "url-unique"];
-const LOCATOR_KINDS: readonly string[] = ["image", "owner", "unread", "unchecked"];
+const LOCATOR_KINDS: readonly string[] = ["image", "owner", "unread", "unchecked", "text"];
 /** Short labels from the scan file (dates, versions): printable, bounded, nothing that could format or inject text. */
 const SAFE_LABEL = /^[A-Za-z0-9 ._:+-]{1,40}$/;
 const MAX_URL_LENGTH = 2048;
@@ -519,6 +533,15 @@ export function cleanLocate(raw: unknown): LocateSummary | undefined {
     if (!LOCATE_REASON_CODES.includes(code) || !isCount(count)) return undefined;
     reasons[code] = count;
   }
+  let textNotJoined: Record<string, number> | undefined;
+  if (block.textNotJoined !== undefined) {
+    if (block.textNotJoined === null || typeof block.textNotJoined !== "object" || Array.isArray(block.textNotJoined)) return undefined;
+    textNotJoined = {};
+    for (const [code, count] of Object.entries(block.textNotJoined as Record<string, unknown>)) {
+      if (!LOCATE_REASON_CODES.includes(code) || !isCount(count)) return undefined;
+      textNotJoined[code] = count;
+    }
+  }
   return {
     url,
     viewport: block.viewport,
@@ -531,6 +554,7 @@ export function cleanLocate(raw: unknown): LocateSummary | undefined {
     devLeft: block.devLeft as number,
     noOrder: block.noOrder as number,
     reasons,
+    ...(textNotJoined !== undefined ? { textNotJoined } : {}),
   };
 }
 
@@ -558,7 +582,7 @@ export function cleanRecord(raw: unknown): ImageRecord | undefined {
   }
   const locator: ImageLocator = { ...record.locator };
   if (locator.file !== undefined) {
-    const file = typeof locator.file === "string" ? projectPath(locator.file) : undefined;
+    const file = typeof locator.file !== "string" ? undefined : locator.via === "text-search" ? textSourcePath(locator.file) : projectPath(locator.file);
     if (file === undefined || file !== locator.file) {
       delete locator.file;
       delete locator.line;
@@ -573,7 +597,7 @@ export function cleanRecord(raw: unknown): ImageRecord | undefined {
     if (chain.length > 0) locator.ownerChain = chain;
     else delete locator.ownerChain;
   }
-  if (locator.via !== undefined && locator.via !== "react-dev" && locator.via !== "prod-sourcemap") delete locator.via;
+  if (locator.via !== undefined && locator.via !== "react-dev" && locator.via !== "prod-sourcemap" && locator.via !== "text-search") delete locator.via;
   if (locator.line !== undefined && !(Number.isInteger(locator.line) && locator.line >= 0)) {
     delete locator.line;
   }
