@@ -32,6 +32,8 @@ export interface RawFrame {
   raw: Buffer;
   width: number;
   height: number;
+  /** The frame's bits per pixel as stored (8, 24 or 32 for a BMP frame). */
+  bitDepth: number;
 }
 
 /** An image the re-encode can read: an encoded file (a PNG, or the body itself), or the pixels of a decoded ICO frame. */
@@ -139,19 +141,30 @@ export function decodeIcoBmp(dib: Buffer, width: number, height: number): RawFra
   } else if (bpp !== 32) {
     for (let i = 0; i < width * height; i++) rgba[i * 4 + 3] = transparent[i] === 1 ? 0 : 255;
   }
-  return { raw: rgba, width, height };
+  return { raw: rgba, width, height, bitDepth: bpp };
 }
 
-/** The largest frame of an ICO that can be decoded here (a PNG frame, or a BMP frame decode accepts), or undefined. */
+/** The bit depth of a frame: the IHDR bit depth of a PNG, or the stored bits per pixel of a BMP frame. */
+function bitDepthOf(frame: Frame): number {
+  if ("raw" in frame) return frame.bitDepth;
+  // PNG: the signature (8 bytes), the IHDR chunk's length and type (8), then width (4) and height (4); the bit depth follows.
+  return frame.encoded.length > 24 ? frame.encoded[24] : 0;
+}
+
+/**
+ * The frame of an ICO to read: the largest frame that can be decoded here (a PNG frame, or a BMP frame decodeIcoBmp accepts).
+ * On equal area the frame with the higher bit depth wins, so a 32-bit frame is read in place of an 8-bit one of the same size.
+ */
 export function decodableFrameOf(ico: Buffer): Frame | undefined {
-  let best: { area: number; frame: Frame } | undefined;
+  let best: { area: number; depth: number; frame: Frame } | undefined;
   for (const entry of icoEntriesOf(ico)) {
-    const area = entry.width * entry.height;
-    if (best !== undefined && area <= best.area) continue;
     const frame: Frame | undefined = entry.data.subarray(0, 4).equals(PNG_MAGIC)
       ? { encoded: entry.data }
       : decodeIcoBmp(entry.data, entry.width, entry.height);
-    if (frame !== undefined) best = { area, frame };
+    if (frame === undefined) continue;
+    const area = entry.width * entry.height;
+    const depth = bitDepthOf(frame);
+    if (best === undefined || area > best.area || (area === best.area && depth > best.depth)) best = { area, depth, frame };
   }
   return best?.frame;
 }
