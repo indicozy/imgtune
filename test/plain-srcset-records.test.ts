@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildImageRecords } from "../src/images.js";
+import { buildImageRecords, inProposalScope } from "../src/images.js";
 import { allSrcsetOf, servedCandidatesOf } from "../src/candidates.js";
 import type { Instance, ObservedImage } from "../src/remote.js";
 import type { Viewport } from "../src/types.js";
@@ -249,3 +249,47 @@ describe("a third-party image with no saving gets no hint (val3 review 5)", () =
   });
 });
 
+
+describe("buildImageRecords: an art-directed picture saves only where its proposal applies (val4 svelte-dev 4)", () => {
+  const MOBILE = "https://example.test/m-960.avif";
+  const DESKTOP = "https://example.test/d-3795.avif";
+  // The plain sources (no media) carry the mobile picture; the media-scoped sources carry the desktop one.
+  const sources = [
+    { type: "image/avif", srcset: `${MOBILE} 960w`, media: "" },
+    { type: "image/avif", srcset: `https://example.test/d-1200.avif 1200w, ${DESKTOP} 3795w`, media: "(min-width: 800px)" },
+  ];
+  /** One picture instance at a viewport, served `url`, with the given saving estimate. */
+  function pictured(viewport: Viewport, url: string, renderedWidth: number, est: number): Instance {
+    const base = plain(viewport, renderedWidth, url, est);
+    return { ...base, url, img: { ...base.img, srcset: "", sources, currentSrc: url } as unknown as ObservedImage } as Instance;
+  }
+
+  it("counts only the viewports served from the proposal's plain sources toward the saving", () => {
+    const instances = [
+      pictured(PHONE_A, MOBILE, 88, 300),
+      pictured(PHONE_B, MOBILE, 88, 300),
+      pictured(DESK_1X, DESKTOP, 190, 9000),
+      pictured(DESK, DESKTOP, 190, 9000),
+    ];
+    const observations = [PHONE_A, PHONE_B, DESK_1X, DESK].map((viewport) => ({ viewport, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    const record = buildImageRecords({
+      pageUrl: PAGE,
+      observations: observations as never[],
+      instances,
+      refName: "phone-a",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    })[0];
+    // (300 + 300 + 0 + 0) / 4 viewports: the desktop source's 9000 B resize is another picture's, not this proposal's.
+    expect(record.fix.bytes.saved).toBe(150);
+  });
+
+  it("a picture with no plain source keeps every viewport in scope (nothing to split against)", () => {
+    const allMedia = [{ type: "image/avif", srcset: `${DESKTOP} 3795w`, media: "(min-width: 800px)" }];
+    const inst = { ...pictured(DESK, DESKTOP, 190, 9000), img: { ...pictured(DESK, DESKTOP, 190, 9000).img, sources: allMedia } as unknown as ObservedImage };
+    expect(inProposalScope(inst, PAGE)).toBe(true);
+    expect(inProposalScope(pictured(DESK, DESKTOP, 190, 9000), PAGE)).toBe(false);
+    expect(inProposalScope(pictured(PHONE_A, MOBILE, 88, 300), PAGE)).toBe(true);
+  });
+});

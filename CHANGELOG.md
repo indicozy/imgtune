@@ -258,6 +258,12 @@
   (fluid layers were sized from the reference viewport alone and came out undersized at larger phones). The page's background
   totals are per file, and the summary says "N file(s) from M layer(s)".
 
+- A `<picture>` with art direction saves only where its proposal applies. The proposal changes the sources without a media condition,
+  but the saving summed the resize of every viewport's file, so a desktop source the change never touches (`<source media="(min-width:
+  800px)">`) counted toward a mobile-only change: svelte-dev's hero hint said 5414 B per view, the measured change was about 805 B
+  (the iphone-se viewport's 4828 B over six). A viewport served from a media source is outside the record's saving and sharpness;
+  a picture with no plain source keeps every viewport.
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

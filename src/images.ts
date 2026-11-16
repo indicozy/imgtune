@@ -552,6 +552,22 @@ export function isPlainNoSrcset(kind: string | undefined, srcset: string, loader
 }
 
 /** Builds the image records of one page from its analysed instances. */
+/**
+ * Whether a measured viewport's served file is in the scope of the record's proposal. A picture whose sources split into
+ * art-directed ones (with a media condition) and plain ones (without) is proposed for the plain ones only, so a viewport
+ * served from a media source is outside the proposal. A record with only one kind of source, or a viewport whose file is
+ * the img's own (no source), is in scope.
+ */
+export function inProposalScope(m: Pick<Instance, "img" | "url">, pageUrl: string): boolean {
+  const sources = m.img.sources ?? [];
+  const media = sources.filter((s) => (s.media ?? "").trim() !== "");
+  if (media.length === 0 || m.url === "") return true;
+  const plainUrls = new Set([m.img.srcset, ...sources.filter((s) => (s.media ?? "").trim() === "").map((s) => s.srcset)].flatMap((t) => parseSrcset(t, pageUrl).map((c) => c.url)));
+  if (plainUrls.size === 0) return true;
+  const mediaUrls = new Set(media.flatMap((s) => parseSrcset(s.srcset, pageUrl).map((c) => c.url)));
+  return plainUrls.has(m.url) || !mediaUrls.has(m.url);
+}
+
 export function buildImageRecords(input: BuildInput): ImageRecord[] {
   const { pageUrl, observations, instances, refName, resolved } = input;
   const viewportCount = observations.length;
@@ -644,9 +660,12 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const sizes = sizesOf(measured);
     const notes: string[] = [];
 
-    const saved = members.reduce((sum, m) => sum + m.exact + m.est, 0) / viewportCount;
-    const savedSizes = members.reduce((sum, m) => sum + m.exact, 0) / viewportCount;
-    const addedForSharpness = members.reduce((sum, m) => sum + m.growth, 0) / viewportCount;
+    // Art direction (svelte-dev 4): the proposal changes the img and the sources without a media condition, so only the viewports
+    // served from those count toward the saving and the sharpness. A viewport served from a `<source media>` file is another picture.
+    const scoped = members.filter((m) => inProposalScope(m, pageUrl));
+    const saved = scoped.reduce((sum, m) => sum + m.exact + m.est, 0) / viewportCount;
+    const savedSizes = scoped.reduce((sum, m) => sum + m.exact, 0) / viewportCount;
+    const addedForSharpness = scoped.reduce((sum, m) => sum + m.growth, 0) / viewportCount;
     // The proposal is checked at every measured viewport. One undersized there is not a saving: no sizes value, and its
     // bytes are left out (the quality part stays).
     const left = sizes === undefined ? undefined : undersizedProposal(sizes.value, measuredPoints(members), (srcset) => parseSrcset(srcset, pageUrl));
