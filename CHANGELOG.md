@@ -49,7 +49,7 @@
   through every text file that names its path (binary files are not read).
 - "Loaded on all N pages" (first-party files and vendors) is judged only on a run with at least two scanned pages in all, across route types. A single-page run never says "all 1 pages".
 - JS "never runs" is now "did not run during load", a lead (out of the headline totals). A module any page ran (at more than 1%) is not claimed, whatever its route type. Load-time coverage cannot see code that runs on an interaction, so the hint says to check first that nothing needs it before interaction.
-- JS "never runs" is judged only when its route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding.
+- JS "did not run during load" is judged only when its route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding.
 - On a dev server (its scripts include the Vite client, React Refresh, or the Next dev HMR and overlay), build and tooling code (dev runtimes, HMR clients, bundler runtimes) gets no "did not run during load" finding. The run prints one note, `dev-server build code not judged; scan a production build`. A production build keeps the finding.
 - A CSS or minify row, including an inline block of the page, is judged again after another line claims its bytes. Cut below the floor (1 KB or 5%), it is no finding. Cut and kept, its title states the saving it keeps.
 - A preload whose response is 4xx or 5xx gets its own line, `preload of <file> fails (<status>): remove it`, with the error body's transfer bytes and no saving. It is never reported as an unused preload.
@@ -104,8 +104,8 @@
 - Known limit: the render-blocking CSS check (unused CSS at first paint, with the "inline the critical CSS" hint) is not in 0.4.
   It needs a first-paint coverage snapshot, which the scan does not take yet.
 - JavaScript and CSS weight. The scan reads Chromium's JS and CSS coverage of each page (every viewport and the scroll
-  pass) and reports the bytes the page downloads and never uses: unused code per file (at 30% or more unused), never-run
-  modules (every page of a route type, with the import's `file:line` in audit and check runs with a project root), duplicate
+  pass) and reports the bytes the page downloads and never uses: unused code per file (at 30% or more unused), modules that did not run during load
+   (every page of a route type, with the import's `file:line` in audit and check runs with a project root), duplicate
   packages and modules, legacy polyfills, unminified files (at least 5 KB and 20% smaller, an estimate), third-party vendors
   (bytes per view and used share, one line per vendor), and files every page loads and almost none of it uses. The text output
   has a JavaScript and CSS section (the top 10 per page); the JSON has all of them. Guide: `/guide/javascript-and-css`.
@@ -113,25 +113,35 @@
   only for first-party scripts.
 
 
+- A rebuilt script or stylesheet with a new hashed URL and the same content pairs with its base in the diff check, so it is
+  not reported as one added and one fixed resource.
+- The diff check's site-wide rule (a file in 90% of the indexed pages) needs at least 10 indexed pages.
+- A local `--since` run reads the working tree's untracked files that git does not ignore, so an import from a new file is
+  followed. Under `CI=true` only tracked files count.
+- A JavaScript or CSS file served uncompressed is sized at its gzip size, and the compression line claims the rest, so the same
+  bytes are not claimed twice. A compressed file keeps its served size.
+- Each byte is claimed once across the JavaScript and CSS lines: a file flagged unused on every page, its minify line and its
+  vendor line share one claim.
+- A plain error during a media search (not the time limit) is a probe failure, never a partial quality result.
+
 ### Upgrading from 0.3
 
-- **Results change, on purpose.** The cache version changed (below), so the first 0.4 run re-measures every image, video and
-  animated image and writes new cache entries. A later scan with the same settings repeats its numbers exactly.
 - **New commands.** `imgtune pages --since <ref> | --changed-files <file|->` prints the pages a change can affect, with the
   reason of each, without scanning. `imgtune index <origin | --urls-from>` writes the dev-server index a diff check reads.
   `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
 - **New flags for the diff check** (`check` and `audit`): `--since <ref>`, `--changed-files <file|->`, `--base-scan <dir>`,
   `--base-url <url>`, `--index <file|auto>` (a bare `--index` on a full run writes the index), `--max-pages <N>` (default 30),
   `--fail-on-added <KB>` (exit 3) and `--diff-ignore <glob,...>`. `imgtune check --help` and `imgtune audit --help` list them.
-- **New flag `--checks <list>`** (`scan`, `check`, `audit`, `run`; the action's input `checks`): `audio`, `vector` or `all`.
-  Audio and vector tracing are now opt-in. To keep the 0.3 numbers for both, pass `--checks all`. An unknown name is an error.
+- **Audio and vector tracing are now opt-in** via `--checks <list>` (`scan`, `check`, `audit`, `run`; the action's input
+  `checks`): `audio`, `vector` or `all`. To keep the 0.3 numbers for both, pass `--checks all`, and in CI set `checks: all`.
+  An unknown name is an error.
 - **Time limit.** A video or GIF search cut short by `--media-time` or by the per-asset cap gives no quality result: the asset
   reports `notEncoded: "time-limit"` with its cheap hints. Before, a search cut short after a quality passed kept that partial
   best, so a run could report a cheaper file than a run with more time.
-- **Per-asset cap is 180 s** (was 60 s), so a heavy video is no longer cut short on a loaded machine. `--media-time` (default
-  600 s) still caps the whole media phase.
-- **Cache version 4.** Entries written by 0.3 are not read again (`CACHE_VERSION` is 4, was 3), so the first run re-measures.
-  Use `--no-cache` to skip the cache entirely.
+- **Per-asset cap is 180 s** (was 60 s). A heavy video that needed more than a minute now gets its full search; only a
+  pathological file reaches the cap. `--media-time` (default 600 s) still caps the whole media phase.
+- **Cache version 4.** Entries written by 0.3 are not read (`CACHE_VERSION` is 4, was 3), so the first 0.4 run re-measures
+  every image, video and animated image. `--no-cache` skips the cache entirely.
 - **JSON: new `resources` kinds.** `loading` (the page's loading findings), `js` (a script, a module or a package in one) and
   `css` (a stylesheet), alongside the 0.3 kinds. The diff check adds a `diff` object to `run.json`, and each page JSON has
   `imageUrlSetHash`. See the output reference.
@@ -142,20 +152,6 @@
   `fail-on-added`, `pages-file`, `dev-command` and `dev-origin`. Diff mode needs `fetch-depth: 0` in `actions/checkout`. See
   [docs/ci.md](docs/ci.md) for the merge job and the pull request job.
 - **Loading findings.** A new resource kind, `loading`, reports the page's own loading mistakes, grouped under a "Loading"
-  heading in the text report, LCP-path first, then by bytes saved. They are in the JSON `resources` list and the PR comment.
-  The checks are: the LCP image is lazy (`loading="lazy"`); the LCP image has no priority (no `fetchpriority="high"`, not
-  preloaded, and a CSS background, inserted by script, or requested after the first two stylesheets and scripts have
-  finished); a `<video>` that loads 500 KB or more before play, or has no poster, with `preload` not `none`; a
-  `<link rel=preload>` that nothing uses (a font face no text uses, an image never painted, a script or style never
-  requested), or that is used only at other viewports (named by a `media` condition); and an embed loader
-  (X/Twitter, Instagram, TikTok, Facebook) loaded on a page with none of its embed markup or visible iframe, labelled
-  third-party. Each finding names its viewports in `details.viewports`, and an LCP one has `details.lcpPath: true`. The
-  no-srcset hints are linked from the group with one line. A loading finding is resource analysis: `--no-resources` gives
-  none. Where a font finding or the hidden-image check already claims a preload's file, the preload finding keeps its place
-  with `savedBytes: 0` so the bytes are counted once. The PR comment and the summary rank an LCP-path finding first.
-- Audio and vector tracing are now opt-in via `--checks`. To keep the 0.3 numbers for both, pass `--checks all`. In CI, set
-  the action's input `checks: all`.
-- Loading findings. A new resource kind, `loading`, reports the page's own loading mistakes, grouped under a "Loading"
   heading in the text report, LCP-path first, then by bytes saved. They are in the JSON `resources` list and the PR comment.
   The checks are: the LCP image is lazy (`loading="lazy"`); the LCP image has no priority (no `fetchpriority="high"`, not
   preloaded, and a CSS background, inserted by script, or requested after the first two stylesheets and scripts have
