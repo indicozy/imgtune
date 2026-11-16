@@ -54,6 +54,7 @@ export default defineConfig({
             { text: "Scanning any site", link: "/guide/scanning-any-site" },
             { text: "Repo images and file mode", link: "/guide/repo-images" },
             { text: "CI action", link: "/guide/ci-action" },
+            { text: "How the diff check finds pages", link: "/guide/pr-diff" },
             { text: "How it measures", link: "/guide/how-it-measures" },
             { text: "Video and animated images", link: "/guide/video-and-gifs" },
             { text: "Loaded but not shown", link: "/guide/hidden-images" },
