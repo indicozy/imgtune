@@ -1766,7 +1766,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
                   : undefined;
         // Revealed by an interaction (a hover, focus or click opens it): a tooltip, menu, dialog or popover, or a state wrapper that
         // a component opens. Such an element is shown after the user acts, so it gets "load on demand", never "remove it" (radix-website 2).
-        const revealedByInteraction = img.closest('[role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
+        const revealedByInteraction = img.closest('dialog, [role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
         return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img) || revealedByInteraction };
       };
       // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
