@@ -28,6 +28,9 @@ quality (`q_auto`)? ImgTune focuses on `sizes`, which no CDN can fix for you. A 
 - [3D models](https://indicozy.github.io/imgtune/guide/3d-models)
 - [Audio](https://indicozy.github.io/imgtune/guide/audio)
 - [Favicons](https://indicozy.github.io/imgtune/guide/favicons)
+- [Loading](https://indicozy.github.io/imgtune/guide/loading) (the LCP image, preloads, video preloads, embed scripts)
+- [JavaScript and CSS](https://indicozy.github.io/imgtune/guide/javascript-and-css) (unused code, duplicates, polyfills, vendors)
+- [Pull request checks](https://indicozy.github.io/imgtune/guide/pr-diff) (the diff check: what a change added)
 
 ## Two ways to measure
 
@@ -144,11 +147,35 @@ desktop at 1x), scrolls it to the end, and records every image.
 ## Resources
 
 `scan` also reads the page's other responses (not images) and runs seven checks on them: compression, favicons, fonts,
-SVG, Lottie, 3D models and audio. They are reported on their own, not in the image totals. Guides:
+SVG, Lottie, 3D models and audio. They are reported on their own, not in the image totals. The loading and JavaScript and
+CSS checks below are resource checks too. Guides:
 [compression](https://indicozy.github.io/imgtune/guide/compression), [favicons](https://indicozy.github.io/imgtune/guide/favicons), [fonts](https://indicozy.github.io/imgtune/guide/fonts), [SVG](https://indicozy.github.io/imgtune/guide/svg), [Lottie](https://indicozy.github.io/imgtune/guide/lottie),
 [3D models](https://indicozy.github.io/imgtune/guide/3d-models) and [audio](https://indicozy.github.io/imgtune/guide/audio). The [resources overview](https://indicozy.github.io/imgtune/guide/resources) covers the labels, the budget
 and the flags: `--no-resources` turns all seven off, and `--resource-time` caps the heavy work. The audio re-encode and the
 vector trace are opt-in (`--checks audio`, `--checks vector`); see the sections below.
+
+## Loading
+
+`scan` reads how the page loads, at each viewport, and reports the mistakes as `loading` findings, in a Loading group of the
+text report:
+
+- the LCP image is lazy (`loading="lazy"`), or has no priority (no `fetchpriority="high"`, no preload, found late);
+- a `<video>` that fetches 500 KB or more before play, or has no poster;
+- a `<link rel=preload>` that nothing uses, or that is used only at other viewports (a `media` condition);
+- an X, Instagram, TikTok or Facebook embed script on a page with none of its embed markup (third-party).
+
+The LCP findings save no bytes and sort first. See [the Loading guide](https://indicozy.github.io/imgtune/guide/loading).
+
+## JavaScript and CSS
+
+`scan` reads Chromium's JavaScript and CSS coverage at every viewport and after the scroll, and reports the bytes a page
+downloads and never uses: unused code per file (30% or more unused), modules that did not run during load on any page of a route type,
+duplicate packages, legacy polyfills, unminified files (at least 5 KB and 20% smaller, an estimate), and third-party vendors
+(one line each, with bytes per view). The module names come from the build's source maps, and an `audit` or `check` run
+with a project root gives the `file:line` of the import. Coverage counts code that runs on load or on a scan's scroll
+only, so a module is called "did not run during load" only with that caveat in the hint. See
+[the JavaScript and CSS guide](https://indicozy.github.io/imgtune/guide/javascript-and-css). The render-blocking CSS check is
+not in 0.4.
 
 ## The evidence ladder
 
@@ -230,7 +257,8 @@ self-hosted `<video>` elements with a plain file source. Static GIFs get the nor
   (default 65), lowered to at most 10 points below the best the codec reaches on that content, and never below 20. The
   relative bar catches the loss the encode adds, not what the format can never reproduce, such as GIF dither.
 - **Budget and widths.** Encodes run on the heaviest animated assets first, at most `--media-budget` per run (default 20)
-  and within `--media-time` seconds (default 600). Assets over the budget keep their cheap hints and are marked "over
+  and within `--media-time` seconds (default 600). Each asset has a cap of 180 seconds. A search that a limit cuts short gives
+  no quality result: the asset keeps its cheap hints and is marked "time limit reached", never a partial best. Assets over the budget keep their cheap hints and are marked "over
   --media-budget". A video is served at most `--max-video-widths` widths (default 2): each viewport gets the smallest
   kept width that covers its display width times its device pixel ratio. `audit` reports the bytes at one, two and three
   widths instead, and the agent chooses. `--no-quality` and `--survey` make no encodes.
@@ -254,11 +282,13 @@ See [the Fonts guide](https://indicozy.github.io/imgtune/guide/fonts).
 
 | command | what it does |
 | --- | --- |
-| `imgtune check <origin \| sitemap-url \| page-url>` | the production check, in a browser only: surveys the URLs, deep-scans the heaviest page of each route type, writes `report.md` and `run.json` to `--out` (default `.imgtune/check/<timestamp>`); `--urls-from <file\|sitemap>` instead of the URL; `--sample-per-pattern` (default 3), `--deep` (default 20), `--route-map` |
+| `imgtune check <origin \| sitemap-url \| page-url>` | the production check, in a browser only: surveys the URLs, deep-scans the heaviest page of each route type, writes `report.md` and `run.json` to `--out` (default `.imgtune/check/<timestamp>`); `--urls-from <file\|sitemap>` instead of the URL; `--sample-per-pattern` (default 3), `--deep` (default 20), `--route-map`; `--checks audio,vector` (the opt-in checks); `--fail-over <pct>` (exit 3 above a budget); the diff check with `--since` or `--changed-files`, `--base-scan`, `--base-url`, `--index`, `--max-pages`, `--fail-on-added`, `--diff-ignore` |
 | `imgtune audit --app <dir> --prod <origin> [--dev <origin>]` | the deep mode for a Next.js app: the check, plus the route files and `images.qualities` from `next.config`; with `--dev`, the `file:line` of each located fix; `--urls-from <file\|sitemap>`, `--max-locales` (default 3, how many values of a dynamic first segment the crawl expands) |
 | `imgtune run <url> [<url> ...] \| --urls-from <file\|sitemap>` | the whole flow in one command: survey, deep scan, locate (`--dev`), hints, and one run directory with a summary |
-| `imgtune scan <url> [<url> ...]` | measures live pages, one JSON file per page in `--out` (default `.imgtune/scan`); `--urls-from`, `--max-qualities <N>` (1 to 4, default 2) |
-| `imgtune hints <scan.json>` | prints a batch of fix hints: `--limit` (default 10), `--offset`, `--page`, `--component`, `--min-kb`, `--top`, `--flat`, `--qualities`, `--max-qualities`, `--format json` |
+| `imgtune scan <url> [<url> ...]` | measures live pages, one JSON file per page in `--out` (default `.imgtune/scan`); `--urls-from`, `--max-qualities <N>` (1 to 4, default 2), `--checks audio,vector` (the opt-in checks, or `all`) |
+| `imgtune hints <scan.json>` | prints a batch of fix hints: `--limit` (default 10), `--offset`, `--page`, `--component`, `--min-kb`, `--top`, `--flat`, `--qualities`, `--max-qualities`, `--format json`; `--diff <run dir>` prints the added, grew and touched hints of a diff check |
+| `imgtune pages <origin> --since <ref>` (or `--urls-from <file\|sitemap>`; `--changed-files <file\|->` instead of `--since`) | the pages a change can affect, with the reason of each, the site-wide files, the unmapped files and the capped pages; nothing is scanned (`--format json`) |
+| `imgtune index <origin \| --urls-from <file>>` | scans a dev server and writes `.imgtune/index/<commit>.json`: each page's owner files, chunk files and assets, for the diff check |
 | `imgtune summary <run dir \| scan.json ...>` | the one-screen summary of a run directory (`run.json`) or of scan files |
 | `imgtune scan --recheck <scan.json> [--ids a,b,c]` | rescans only the named images at the viewports where they rendered; prints before and after; exits 1 on a failed check |
 | `imgtune image <file\|url\|glob>` | measures image files without a page: bytes now, the lowest quality per format that meets the bar, and at a `--width` the bytes at each needed width; `--min-score` sets the bar (default 90), `--write <dir>` writes optimised copies |
@@ -277,9 +307,33 @@ then `scan --recheck <located.json> --sizes-only --ids a,b` (judges the sizes ch
 built server again. The other runs the score on an NVIDIA GPU: `--gpu --gpu-device <n>` (a CUDA index; set `CUDA_DEVICE_ORDER=PCI_BUS_ID` to match `nvidia-smi`). The GPU
 program, `imgtune-ssimu2-gpu`, is not bundled; see the GPU section of the reference.
 
+## Pull request checks
+
+`check` and `audit` can scan only the pages a change can affect: `--since <ref>` (the git change, and the working tree's edits
+unless `CI=true`) or `--changed-files <file|->` (a unified diff or a path list, for a checkout without history).
+
+```sh
+npx imgtune pages --urls-from https://your-site.example/sitemap.xml --since origin/main   # the pages the change can affect, with the reason of each
+npx imgtune check https://preview.your-site.example --since origin/main --base-scan .imgtune/base --fail-on-added 50
+```
+
+The base is an earlier `check` or `audit` folder (`--base-scan`), or the same pages on another origin (`--base-url`).
+The report leads with one line, "This change: +X KB per view on N pages (added A, grew G), fixed F KB", then the added and
+grew findings with their hints. `--max-pages` (default 30) caps the pages, and `--fail-on-added <KB>` exits 3 when the added
+and grew bytes are over the value. `--fail-over <pct>` also exits 3, as in `scan`, when a deep page's `exact + est.` share is
+above the percentage; the two gates can be combined. `imgtune hints --diff <run dir>` prints the hints of the change for an agent.
+
+Pages come from the import graph, the route files and their layouts, the `public/` files they load, and a dev-server index
+(`imgtune index`, run against `next dev`, `astro dev` or `vite`). A change to a shared file (a lockfile, a framework config,
+a root layout, global CSS) falls back to the sampled check of the whole list. Without a base, the report has the touched
+findings only. See [How the diff check finds pages](https://indicozy.github.io/imgtune/guide/pr-diff). The GitHub Action
+takes `mode: diff` for this (see below).
+
 ## GitHub Action
 
-`action.yml` at the root scans the pages you name on each pull request, and comments the result on it. The comment keeps
+`action.yml` at the root scans the pages you name on each pull request, and comments the result on it. With `mode: diff`
+it checks only the pages the pull request's change can affect, against the base's scan (see [Pull request checks](#pull-request-checks)).
+The default, `mode: full`, scans the URLs as they are. The comment keeps
 the summary tables and the top groups per page, and adds a collapsed "Fix hints for your AI agent" section with the top
 ten hints across the pages. The comment is updated on each push. Set `fail-over` to fail the job above a budget.
 
@@ -393,6 +447,13 @@ image-heavy commerce.
   that command and exits with status 2.
 - GPU scoring is optional. `--gpu` runs SSIMULACRA2 on an NVIDIA GPU through `imgtune-ssimu2-gpu`, an external program
   that is not bundled with the package. If it is missing or fails, the run prints a warning and scores on the CPU.
+
+## Development
+
+- `pnpm install`, then `pnpm run typecheck`, `pnpm run build` (the signal test runs `dist/cli.js`) and
+  `pnpm test`.
+- `pnpm test` skips the tests that encode on an NVIDIA GPU with NVENC. To run them, on a machine with such a GPU and an
+  ffmpeg that lists NVENC: `IMGTUNE_TEST_GPU=1 pnpm test`. The GPU's CUDA index is set in `test/media-nvenc.test.ts`.
 
 ## Limitations
 

@@ -51,13 +51,13 @@ where that was not done. The counts are per page, from the last run.
 
 | stack (app checked) | owner files | chunk files | assets | verified |
 | --- | --- | --- | --- | --- |
-| Next.js, `next dev` (the test fixture; langfuse-docs, Nextra) | yes: React owners, Server Components included, resolved through the dev server's map. langfuse-docs: 48 and 35 | yes: 262 and 245 | yes: 53 and 7 | fixture and langfuse-docs: sample paths valid, footer pick |
+| Next.js, `next dev` (the test fixture; a docs site built with Nextra) | yes: React owners, Server Components included, resolved through the dev server's map. The docs site: 48 and 35 | yes: 262 and 245 | yes: 53 and 7 | fixture and the docs site: sample paths valid, footer pick |
 | Next.js, `next start` | no owner source; a build with source maps gives chunk and asset files | yes | yes | not verified |
-| Vite + React, React 19 dev (excalidraw) | no: React 19 dev keeps the owner's name on each fiber, but no stack or source, so no file can be named. The page's modules are the chunk files: 238 and 231 | yes: module URLs and their maps | yes: 1 per page (a font) | sample paths valid, footer pick |
+| Vite + React, React 19 dev (a whiteboard app) | no: React 19 dev keeps the owner's name on each fiber, but no stack or source, so no file can be named. The page's modules are the chunk files: 238 and 231 | yes: module URLs and their maps | yes: 1 per page (a font) | sample paths valid, footer pick |
 | Vite + React, React 18 dev | React's own owner source; not verified | yes | yes | not verified |
-| Astro, `astro dev` (astrowind, Astro 7.3.1) | no: this Astro version emits no `data-astro-source-file`. The attribute was not found in its compiler or its dev server output | yes: the component modules: 6 and 5 | no: the images are transformed on the fly, so their bytes match no repository file | sample paths valid, component pick through the chunk files |
-| SvelteKit, `vite dev` (shadcn-svelte) | yes: Svelte's `__svelte_meta`, up through the parents: 76 and 34 | yes: 138 and 157 | none on these pages | sample paths valid, layout footer pick |
-| Vue + Nuxt, `nuxt dev` (nuxt-com) | yes: each component's `__file`, up through the parents: 21 and 15 | yes: 57 and 45 (Nuxt serves its app folder under `/_nuxt/`) | yes: 16 and none | sample paths valid, layout footer pick |
+| Astro, `astro dev` (an Astro starter, Astro 7.3.1) | no: this Astro version emits no `data-astro-source-file`. The attribute was not found in its compiler or its dev server output | yes: the component modules: 6 and 5 | no: the images are transformed on the fly, so their bytes match no repository file | sample paths valid, component pick through the chunk files |
+| SvelteKit, `vite dev` (a component-library site) | yes: Svelte's `__svelte_meta`, up through the parents: 76 and 34 | yes: 138 and 157 | none on these pages | sample paths valid, layout footer pick |
+| Vue + Nuxt, `nuxt dev` (a Nuxt marketing site) | yes: each component's `__file`, up through the parents: 21 and 15 | yes: 57 and 45 (Nuxt serves its app folder under `/_nuxt/`) | yes: 16 and none | sample paths valid, layout footer pick |
 | Vue + Vite without Nuxt (VitePress, vuetify-docs) | not verified | not verified | not verified | not verified |
 | Other stacks | no | only with source maps | yes | import graph and route map only |
 
@@ -82,7 +82,7 @@ the report says so in one line.
 
 ## Commands
 
-- `imgtune pages --since <ref>` prints the pick (the pages with their reasons, the site-wide files, the unmapped files and the
+- `imgtune pages --urls-from <sitemap> --since <ref>` prints the pick (the pages with their reasons, the site-wide files, the unmapped files and the
   capped pages) without scanning.
 - `imgtune check --since <ref> --index auto` scans the pick, with the base's index.
 - `imgtune index <origin>` writes the index, on a dev server.

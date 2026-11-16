@@ -58,6 +58,7 @@ read the same numbers.
 | `exactEstPct` | the estimated saving (primary): the smaller-file part plus the re-encode part, as a percentage of the image bytes |
 | `fixablePct` | the same savings as a share of the bytes of the images that have a saving |
 | `sharpnessKB` | sharpness growth, in KB per view |
+| `imageUrlSetHash` | sha256 of the sorted, unique image URLs (query included) over all viewports. Two runs of one page with different hashes have different image sets (a page variant), which `scripts/repeat-diff.mjs` reports |
 | `aggressiveExactEstPct` | only with `--aggressive` |
 
 ## perViewport
@@ -321,7 +322,7 @@ neither field and is read as having no media.
 | `videos[].levers` | the audio track, the loading cost, a missing AV1 codec, a missing poster, and `info` (frame rate, duration, source width: informational, never in the claim) |
 | `videos[].estimate` | the chosen candidate: `codec`, `width`, `quality`, `bytes` (an estimate from 2 s samples; `measuredBytes` is what the encoder wrote, which differs for an NVENC encode) |
 | `videos[].steps` | the lever steps, which sum to the claimed saving |
-| `videos[].notEncoded` | why no encode was made (for example `over --media-budget` or `third-party blocked`, or `never-shown` for a video no viewport shows) |
+| `videos[].notEncoded` | why no encode was made (for example `over --media-budget`, `time-limit` when a search was cut short by the time limit (no partial quality is kept), `third-party blocked`, or `never-shown` for a video no viewport shows) |
 | `videos[].hidden` (0.3) | loaded but not shown: the copies the browser fetched bytes for while hidden. The same fields as `images[].hidden` (`reasons`, `inPanel`, `viewports`, `shownIn`, `of`, `widths`, `action` as `responsive`, `lazy` or `never-shown-on-load`, `perViewBytes`). Not part of `bytes.perView`. Absent when no copy was fetched while hidden |
 | `videos[].hidden.copies` (0.3) | each hidden copy the browser fetched bytes for: `viewport`, `src` (its URL), `bytes` (what that viewport loaded for it) and `reason`. The copies' bytes at a viewport add up to the fix's `perViewBytes` times the viewport count, over the viewports they hide |
 | `videos[].perViewport[].hidden` (0.3) | the reason the video is not shown at that viewport (`display`, `visibility`, `opacity`, `zero-size`, `clipped`); absent when shown |
@@ -338,7 +339,7 @@ the image totals). It is absent when the scan ran with `--no-resources`. Each fi
 | field | meaning |
 | --- | --- |
 | `id` | stable across viewports: `compression:<hash>` (a host and content type group) or `favicon:<hash>` (the icon URL) |
-| `kind` | `compression` (text served without `Content-Encoding`), `favicon` (an icon over its size limit), `font`, `lottie`, `svg`, `model`, `audio`, or `loading` (a page's loading finding, described under Loading findings below) |
+| `kind` | `compression` (text served without `Content-Encoding`), `favicon` (an icon over its size limit), `font`, `lottie`, `svg`, `model`, `audio`, `loading` (a page's loading finding, described under Loading findings below), or `js` and `css` (JavaScript and CSS findings, described under JavaScript and CSS below) |
 | `url` | the file (for a compression group, its largest member) |
 | `bytes` | bytes per view, as fetched (decoded) |
 | `savedBytes` | bytes per view the fix saves: measured by a brotli-11 encode (compression) or a PNG re-encode at 32 px or 180 px (favicon); `0` when none |
@@ -380,7 +381,7 @@ Each has `id`, `kind`, `url`, `bytes` (the transfer bytes of the file, per view)
 | `details` field | in | meaning |
 | --- | --- | --- |
 | `unusedShare`, `totalBytes`, `usedBytes` | file (`js:` or `css:` with the file hash) | the unused share of the file on the page, its size and its used size, in code units |
-| `module`, `package`, `version`, `routeType`, `routePages` | never runs | the source module (`src/...` or `pkg:<name>`), its package and version, the route type, and the pages of that route type |
+| `module`, `package`, `version`, `routeType`, `routePages` | did not run during load | the source module (`src/...` or `pkg:<name>`), its package and version, the route type, and the pages of that route type |
 | `kind`, `module`, `chunks`, `copies` | duplicates | `versions` (one package at two or more versions) or `chunks` (one module in two or more chunks) |
 | `polyfill`, `module` | polyfill | the polyfill's name, and its module when it is a module (absent for a whole file) |
 | `sourceBytes`, `minifiedBytes` | minify | the file's size and the estimated minified size (the saving is an estimate) |
@@ -388,7 +389,7 @@ Each has `id`, `kind`, `url`, `bytes` (the transfer bytes of the file, per view)
 | `pages`, `usedShare` | unused everywhere | the pages the file or vendor loads on (all of them), and its used share |
 | `thirdParty` | any | `true` when the file is on another registrable domain than the page (the title says "ask the vendor") |
 
-A never-runs finding gets `locator: { file, line }` in an `audit` or `check` run with a project root: the first static import of
+A did-not-run-during-load finding gets `locator: { file, line }` in an `audit` or `check` run with a project root: the first static import of
 the module, or of the package, in the project. Other runs leave it out. The JSON has every JS and CSS finding of a page; the
 text output shows the 10 heaviest.
 

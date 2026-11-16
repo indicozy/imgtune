@@ -26,6 +26,8 @@ number the site reports. [How it measures](/guide/how-it-measures) explains how 
 | `compare` | the per-image before and after of two scans of one page: saved and added-for-sharpness bytes, paired by URL pattern and alt |
 | `report` | a Markdown run report from the agent's ledger, with the compare JSON for the bytes |
 | `index` | the dev-server index of a site: each page's owner files, chunk files and assets, written to `.imgtune/index/<commit>.json` for the diff check. Run it against a dev server |
+| `pages` | the pages a change can affect (`--since` or `--changed-files`), each with its reason, the site-wide files, the unmapped files and the capped pages. Nothing is scanned |
+| `audit` | the deep mode for a Next.js app: the route files and `next.config`, the production check, and with `--dev` the `file:line` of each fix |
 
 ## check
 
@@ -70,6 +72,8 @@ to read" list built from the run.
 - `--base-url <url>`: scan the same pages on this origin, for the base.
 - `--max-pages <N>`: the most pages picked (1 to 500, default 30). The pages over it are listed as capped.
 - `--fail-on-added <KB>`: exit 3 when the added and grew bytes per view, summed over the pages, are over this value.
+- `--fail-over <pct>`: exit 3 when a deep page's `exact + est.` share is above this percentage, as in `scan`. The survey is not
+  gated. It combines with `--fail-on-added`, and either gate exits 3 on a run that otherwise succeeded.
 - `--diff-ignore <glob,...>`: more paths to ignore, on top of the defaults (tests, stories, docs outside routes, `.github/`,
   `*.d.ts`, nested lockfiles).
 - `--index <file|auto>`: the dev-server index the pick reads (default `auto`). `auto` takes the index of the base commit (the
@@ -100,7 +104,7 @@ source, so its index has the chunk and asset files only. The index is read by `c
 
 ## pages
 
-`imgtune pages --since <ref> | --changed-files <file|-> [target | --urls-from <file|sitemap-url>] [--base-scan dir] [--max-pages N] [--format text|json]`
+`imgtune pages <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> (--since <ref> | --changed-files <file|->) [--base-scan dir] [--max-pages N] [--diff-ignore glob,...] [--format text|json]`
 
 Prints the pick of a diff check: the pages with their reasons, the site-wide files, the unmapped files and the capped pages.
 Nothing is scanned, and the exit code is 0. A URL list line may carry a reason after `#` (`https://shop.example/pricing  # new
@@ -455,11 +459,11 @@ Opt-in, for `scan`, `scan --recheck` and `image`. Only SSIMULACRA2 scoring moves
 - **What it says.** The output starts with `scored on GPU; may differ slightly from CPU (device <n>: <name>)`. Each page
   of the scan JSON records its `scorer`, and the summary JSON records the run's. `scan --recheck` warns when its scorer
   differs from the scan's.
-- **How much it helps.** Scoring is the only stage it speeds up. On nextjs.org (RTX 4060, 6 viewports) scoring fell from
+- **How much it helps.** Scoring is the only stage it speeds up. On a Next.js docs site (RTX 4060, 6 viewports) scoring fell from
   19 s to 1 s, and a timed scan from 110 s to 89 s on a loaded machine (1.14x to 1.24x over three pairs). Encoding, page
   loads and settling are unchanged, so a page with little scoring gains little.
-- **How much it changes.** On the nextjs.org re-encode pairs the GPU score is within 1.2 points of the CPU score (mean
-  +0.4). The quality targets and the per-image records of the nextjs.org scan were identical. A score near the bar can
+- **How much it changes.** On the re-encode pairs of that site the GPU score is within 1.2 points of the CPU score (mean
+  +0.4). The quality targets and the per-image records of that scan were identical. A score near the bar can
   still flip a target: `image` chose a different JPEG quality for one test image. Compare before and after scans only
   when both used the same scorer.
 

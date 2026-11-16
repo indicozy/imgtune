@@ -15,6 +15,7 @@ import { indexCommand, DEFAULT_INDEX_MAX_PAGES, INDEX_USAGE } from "./index-comm
 import { ALLOW_THIRD_PARTY_NOTE } from "./third-party.js";
 import { svgBudgetNoteOf } from "./checks.js";
 import { summaryCommand } from "./summary.js";
+import { UsageError } from "./usage-error.js";
 import { ChromiumMissingError } from "./browser.js";
 import { IMGTUNE_VERSION } from "./version.js";
 
@@ -26,7 +27,7 @@ const progress = (message: string) => {
 const OPTION_HELP = {
   out: ["--out <dir>", "directory for the JSON files (default: .imgtune/scan)"],
   noCache: ["--no-cache", "do not read or write the result cache in .imgtune/cache (the numbers are computed again)"],
-  noResources: ["--no-resources", "skip the resource phase: no capture of the non-image responses, so none of the resource findings (compression, favicons, fonts, SVG, Lottie, 3D, audio)"],
+  noResources: ["--no-resources", "skip the resource phase: no capture of the non-image responses, so none of the resource findings (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS)"],
   checks: [
     "--checks <list>",
     "turn on the opt-in checks: audio (measure the audio re-encode and lazy load), vector (trace flat images to SVG, see --svg-budget), or all. A comma list, e.g. audio,vector. Off by default; an unknown name is an error",
@@ -245,7 +246,7 @@ Options:
   --block-third-party             abort the requests to other sites (off by default; can drop images a page loads from its API)
   --allow-host <h1,h2>            with --block-third-party: keep the requests to these hosts
   --no-cache                      do not read or write the result cache
-  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
+  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
@@ -256,6 +257,8 @@ Options:
   --base-url <url>                diff check: scan the same pages on this base origin, for the base
   --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
   --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
+  --fail-over <pct>               exit 3 when a deep page's exact + est. share is above this percentage (default: never)
+  --markdown <file>               write the PR-comment Markdown summary of the run (the diff's, or the report's)
   --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
   -h, --help                      show this help
 `;
@@ -294,7 +297,7 @@ Options:
   --block-third-party             abort the requests to other sites (off by default; can drop images a page loads from its API)
   --allow-host <h1,h2>            with --block-third-party: keep the requests to these hosts
   --no-cache                      do not read or write the result cache
-  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
+  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
@@ -305,6 +308,8 @@ Options:
   --base-url <url>                diff check: scan the same pages on this base origin, for the base
   --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
   --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
+  --fail-over <pct>               exit 3 when a deep page's exact + est. share is above this percentage (default: never)
+  --markdown <file>               write the PR-comment Markdown summary of the run (the diff's, or the report's)
   --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
   -h, --help                      show this help
 `;
@@ -316,13 +321,17 @@ Scans the pages on a dev server (next dev, astro dev, vite) with all six viewpor
 inverted map of files to pages. A production build has no owner source: its index has the chunk and asset files only.
 The index's own files stay out of the app: the result cache and the asset digests go to cache/ in the index folder (the folder
 of --out-index, else .imgtune/index/ under the working directory).
+
+Options:
   --out-index <file>              where the index is written (default .imgtune/index/<commit>.json)
   --max-pages <N>                 the most pages scanned (default ${DEFAULT_INDEX_MAX_PAGES}), one per route type first
   --route-map <file>              route rules for the route types (see the docs)
   --out <dir>                     the per-page scan files (default .imgtune/index/scan/<timestamp>)
   --storage-state <file>          a logged-in session for every page (never commit it)
   --ignore-robots                 scan a page even when robots.txt disallows it
-  --no-cache                      do not read the result cache`;
+  --no-cache                      do not read the result cache
+  -h, --help                      show this help
+`;
 
 const PAGES_HELP = `Usage: imgtune pages <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> (--since <ref> | --changed-files <file|->) [options]
 
@@ -368,7 +377,7 @@ Options:
   --checks <list>                 opt-in checks: audio, vector, or all (comma list; off by default)
   --svg-budget <N>                with --checks vector: trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
   --no-cache                      do not read or write the result cache
-  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
+  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --root <dir>                    the source folder for --dev (a monorepo sub-folder)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
@@ -475,7 +484,7 @@ Options:
 
 const USAGE = `Usage: imgtune <command> [options]
 
-imgtune measures page weight on live pages (images, video, hidden downloads, fonts, compression, 3D, audio, Lottie, SVG) and prints the fix for each.
+imgtune measures page weight on live pages (images, video, hidden downloads, fonts, compression, loading, JavaScript and CSS, 3D, audio, Lottie, SVG) and prints the fix for each. The diff check (check or audit with --since or --changed-files, and pages) reports what a pull request adds.
 
 Commands:
   scan      measure live pages by URL, with no source, config or dev server (writes JSON to --out)
@@ -484,12 +493,13 @@ Commands:
   compare   the per-image before and after of two scans of one page (saved and sharpness bytes)
   report    a Markdown run report from the ledger (and the compare JSON)
   index     the dev-server index of a site: each page's owner files, chunk files and assets, for the diff check (--index)
+  pages     the pages a change can affect (--since or --changed-files), with the reason of each; nothing is scanned
   check     the production check: survey, heaviest page per route type, deep scan, a Markdown report (browser only)
   audit     the deep mode for a Next.js app: check, plus the route files, the qualities and --dev locate of the sources
   run       the whole flow: survey, heaviest pages, deep scan, locate (--dev), hints, one run directory and summary
   summary   the one-screen summary of a run directory or of scan files
 
-Run "imgtune audit --help", "imgtune check --help", "imgtune run --help", "imgtune summary --help", "imgtune scan --help", "imgtune hints --help", "imgtune image --help", "imgtune compare --help" or "imgtune report --help" for the options of each command.
+Run "imgtune audit --help", "imgtune check --help", "imgtune run --help", "imgtune summary --help", "imgtune scan --help", "imgtune hints --help", "imgtune image --help", "imgtune compare --help", "imgtune report --help", "imgtune index --help" or "imgtune pages --help" for the options of each command.
 
 Options:
   --version           print the version
@@ -534,7 +544,7 @@ async function main(): Promise<void> {
     else if (argv[0] === "check") process.stdout.write(CHECK_HELP);
     else if (argv[0] === "audit") process.stdout.write(AUDIT_HELP);
     else if (argv[0] === "pages") process.stdout.write(PAGES_HELP);
-    else if (argv[0] === "index") process.stdout.write(`${INDEX_HELP}\n`);
+    else if (argv[0] === "index") process.stdout.write(INDEX_HELP);
     else if (argv[0] === "summary") process.stdout.write(SUMMARY_HELP);
     else process.stdout.write(argv.includes("scan") ? SCAN_HELP : USAGE);
     return;
@@ -643,7 +653,7 @@ async function main(): Promise<void> {
   }
 
   if (argv[0] !== "scan") {
-    console.error(`imgtune: Unknown command "${argv[0]}": expected scan, check, audit, run, summary, hints, image, compare or report`);
+    console.error(`imgtune: Unknown command "${argv[0]}": expected scan, check, audit, pages, index, run, summary, hints, image, compare or report`);
     process.exitCode = 2;
     return;
   }
@@ -655,6 +665,11 @@ async function main(): Promise<void> {
 main().catch((err: unknown) => {
   if (err instanceof ChromiumMissingError) {
     console.error(err.message);
+    process.exitCode = 2;
+    return;
+  }
+  if (err instanceof UsageError) {
+    console.error(`imgtune: ${err.message}`);
     process.exitCode = 2;
     return;
   }

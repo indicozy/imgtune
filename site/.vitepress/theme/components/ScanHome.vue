@@ -36,7 +36,7 @@ function copy() {
           so a wrong <code>sizes</code> is waste no CDN removes.
         </p>
         <p class="fine">Built for heavy sites: e-commerce catalogs, media, marketplaces, and marketing pages with video and 3D.</p>
-        <p class="fine"><strong>New in 0.3:</strong> hidden downloads, fonts, compression, 3D, audio, Lottie, SVG, vector art.</p>
+        <p class="fine"><strong>New in 0.4:</strong> loading findings, JavaScript and CSS weight, and a diff check for pull requests. Audio and vector tracing are opt-in (<code>--checks</code>).</p>
         <div class="cmd">
           <span><span class="p">$</span> npx imgtune scan https://your-site</span>
           <button type="button" @click="copy">{{ copied ? "copied" : "copy" }}</button>

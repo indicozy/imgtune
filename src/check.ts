@@ -12,7 +12,7 @@ import { parseQualities } from "./hints.js";
 import { BROKEN_EXIT, surveyStop, type SurveyStop } from "./broken.js";
 import { DEFAULT_THIRD_PARTY, parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
-import { checkDiffOptions, DIFF_FLAGS, newDiffOptions, setDiffFlag, type DiffOptions } from "./diff/flags.js";
+import { checkDiffOptions, DIFF_FLAGS, DIFF_USAGE, newDiffOptions, setDiffFlag, type DiffOptions } from "./diff/flags.js";
 import { commentText, diffHintLines, diffJson, diffLines, overAddedLimit, summaryOf, type DiffRun } from "./diff/result.js";
 import { agentUrlsOf, baseUrlsOf, checkBaseSettings, diffRunOf, planDiff, repoRootOf, type DiffPlan } from "./diff/run.js";
 import { writeIndexOfPages } from "./diff/index-write.js";
@@ -22,6 +22,9 @@ import {
   MAX_PAGE_CONCURRENCY,
   MAX_RESOURCE_TIME,
   MAX_SVG_BUDGET,
+  FAIL_OVER_EXIT,
+  pagesOverBudget,
+  parseFailOver,
   parseLimit,
   parseRange,
   readStorageState,
@@ -85,10 +88,12 @@ export interface CheckArgs extends CheckSettings {
   diff?: DiffOptions;
   /** --markdown: a file for the PR comment (the diff's Markdown, or the report), at most COMMENT_CHARS long. */
   markdown?: string;
+  /** --fail-over <pct>: exit 3 when a deep page's exact + est. share is above this percentage. Undefined: never fails. */
+  failOver?: number;
 }
 
 const CHECK_USAGE =
-  "usage: imgtune check <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--qualities list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--ignore-robots] [--storage-state file] [--block-third-party] [--allow-host h1,h2]";
+  `usage: imgtune check <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--qualities list] [--checks list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--no-resources] [--ignore-robots] [--storage-state file] [--block-third-party] [--allow-host h1,h2] [--fail-over pct] ${DIFF_USAGE}`;
 
 /**
  * The flags of `check`, with the positional URL as the target. Does not check that a URL source was given: audit uses it
@@ -140,6 +145,7 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
       arg === "--storage-state" ||
       arg === "--allow-host" ||
       arg === "--markdown" ||
+      arg === "--fail-over" ||
       DIFF_FLAGS.includes(arg)
     ) {
       const value = valueOf(argv, i, arg);
@@ -156,6 +162,7 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
     else if (arg === "--resource-time") args.resourceTime = parseRange(arg, value, 0, MAX_RESOURCE_TIME);
       else if (arg === "--storage-state") args.storageState = value;
       else if (arg === "--markdown") args.markdown = value;
+      else if (arg === "--fail-over") args.failOver = parseFailOver(value);
       else if (DIFF_FLAGS.includes(arg)) {
         diff ??= newDiffOptions();
         setDiffFlag(diff, arg, value);
@@ -462,12 +469,22 @@ export interface FinishInput {
   diff?: DiffRun;
   /** --fail-on-added: exit 3 when the added and grew bytes per view are over this many KB. */
   failOnAdded?: number;
+  /** --fail-over: exit 3 when a deep page's exact + est. share is above this percentage (see CheckArgs.failOver). */
+  failOver?: number;
   /** The qualities note for the report (audit: assumed or read from next.config). */
   qualitiesNote?: string;
   /** The dev origin of an audit (--dev). */
   dev?: string;
   /** The route files of each route type (audit): the report's route-file column. */
   routeFiles?: Map<string, string[]>;
+}
+
+/**
+ * The exit code after the gates: a run that otherwise succeeded exits 3 when the diff's added and grew bytes are over
+ * --fail-on-added, or a deep page is over --fail-over. Any other exit code stands.
+ */
+export function gateExitCode(baseExit: number, gates: { addedOver: boolean; overBudget: number }): number {
+  return baseExit === 0 && (gates.addedOver || gates.overBudget > 0) ? FAIL_OVER_EXIT : baseExit;
 }
 
 /** Writes report.md and run.json for a check or an audit, and returns the terminal text and the exit code. */
@@ -511,7 +528,10 @@ export async function finishCheck(input: FinishInput): Promise<{ output: string;
 
   const baseExit = stop.stop ? (scans.survey.some((p) => p.status === "broken") ? BROKEN_EXIT : 1) : deepOk.length === 0 ? 1 : 0;
   // The gate of --fail-on-added (exit 3) applies only to a run that otherwise succeeded.
-  const exitCode = baseExit === 0 && input.diff !== undefined && overAddedLimit(summaryOf(input.diff), input.failOnAdded) ? 3 : baseExit;
+  // The gate of --fail-over (the page share, as scan's) applies to the deep pages, which carry the full estimate.
+  const overBudget = input.failOver !== undefined ? pagesOverBudget(deepOk, input.failOver) : [];
+  const addedOver = input.diff !== undefined && overAddedLimit(summaryOf(input.diff), input.failOnAdded);
+  const exitCode = gateExitCode(baseExit, { addedOver, overBudget: overBudget.length });
   const warnings: string[] = [...(input.warnings ?? [])];
   if (!stop.stop && deepOk.length === 0) warnings.push("no deep page was measured: see the deep/ JSON files for the status of each page");
   const manifest: RunManifest = {
@@ -569,6 +589,7 @@ export async function finishCheck(input: FinishInput): Promise<{ output: string;
     `run:    ${safeText(join(outRoot, "run.json"), 500)}`,
   ];
   if (stop.stop) lines.push(`stopped before the deep phase: ${safeText(stop.reason ?? "", 300)}`);
+  if (overBudget.length > 0) lines.push(`exact + est. above ${input.failOver}% on ${overBudget.length} of ${deepOk.length} deep page(s) (--fail-over)`);
   if (input.diff !== undefined) lines.push("", ...diffLines(input.diff, "text"));
   return { output: `${lines.join("\n")}\n`, exitCode, report };
 }
@@ -699,6 +720,7 @@ export async function checkCommand(argv: string[], cwd: string, log: (message: s
     extraCommands,
     diff,
     failOnAdded: args.diff?.failOnAdded,
+    failOver: args.failOver,
   });
   if (args.markdown !== undefined) {
     const body = diff !== undefined ? diffLines(diff, "markdown").join("\n") : finished.report;

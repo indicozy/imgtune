@@ -7,7 +7,16 @@ is created per pull request and updated on each push. It is identified by a hidd
 
 | input | default | meaning |
 | --- | --- | --- |
-| `urls` | required | page URLs, separated by newlines or spaces |
+| `urls` | required | page URLs, separated by newlines or spaces (in diff mode, one origin, sitemap or page URL) |
+| `mode` | `full` | `full` scans the URLs as they are; `diff` checks only the pages the change can affect (see [How the diff check finds pages](./pr-diff)) |
+| `base` | the pull request's base branch | diff mode: the branch the change merges into |
+| `base-scan` | `imgtune-base` | diff mode: the name prefix of the base scan artifact |
+| `max-pages` | `30` | diff mode: the most pages picked |
+| `fail-on-added` | none | diff mode: exit 3 when the added and grew KB per view, summed over the pages, are over this value |
+| `pages-file` | none | diff mode: a URL list with a reason per line (`url  # why`), scanned too |
+| `dev-command` | none | a command that starts a dev server on the runner (for the diff index), run before the scan |
+| `dev-origin` | `http://localhost:3000` | the origin the `dev-command` serves |
+| `checks` | none | the opt-in checks: `audio`, `vector` or `all` |
 | `fail-over` | none | exit 3 when a page's estimated saving (its `exact + est.` share) is above this percentage |
 | `comment` | `true` | post or update the pull request comment |
 | `viewports` | all six | comma-separated viewport names |
@@ -18,8 +27,9 @@ The action updates only a comment that this login wrote and that starts with the
 own text. When you pass a custom `github-token` (a GitHub App or a personal access token), set `comment-author` to that account's
 login: the action cannot look it up from the token.
 
-The job's result is the scan's exit code: 0 when it passed, 3 when a `fail-over` budget was exceeded, and 1 or 2 when the scan
-itself failed (2 when Chromium is missing).
+The job's result is the scan's exit code: 0 when it passed, 3 when a `fail-over` budget or a `fail-on-added` budget was exceeded,
+and 1 or 2 when the scan itself failed (2 when Chromium is missing). The full inputs of diff mode, and the two workflows, are in
+[docs/ci.md](https://github.com/indicozy/imgtune/blob/main/docs/ci.md).
 
 ## The comment
 

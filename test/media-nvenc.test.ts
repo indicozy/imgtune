@@ -137,11 +137,20 @@ describe("the CPU fallback of one candidate", () => {
   });
 });
 
-/** Real NVENC runs. Skipped unless the build lists NVENC and the test encode works on the GPU. */
-const nvencCaps = await withGpu(await probeFfmpeg(), GPU);
+/**
+ * Real NVENC runs. They need a GPU and are off unless IMGTUNE_TEST_GPU=1 is set (plain `pnpm test` skips them). With the
+ * variable set, they also need a build that lists NVENC and a tiny test encode on the device that works. The probe below
+ * is itself a GPU encode, so it runs only when the variable is set.
+ */
+const GPU_TESTS = process.env.IMGTUNE_TEST_GPU === "1";
+const nvencCaps: FfmpegCaps = GPU_TESTS
+  ? await withGpu(await probeFfmpeg(), GPU)
+  : { ...caps, av1Nvenc: false, h264Nvenc: false, vmafCuda: false };
 const score = makeScorer("ssimulacra2");
 
-describe.skipIf(!nvencCaps.av1Nvenc)("NVENC search on clip.mp4 (GPU " + GPU + ")", () => {
+/** The title names the skip reason: the tests show as skipped with it when IMGTUNE_TEST_GPU=1 is not set. */
+const NVENC_TITLE = `NVENC search on clip.mp4 (GPU ${GPU}; skipped unless IMGTUNE_TEST_GPU=1 and NVENC is built)`;
+describe.skipIf(!GPU_TESTS || !nvencCaps.av1Nvenc)(NVENC_TITLE, () => {
   it("passes the bars with NVENC at 640 px, and reports the CPU-equivalent bytes; the times are logged", async () => {
     const probe = (await probeMedia(fixture("clip.mp4"), 10_000))!;
     const dir = join(scratch, "nvenc-640");

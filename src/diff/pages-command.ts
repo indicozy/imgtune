@@ -1,10 +1,11 @@
 // `imgtune pages`: the page pick of a diff check, printed, with no scan. The arguments are those of `check` (a target or
 // --urls-from, and --since or --changed-files, with the other diff flags); --format text|json chooses the output. It shows the
 // pages with their reasons, the site-wide files, the unmapped files and the capped pages, and exits 0.
-import { DEFAULT_CHECK_SAMPLE, parseCheckArgs, resolveCheckUrls } from "../check.js";
+import { DEFAULT_CHECK_SAMPLE, parseCheckFlags, resolveCheckUrls } from "../check.js";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { safeText } from "../text.js";
+import { UsageError } from "../usage-error.js";
 import { agentUrlsOf, planDiff } from "./run.js";
 
 /** Splits `--format` from the rest of the arguments (check's parser does not know it). */
@@ -30,11 +31,17 @@ export interface PagesOutput {
   capped: { url: string; reasons: string[] }[];
 }
 
+/** The URL sources pages accepts, named in its usage error. */
+const PAGES_SOURCE_MESSAGE =
+  "pages needs a URL source: <origin | sitemap-url | page-url> or --urls-from <file|sitemap-url> (the same sources as check)";
+
 /** `imgtune pages`: the arguments after `pages`. Prints the pick and returns the exit code (0). */
 export async function pagesCommand(argv: string[], cwd: string, progress: (message: string) => void = () => {}): Promise<{ output: string; exitCode: number }> {
   const { format, rest } = splitFormat(argv);
-  const args = parseCheckArgs(rest);
-  if (args.diff === undefined) throw new Error("pages needs --since <ref> or --changed-files <file|->");
+  const args = parseCheckFlags(rest);
+  if (args.target === undefined && args.urlsFrom === undefined) throw new UsageError(PAGES_SOURCE_MESSAGE);
+  if (args.target !== undefined && args.urlsFrom !== undefined) throw new UsageError("pages takes a URL or --urls-from, not both");
+  if (args.diff === undefined) throw new UsageError("pages needs --since <ref> or --changed-files <file|->");
   const source = await resolveCheckUrls(args, cwd, progress);
   const urls = [...new Set(source.urls)];
   const plan = await planDiff({
