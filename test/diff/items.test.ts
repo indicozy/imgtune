@@ -125,6 +125,14 @@ describe("diffItemsOf: videos and resources", () => {
     expect(items[0]).toMatchObject({ bytesPerView: 90_000, saving: 30_000, file: "src/app.js", line: 1, detail: ["js app.js: unused code", "split the route"] });
   });
 
+  it("keys a font family by its id, so it never shares a key with the face file that is its first URL", () => {
+    const base = { id: "font:2cb33a87cc03", kind: "font", url: "https://shop.example/a.woff2", bytes: 50_000, savedBytes: 0, estimate: false, title: "face", fix: [] };
+    const family = { id: "font:e7b07b8463ce-family", kind: "font", url: "https://shop.example/a.woff2", bytes: 292_396, savedBytes: 0, estimate: false, title: "family", fix: [] };
+    const items = diffItemsOf(pageOf({ resources: [base as never, family as never] }), { page: PAGE, repoFiles: REPO });
+    expect(items.map((i) => i.key)).toEqual(["font:https://shop.example/a.woff2", "font:font:e7b07b8463ce-family"]);
+    expect(new Set(items.map((i) => i.key)).size).toBe(2);
+  });
+
   it("names a font under public/ as the asset its resource is", () => {
     const font = { id: "font:f1", kind: "font", url: "https://shop.example/font.woff2", bytes: 1, savedBytes: 0, estimate: false, title: "font", fix: [] };
     const [item] = diffItemsOf(pageOf({ resources: [font as never] }), { page: PAGE, repoFiles: REPO });

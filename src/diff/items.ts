@@ -7,6 +7,7 @@ import { joinKeyOfRecord } from "../locate-join.js";
 import { hintsOf, renderHint, videoLines, videoSavingOf } from "../hints.js";
 import type { ImageRecord } from "../images.js";
 import type { PageResult } from "../remote.js";
+import type { ResourceFinding } from "../resources/types.js";
 import type { DiffItem } from "./classify.js";
 
 /** The mean bytes per view of an image or video: the measured viewports' served bytes, averaged (0 when none). */
@@ -38,6 +39,16 @@ export function imageKeyOf(record: ImageRecord): string {
   if (joined !== "") return joined;
   const { file, line } = record.locator;
   return file !== undefined && line !== undefined ? `at:${file}:${line}` : "";
+}
+
+/**
+ * The key of a resource finding: its kind and URL, with the id suffix when the URL has several findings. An aggregate over several
+ * files (a font family, id `font:<hash>-family`) has the URL of its first file, which is also the URL of that file's own finding:
+ * it is keyed by its id, so the two never pair with each other.
+ */
+export function resourceKeyOf(finding: ResourceFinding): string {
+  if (finding.id.endsWith("-family")) return `${finding.kind}:${finding.id}`;
+  return `${finding.kind}:${finding.url}${suffixOf(finding.id)}`;
 }
 
 /** The part of a resource id after its kind and hash (`:2` for the second finding of a URL), or "". */
@@ -93,7 +104,7 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
 
   for (const finding of result.resources ?? []) {
     items.push({
-      key: `${finding.kind}:${finding.url}${suffixOf(finding.id)}`,
+      key: resourceKeyOf(finding),
       page: ctx.page,
       bytesPerView: finding.bytes,
       saving: finding.savedBytes,
