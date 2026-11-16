@@ -135,6 +135,8 @@
 
 ### Upgrading from 0.3
 
+- **License.** imgtune 0.4.0 and later is licensed under FSL-1.1-MIT instead of MIT. Using the CLI and running it in CI
+  is unaffected. Hosting imgtune as a service needs a commercial license.
 - **New commands.** `imgtune pages --since <ref> | --changed-files <file|->` prints the pages a change can affect, with the
   reason of each, without scanning. `imgtune index <origin | --urls-from>` writes the dev-server index a diff check reads.
   `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
