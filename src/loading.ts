@@ -67,6 +67,49 @@ export function notInDocument(src: string, html: string): boolean {
   return !forms.some((form) => html.includes(form));
 }
 
+/**
+ * The key a preload URL is compared by: resolved against the page, the path decoded, the fragment dropped (a file in another
+ * percent-encoding, or with a #fragment, is the same file). Undefined when it does not parse.
+ */
+export function normalizedUrlKey(href: string, base: string): string | undefined {
+  try {
+    const url = new URL(href, base);
+    url.hash = "";
+    let path = url.pathname;
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // A path that is not valid percent-encoding is kept as it is.
+    }
+    return `${url.origin}${path}${url.search}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The preloads a served page declares: the href of each <link rel=preload> or <link rel=modulepreload> element of the served
+ * HTML, and each preload entry of its Link header, as normalizedUrlKey keys. A file the HTML names only in another attribute
+ * (an image srcset, a script's text) is not a declared preload, so it is not in the set.
+ */
+export function servedPreloadsOf(html: string, linkHeader: string, base: string): Set<string> {
+  const out = new Set<string>();
+  const add = (href: string): void => {
+    const key = normalizedUrlKey(href, base);
+    if (key !== undefined) out.add(key);
+  };
+  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+    const rel = /\brel\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1] ?? "";
+    if (!/\b(?:module)?preload\b/i.test(rel)) continue;
+    const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+    if (href !== undefined) add(href);
+  }
+  for (const entry of linkHeader.matchAll(/<([^>]+)>\s*((?:;[^,<]*)?)/g)) {
+    if (/\brel\s*=\s*"?(?:module)?preload"?/i.test(entry[2] ?? "")) add(entry[1]);
+  }
+  return out;
+}
+
 /** The absolute URL of a link or a srcset candidate, or undefined when it does not resolve. */
 function absoluteOf(href: string, base: string): string | undefined {
   try {

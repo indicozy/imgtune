@@ -12,7 +12,7 @@ import { MAX_INPUT_PIXELS, openImage } from "./image-open.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
 import { hiddenPagesLine, hiddenVideoPagesLine, commentHints, hiddenSummaryLine, videoRowOf, videoTotalsLine } from "./hints.js";
 import { lcpLinesOf } from "./lcp.js";
-import { loadingFindingsOf, loadingViewOf, notInDocument, withoutDoubleClaims } from "./loading.js";
+import { loadingFindingsOf, loadingViewOf, normalizedUrlKey, notInDocument, servedPreloadsOf, withoutDoubleClaims } from "./loading.js";
 import type { EmbedVendor } from "./embeds.js";
 import { MAX_MAX_QUALITIES, MIN_MAX_QUALITIES, planQualityCap, qualitiesLine } from "./qualities-cap.js";
 import type { LocateSummary } from "./locate-join.js";
@@ -79,7 +79,7 @@ import {
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
-import { replayActive, replayHarPath } from "./replay.js";
+import { replayActive, replayHarPath, transferSizesOfHar } from "./replay.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
 import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
@@ -2458,6 +2458,8 @@ async function readGroup(
       // Replay for development (IMGTUNE_REPLAY_HAR, see replay.ts): registered last, so the recorded page answers first.
       const replayHar = replayHarPath(pageUrl, first.name);
       if (replayHar !== undefined) await context.routeFromHAR(replayHar, { notFound: "abort" });
+      // The recorded wire sizes of this replay's responses (see transferSizesOfHar): a replay serves decoded bodies.
+      const replayTransfer = replayHar !== undefined ? transferSizesOfHar(replayHar) : undefined;
       context.on("requestfailed", (request) => {
         if (request.resourceType() === "stylesheet") failedSheets.add(request.url());
       });
@@ -2513,7 +2515,7 @@ async function readGroup(
         if (captureResources && !light) {
           const record = resourceRecordOf(response, pageUrl, "", contentType);
           others.set(response.url(), record);
-          resourceReads.push(readResourceBody(record, response, captureResources).catch(() => {}));
+          resourceReads.push(readResourceBody(record, response, captureResources, replayTransfer?.get(response.url())).catch(() => {}));
         }
         // A font's body is read for its digest only (the index's asset join); the resource analyzers read their own copy.
         if (indexOn && !light && isFontResponse(response.url(), contentType)) {
@@ -2630,8 +2632,12 @@ async function readGroup(
           if (documentHtml !== undefined && lcpImage !== undefined && notInDocument(lcpImage.currentSrc, documentHtml)) lcpImage.notInHtml = true;
           // A preload the served HTML and its Link header do not name was inserted by script: marked runtime (not judged, loading.ts).
           if (documentHtml !== undefined && pageContext?.preloads !== undefined) {
-            const served = `${documentHtml}\n${loaded?.response?.headers()["link"] ?? ""}`;
-            for (const link of pageContext.preloads) if (notInDocument(link.href, served)) link.runtime = true;
+            // Declared by the served page: a <link rel=preload> element or a Link header entry, compared by its normalised URL.
+            const declared = servedPreloadsOf(documentHtml, loaded?.response?.headers()["link"] ?? "", pageUrl);
+            for (const link of pageContext.preloads) {
+              const key = normalizedUrlKey(link.href, pageUrl);
+              if (key === undefined || !declared.has(key)) link.runtime = true;
+            }
           }
           // A background LCP whose URL the served HTML names (an inline style) is discovered with the document, not late.
           if (documentHtml !== undefined && lcp?.kind === "other" && lcp.url !== undefined && !notInDocument(lcp.url, documentHtml)) lcp.inHtml = true;

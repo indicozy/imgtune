@@ -396,7 +396,7 @@ export async function jsCssFindings(pages: PageJsCss[]): Promise<PageJsCssFindin
         bytes,
         savedBytes: Math.max(0, bytes * (1 - row.usedShare) - claimed),
         estimate: true,
-        title: `${shown(row.vendor, 60)}: ${kib(bytes)} per view, ${pct(row.usedShare)} used on this page (on ${vendorPages.get(row.vendor) ?? 1} of ${sitePages} pages)`,
+        title: `${shown(row.vendor, 60)}: ${kib(bytes)} per view of scripts, ${pct(row.usedShare)} used on this page (on ${vendorPages.get(row.vendor) ?? 1} of ${sitePages} pages)`,
         fix: ["load on interaction or only on pages that use it"],
         details: { vendor: row.vendor, domain: row.domain, pages: vendorPages.get(row.vendor) ?? 1, usedShare: row.usedShare },
       });

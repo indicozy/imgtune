@@ -85,7 +85,7 @@ function startedAtOf(response: Response): number | undefined {
 /** How long a scan waits for the resource bodies of a page view before it moves on (a body still streaming is fetched again by the phase). */
 export const RESOURCE_BODY_SETTLE_MS = 1500;
 
-export async function readResourceBody(record: ResourceRecord, response: Response, analyzers: readonly ResourceAnalyzer[]): Promise<void> {
+export async function readResourceBody(record: ResourceRecord, response: Response, analyzers: readonly ResourceAnalyzer[], replayTransfer?: number): Promise<void> {
   await response.finished().catch(() => null);
   let encoded = 0;
   try {
@@ -98,6 +98,8 @@ export async function readResourceBody(record: ResourceRecord, response: Respons
   // The wire size: the encoded body when the response is encoded; an unencoded one's body is its wire size.
   if (record.contentEncoding !== undefined && encoded > 0) record.transferBytes = encoded;
   else record.transferBytes = record.bytes;
+  // A replay serves the decoded body, so its wire size is the recorded one (replay.ts transferSizesOfHar), when the HAR has it.
+  if (replayTransfer !== undefined) record.transferBytes = replayTransfer;
   if (record.bytes > RESOURCE_BODY_MAX || !anyAnalyzerWants(record, analyzers)) return;
   const body = await response.body().catch(() => undefined);
   if (body === undefined) return;
