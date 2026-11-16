@@ -79,7 +79,7 @@ import {
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
-import { replayActive, replayHarPath, transferSizesOfHar } from "./replay.js";
+import { replayActive, replayHarPath, REPLAY_RANDOM_SCRIPT, transferSizesOfHar } from "./replay.js";
 import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
@@ -2458,7 +2458,11 @@ async function readGroup(
       });
       // Replay for development (IMGTUNE_REPLAY_HAR, see replay.ts): registered last, so the recorded page answers first.
       const replayHar = replayHarPath(pageUrl, first.name);
-      if (replayHar !== undefined) await context.routeFromHAR(replayHar, { notFound: "abort" });
+      if (replayHar !== undefined) {
+        // The page's random draws come from one seed under replay, so its random ids and URLs repeat (see REPLAY_RANDOM_SCRIPT).
+        await context.addInitScript({ content: REPLAY_RANDOM_SCRIPT });
+        await context.routeFromHAR(replayHar, { notFound: "abort" });
+      }
       // The recorded wire sizes of this replay's responses (see transferSizesOfHar): a replay serves decoded bodies.
       const replayTransfer = replayHar !== undefined ? transferSizesOfHar(replayHar) : undefined;
       context.on("requestfailed", (request) => {

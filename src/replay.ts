@@ -54,3 +54,41 @@ export function transferSizesOfHar(file: string): Map<string, number> {
   }
   return out;
 }
+
+/**
+ * An init script for a replayed page (installed only under IMGTUNE_REPLAY_HAR, see remote.ts): Math.random and the Web Crypto
+ * random functions draw from one fixed seed, so a page that makes random ids or URLs (an ad tag's uuid, a cache-buster) makes
+ * the same ones in every run. Each document starts the same sequence. A live scan does not install it.
+ */
+export const REPLAY_RANDOM_SCRIPT = `(() => {
+  let state = 0x2545f491;
+  const next = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const fill = (array) => {
+    for (let i = 0; i < array.length; i++) array[i] = Math.floor(next() * 256);
+    return array;
+  };
+  const uuid = () => {
+    const bytes = fill(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
+  };
+  Math.random = next;
+  // Only the methods the page has: randomUUID exists in secure contexts alone, so a page's feature check is the same as live.
+  try {
+    if (typeof Crypto.prototype.getRandomValues === "function") {
+      Object.defineProperty(Crypto.prototype, "getRandomValues", { value: function getRandomValues(array) { return fill(array); }, configurable: true, writable: true });
+    }
+    if (typeof Crypto.prototype.randomUUID === "function") {
+      Object.defineProperty(Crypto.prototype, "randomUUID", { value: function randomUUID() { return uuid(); }, configurable: true, writable: true });
+    }
+  } catch {
+    // No Web Crypto in the page: Math.random is still seeded.
+  }
+})();`;
