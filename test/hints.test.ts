@@ -16,6 +16,7 @@ import {
   hintsCommand,
   hintsOf,
   parseHintsArgs,
+  locationNote,
   renderGroup,
   renderHint,
   renderHints,
@@ -1441,5 +1442,16 @@ describe("plain images with no srcset: resized variants, booked as resize", () =
     const text = renderHint(hintsOf(page([known]))[0], 1).join("\n");
     expect(text).toContain("sizes 33vw -> calc((100vw - 24px - 8px) / 2)");
     expect(text).not.toContain("srcset");
+  });
+});
+
+describe("a text-search locate is labelled in every view", () => {
+  it("the grouped view prints the text-search line, and the location says (text search)", () => {
+    const r = onPage("t", "https://shop.example/shoes", "app/src/Card.tsx", 217, "160px", 1000);
+    r.locator = { ...r.locator, via: "text-search", kind: "text", verified: false };
+    const hints = hintsOf(page([r]));
+    const [group] = groupHints(hints);
+    expect(renderGroup(group, 1).join("\n")).toContain("located by text search");
+    expect(locationNote(hints[0])).toBe(" (text search)");
   });
 });

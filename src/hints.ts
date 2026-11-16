@@ -393,6 +393,7 @@ const kb1 = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
 
 /** The mark after a hint's file:line: an owner call site, or an unverified source. */
 export function locationNote(hint: Hint): string {
+  if (hint.via === "text-search") return " (text search)";
   if (hint.kind === "owner") return " (owner call site)";
   return hint.verified === false ? " (unverified)" : "";
 }
@@ -841,6 +842,9 @@ export function renderTop(groups: HintGroup[]): string {
 export function renderGroup(group: HintGroup, rank: number): string[] {
   const first = group.hints[0];
   const lines = [groupHeadLine(group, rank)];
+  if (first.via === "text-search") {
+    lines.push("   located by text search (no framework source data on the page): the project's source names this image's URL or asset on this line; check the line before you edit it");
+  }
   if (first.kind === "owner") {
     lines.push(
       first.component[0] !== undefined

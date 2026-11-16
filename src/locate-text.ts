@@ -367,7 +367,8 @@ export function applyTextFinds(records: ImageRecord[], finds: Map<string, TextFi
   return records.map((record) => {
     const find = finds.get(record.id);
     if (find === undefined || record.locator.file !== undefined) return record;
-    const locator = { ...record.locator, file: find.file, line: find.line, kind: find.kind, verified: find.kind === "image", via: "text-search" as const };
+    // A text search never verifies a line: the match is a name written there, so every text result is unverified.
+    const locator = { ...record.locator, file: find.file, line: find.line, kind: find.kind, verified: false, via: "text-search" as const };
     const notes = record.evidence.notes.filter((note) => !/^(source|component): /.test(note));
     notes.push(`source: ${find.file}:${find.line} (found by text search: ${find.basis}; ${find.kind === "image" ? "the line renders an image" : "the line names the image; check it renders it"})`);
     return { ...record, locator, evidence: { ...record.evidence, notes } };
