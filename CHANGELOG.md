@@ -201,6 +201,8 @@
 - A CSS background layer with no file loaded at any viewport and no saving (a tiny, hidden, `data:` or SVG layer) is no image
   record: it is left out of the images, the located index and the hints. A layer that has a file, a hidden copy of a file or
   a saving is still listed.
+- A favicon's saving is per first visit, not per view: a favicon is fetched once per site. The row says "saves 14.7 KB per first visit" (the same unit as its title), and the favicon bytes are summed apart from the per-view resource total. Before, the title said "per first visit" and the row said "saves 14 KB/view".
+- An ICO favicon's fix starts from the frame imgtune reads: it names the largest frame's directory entry and exports it to PNG with ImageMagick before the 32 px re-encode. Before, it named a sharp command that cannot read an ICO.
 
 ## 0.3.0 (2026-11-15)
 
