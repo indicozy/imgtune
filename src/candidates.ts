@@ -31,11 +31,46 @@ export function srcsetWidthLabel(widths: number[]): string {
 }
 
 /**
- * The width of the variant a plain image's need is served from: the need rounded up to SRCSET_WIDTH_STEP, capped at the file's own
- * width. The variants are whole steps, so the resize that predicts a variant's bytes is taken at this width, not at the exact need.
+ * The width of the variant a plain image's need is served from: the need rounded up to SRCSET_WIDTH_STEP, capped at the SOURCE's
+ * width when it is known (no variant is larger than its source). Without a known source nothing is capped: the variant is the need.
+ * The variants are whole steps, so the resize that predicts a variant's bytes is taken at this width, not at the exact need.
  */
-export function plainVariantNeed(need: number, naturalWidth: number): number {
-  return Math.min(Math.ceil(need / SRCSET_WIDTH_STEP) * SRCSET_WIDTH_STEP, naturalWidth);
+export function plainVariantNeed(need: number, sourcePx?: number): number {
+  const step = Math.ceil(need / SRCSET_WIDTH_STEP) * SRCSET_WIDTH_STEP;
+  return sourcePx !== undefined && sourcePx > 0 ? Math.min(step, sourcePx) : step;
+}
+
+/** A transform in an Astro build's name: a second hash after the first (name.HASH_HASH2.ext). A plain original has one hash. */
+const ASTRO_TRANSFORM = /\/_astro\/[^/]+\.[A-Za-z0-9_-]{8}_[A-Za-z0-9_-]+\.(?:avif|webp|png|jpe?g|gif|svg)$/i;
+/** A width, size, resize or format query: the URL asks a service for a derivative. */
+const DERIVATIVE_QUERY = /[?&](?:w|width|h|height|resize|fit|q|quality|dpr|format|f)=/i;
+/** The path of an image transform service (Astro dev, next/image, Cloudflare, ImageKit-style IPX, Cloudinary). */
+const DERIVATIVE_PATH = /\/(?:_image|_next\/image|cdn-cgi\/image|_ipx|image\/upload)(?:\/|$)/i;
+
+/**
+ * Whether a served image URL is a derivative of a source file, so its own pixels are not the original's: a transform query, a
+ * transform path, an Astro transform name, or a loader whose original is known (`hasOriginal`). An unmarked URL is an original.
+ */
+export function isDerivativeUrl(src: string, pageUrl: string, hasOriginal: boolean): boolean {
+  if (hasOriginal) return true;
+  let url: URL;
+  try {
+    url = new URL(src, pageUrl);
+  } catch {
+    return false;
+  }
+  return DERIVATIVE_QUERY.test(url.search) || DERIVATIVE_PATH.test(url.pathname) || ASTRO_TRANSFORM.test(url.pathname);
+}
+
+/** The source width an Astro dev image's href says it was made from (`origWidth`), or undefined. */
+export function origWidthOf(src: string, pageUrl: string): number | undefined {
+  try {
+    const value = new URL(src, pageUrl).searchParams.get("origWidth");
+    const n = value === null ? Number.NaN : Number(value);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -43,9 +78,8 @@ export function plainVariantNeed(need: number, naturalWidth: number): number {
  * and capped at the file's own width. More than SRCSET_MAX_WIDTHS are merged by joining the closest pair and keeping the
  * larger, so every need is still covered by a file at least as wide. Sorted ascending; empty when no need is known.
  */
-export function srcsetWidthsOf(needs: number[], naturalWidth: number | undefined): number[] {
-  const cap = naturalWidth !== undefined && naturalWidth > 0 ? naturalWidth : Infinity;
-  const widths = [...new Set(needs.filter((n) => n > 0).map((n) => plainVariantNeed(n, cap)))].sort((a, b) => a - b);
+export function srcsetWidthsOf(needs: number[], sourcePx: number | undefined): number[] {
+  const widths = [...new Set(needs.filter((n) => n > 0).map((n) => plainVariantNeed(n, sourcePx)))].sort((a, b) => a - b);
   while (widths.length > SRCSET_MAX_WIDTHS) {
     let at = 0;
     for (let i = 1; i < widths.length - 1; i++) if (widths[i + 1] - widths[i] < widths[at + 1] - widths[at]) at = i;

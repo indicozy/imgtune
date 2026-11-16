@@ -122,8 +122,13 @@ export interface ImagePerViewport {
   domIndex?: number;
   dpr: number;
   renderedCssPx: number;
-  /** Device pixels the image needs at this viewport (the scan's `needed`). */
+  /**
+   * Device pixels the image is needed at, capped at the known source width (the scan's `needed`): what the estimate and the variants use.
+   * Without a known source it is the layout's need.
+   */
   neededPx: number;
+  /** Device pixels the layout wants at this viewport, whole (the scan's `wanted`). The undersized rule judges the served file against it. */
+  wantedPx?: number;
   /** Pixel width of the served file, when it was decoded. */
   servedPx?: number;
   servedBytes: number;
@@ -162,9 +167,11 @@ export interface ImageFix {
     widths: number[];
     largest: number;
     sizes?: string;
-    /** Set when a layout needs more than the file's own width: the file's width (device px). */
+    /** The source's width (device px), when it is known. The variants stop at it. */
     source?: number;
-    /** The largest device px the layout wants (above `source`), and the DPR of the viewport that wants it. */
+    /** The width of the file the browser gets (device px), when it was decoded. */
+    served?: number;
+    /** The largest device px the layout wants (whole), and the DPR of the viewport that wants it. */
     display?: number;
     displayDpr?: number;
   };
@@ -570,7 +577,9 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       };
       if (inst.kind === "hidden" && inst.img.hidden !== undefined) entry.hidden = inst.img.hidden;
       if (inst.pixelWidth > 0) entry.servedPx = inst.pixelWidth;
-      if (inst.pixelWidth > 0 && inst.needed > 0) entry.overFetchRatio = round2(inst.pixelWidth / inst.needed);
+      if (inst.wanted !== undefined) entry.wantedPx = inst.wanted;
+      const wanted = inst.wanted ?? inst.needed;
+      if (inst.pixelWidth > 0 && wanted > 0) entry.overFetchRatio = round2(inst.pixelWidth / wanted);
       if (sizesPx !== undefined) entry.sizesResolvedPx = round1(sizesPx);
       if (branch) entry.sizesMatchedCondition = branch.condition;
       if (inst.skipped !== undefined) entry.skipped = inst.skipped;
@@ -641,18 +650,21 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       notes.push(`sizes proposal left out: ${left}`);
     }
     if (plainNoSrcset && savedEff > 0) {
-      const naturalWidth = member.pixelWidth > 0 ? member.pixelWidth : undefined;
+      // The source width caps the variants when it is known; without it nothing is capped (the variants are the needs).
+      const sourceWidth = member.sourcePx;
+      const served = member.pixelWidth > 0 ? member.pixelWidth : undefined;
       const needs = members.map((m) => m.needed);
-      const widths = srcsetWidthsOf(needs, naturalWidth);
+      const widths = srcsetWidthsOf(needs, sourceWidth);
       if (widths.length > 0) {
-        // The widest layout need, uncapped: above the file's own width, the variants cannot cover it (the hint says so).
+        // The widest layout need, whole: the hint says when the file cannot cover it (see srcsetLineOf).
         const top = members.reduce((a, b) => (wantedOf(b) > wantedOf(a) ? b : a));
-        const display = wantedOf(top);
-        const limited = naturalWidth !== undefined && display > naturalWidth;
         fix.srcset = {
           widths,
           largest: Math.max(...needs),
-          ...(limited ? { source: naturalWidth, display, displayDpr: top.viewport.dpr } : {}),
+          ...(sourceWidth !== undefined ? { source: sourceWidth } : {}),
+          ...(served !== undefined ? { served } : {}),
+          display: wantedOf(top),
+          displayDpr: top.viewport.dpr,
           ...(keepSizes && sizes !== undefined ? { sizes: sizes.value } : {}),
         };
         notes.push(`srcset: no srcset today; variants at ${widths.join("w, ")}w (the saving is a resize)`);

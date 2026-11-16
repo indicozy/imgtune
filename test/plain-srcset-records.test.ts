@@ -95,9 +95,12 @@ describe("buildImageRecords: a plain file smaller than the layout needs (a 96 px
   // The file is 96 px. The desktop renders it at 64 CSS px (DPR 1); the phones render 56 CSS px at DPR 2 and DPR 3, so they want
   // 112 and 168 device px, more than the file has. The scan caps the need at the file's width (remote.ts baseline).
   const AVATAR = "https://cdn.example.net/avatar.jpg";
+  // The served file is an original (no transform mark), so its width is the source's: 96 px (remote.ts plainSourceWidth).
   const avatar = (viewport: Viewport, renderedWidth: number, est: number): Instance => {
     const wanted = Math.ceil(renderedWidth * viewport.dpr);
-    return { ...plain(viewport, renderedWidth, AVATAR, est), pixelWidth: 96, needed: Math.min(wanted, 96), wanted } as unknown as Instance;
+    // The undersized rule of baseline(): the served file against the whole need.
+    const undersized = 96 < 0.9 * wanted;
+    return { ...plain(viewport, renderedWidth, AVATAR, est), pixelWidth: 96, sourcePx: 96, needed: Math.min(wanted, 96), wanted, undersized } as unknown as Instance;
   };
   const instances = [avatar(DESK_1X, 64, 200), avatar(PHONE_A, 56, 0), avatar(PHONE_B, 56, 0)];
   const observations = [DESK_1X, PHONE_A, PHONE_B].map((viewport) => ({ viewport, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
@@ -111,14 +114,15 @@ describe("buildImageRecords: a plain file smaller than the layout needs (a 96 px
     nextjs: false,
   })[0];
 
-  it("caps the need at the file's width, and never calls the file undersized (no larger file is offered)", () => {
+  it("keeps the layout's need whole and judges the served file against it: undersized where it has under 90% of the need", () => {
+    // neededPx is capped at the known source (96); wantedPx is the layout's whole need (64, 112, 168 device px).
     expect(record.perViewport.map((p) => p.neededPx)).toEqual([64, 96, 96]);
-    expect(record.perViewport.every((p) => p.undersized === false)).toBe(true);
-    expect(record.fix.width).toBe(96);
+    expect(record.perViewport.map((p) => p.wantedPx)).toEqual([64, 112, 168]);
+    expect(record.perViewport.map((p) => p.undersized)).toEqual([false, true, true]);
   });
 
   it("says the source is smaller than the display: the wanted width, the DPR, and the file's width", () => {
-    expect(record.fix.srcset).toMatchObject({ widths: [70, 96], largest: 96, source: 96, display: 168, displayDpr: 3 });
+    expect(record.fix.srcset).toMatchObject({ widths: [70, 96], largest: 96, source: 96, served: 96, display: 168, displayDpr: 3 });
   });
 });
 

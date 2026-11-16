@@ -31,6 +31,7 @@ import {
   videoSourceCapLine,
   srcsetLineOf,
   isLimitedSrcset,
+  isServedShortSrcset,
 } from "../src/hints.js";
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
@@ -1396,6 +1397,17 @@ describe("plain images with no srcset: resized variants, booked as resize", () =
     expect(isLimitedSrcset({ widths: [70, 96], largest: 96, source: 96, display: 168, displayDpr: 3 })).toBe(true);
     expect(isLimitedSrcset({ widths: [190, 380], largest: 380 })).toBe(false);
     expect(isLimitedSrcset({ widths: [190, 380], largest: 380, source: 380, display: 380 })).toBe(false);
+  });
+
+  it("does not say the source is N px when the source is unknown: it names the served width and asks for a larger request", () => {
+    const text = srcsetLineOf({ widths: [70, 112, 168], largest: 168, served: 96, display: 168, displayDpr: 3 });
+    expect(text).toContain("served at 96 px, the display needs up to 168 px at DPR 3: raise the requested width or add densities");
+    expect(text).not.toContain("the source is");
+    expect(text).not.toContain("so they do not cover");
+    expect(isServedShortSrcset({ widths: [70], largest: 96, served: 96, display: 96 })).toBe(false);
+    expect(isServedShortSrcset({ widths: [70], largest: 96, served: 96, display: 168 })).toBe(true);
+    // A known source is never the served-short case, even when the served file is smaller than the display.
+    expect(isServedShortSrcset({ widths: [70], largest: 96, source: 400, served: 96, display: 168 })).toBe(false);
   });
 
   it("keeps the plain largest-need wording when the file covers the display", () => {

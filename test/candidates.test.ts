@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evalSizesSlot, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "../src/candidates.js";
+import { evalSizesSlot, isDerivativeUrl, origWidthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "../src/candidates.js";
 import { isPlainNoSrcset } from "../src/images.js";
 import { parseSrcset } from "../src/srcset-parse.js";
 
@@ -99,11 +99,32 @@ describe("isPlainNoSrcset (the gate of the no-srcset advice)", () => {
 });
 
 describe("plainVariantNeed: the variant a plain image's need is served from", () => {
-  it("rounds the need up to a whole step, and caps it at the file's own width", () => {
+  it("rounds the need up to a whole step, and caps it at the known SOURCE width, never at a served derivative", () => {
     expect(plainVariantNeed(64, 96)).toBe(70);
     expect(plainVariantNeed(12, 96)).toBe(20);
     expect(plainVariantNeed(112, 96)).toBe(96);
     expect(plainVariantNeed(168, 96)).toBe(96);
+    // A 400 px source is no cap at 168 (the 96 px served file is not the source).
+    expect(plainVariantNeed(168, 400)).toBe(170);
+    // No known source: nothing is capped.
+    expect(plainVariantNeed(168)).toBe(170);
+  });
+
+  it("derivatives are the URLs that carry a transform mark; an unmarked URL is an original", () => {
+    const page = "https://site.example/";
+    expect(isDerivativeUrl("https://site.example/img/a.jpg", page, false)).toBe(false);
+    expect(isDerivativeUrl("https://site.example/img/a.jpg?w=96&f=webp", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/_image/?href=%2Fsrc%2Fa.jpg&w=96", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/_next/image?url=x&w=96", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/cdn-cgi/image/width=96/a.jpg", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/_astro/RmeetsH.MA7hy-4v_EpbEK.webp", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/_astro/hero.abcdef12.webp", page, false)).toBe(false);
+    expect(isDerivativeUrl("https://cdn.example/a.jpg", page, true)).toBe(true);
+  });
+
+  it("reads origWidth from an Astro dev href as the source width", () => {
+    expect(origWidthOf("http://127.0.0.1:4104/_image/?href=%2Fsrc%2Fa.jpg&origWidth=400&w=96", "http://127.0.0.1:4104/")).toBe(400);
+    expect(origWidthOf("https://site.example/a.jpg", "https://site.example/")).toBeUndefined();
   });
 
   it("is the width the browser gets from the variants srcsetWidthsOf proposes", () => {

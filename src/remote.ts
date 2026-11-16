@@ -259,7 +259,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, isUndersized, neededWidth, plainVariantNeed, rightCandidate, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal } from "./candidates.js";
+import { UNDERSIZED_RATIO, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, rightCandidate, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2833,10 +2833,12 @@ export interface Instance {
   renderedWidth: number;
   needed: number;
   /**
-   * The device pixels the layout wants, before the cap at a plain file's own width (see baseline). Absent for a srcset (its need
-   * is capped at its largest candidate already) and for a skipped or hidden element.
+   * The device pixels the layout wants, whole (never capped). For a plain image this is the need the file is judged against (see
+   * baseline); for a srcset it is the layout need before the cap at the largest candidate. Absent for a skipped or hidden element.
    */
   wanted?: number;
+  /** The source's width, when it is known: an Astro href's origWidth, the file itself when it is an original, or a fetched original. */
+  sourcePx?: number;
   /**
    * "hidden": the browser loaded the file but the element is not shown here (img.hidden). Its bytes count per view; it has no
    * saving, sizes or quality of its own.
@@ -3191,6 +3193,23 @@ function approxEst(saving: number, approx: true | undefined): Pick<Instance, "es
   return approx ? { est: saving, estAggressive: saving, estimate: "approx" } : { est: saving, estAggressive: saving };
 }
 
+/**
+ * The width of the source a plain image was made from, when it is known. An Astro dev href says it (origWidth). A served file with
+ * no transform mark is an original, so its own width is the source. A derivative with a known original is measured from it (one fetch,
+ * cached by the fetcher). A derivative with no known original has no known source (undefined).
+ */
+async function plainSourceWidth(ctx: AnalysisContext, img: ObservedImage, servedWidth: number): Promise<number | undefined> {
+  const fromHref = origWidthOf(img.currentSrc, ctx.pageUrl);
+  if (fromHref !== undefined) return fromHref;
+  const reference = referenceUrl(img.currentSrc, ctx.pageUrl);
+  if (!isDerivativeUrl(img.currentSrc, ctx.pageUrl, reference !== undefined)) return servedWidth;
+  if (reference === undefined) return undefined;
+  const buffer = await measure("fetch: plain reference", () => ctx.fetcher.get(reference, { allowPrivate: ctx.allowPrivate })).catch(() => undefined);
+  if (buffer === undefined) return undefined;
+  const pixels = await pixelSize(buffer as Buffer);
+  return pixels !== undefined && pixels.width > 0 ? pixels.width : undefined;
+}
+
 async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: ObservedImage): Promise<Instance> {
   const dpr = obs.viewport.dpr;
   const needed = Math.ceil(img.renderedWidth * dpr);
@@ -3276,15 +3295,19 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     return instance;
   }
 
-  // No w-descriptor srcset: the need is capped at the file's own width, as neededWidth caps a srcset's need at its largest candidate
-  // (no larger file is offered here, so the file is not undersized, see isUndersized). The wanted width is kept for the hint, which
-  // says the source is smaller. A wider file than the variant is estimated by a local resize at its own format (est.), to the
-  // variant width the hint would serve (plainVariantNeed): the variants are whole steps, so the exact need predicts the wrong bytes.
-  // An animated file gets no resize estimate: its saving is an encode.
+  // No w-descriptor srcset. The layout's need is kept whole (wanted), and the file is undersized when the browser gets fewer pixels
+  // than that (the rule backgrounds use). The source width, when known, caps the need the estimate and the variants use (neededPx):
+  // a derivative served smaller than its source is not capped at its own width.
   instance.kind = "plain";
   instance.wanted = needed;
-  instance.needed = Math.min(needed, served.width);
-  const variant = plainVariantNeed(needed, served.width);
+  instance.undersized = served.width < UNDERSIZED_RATIO * needed;
+  const sourcePx = await plainSourceWidth(ctx, img, served.width);
+  if (sourcePx !== undefined) instance.sourcePx = sourcePx;
+  instance.needed = sourcePx !== undefined ? Math.min(needed, sourcePx) : needed;
+  // A wider file than the variant is estimated by a local resize at its own format (est.), to the variant width the hint would serve
+  // (plainVariantNeed): the variants are whole steps, so the exact need predicts the wrong bytes. An animated file gets no resize
+  // estimate: its saving is an encode.
+  const variant = plainVariantNeed(needed, sourcePx);
   if (ctx.estimates !== false && instance.animated === undefined && served.width > PLAIN_RESIZE_RATIO * variant && served.format) {
     const resized = await measure("plain resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, variant));
     if (resized) Object.assign(instance, approxEst(Math.max(0, response.bytes - resized.bytes), resized.approx));
@@ -3857,8 +3880,8 @@ export function groupReports(instances: Instance[], viewportCount: number, frame
     const sizes = members[0].img.sizes;
     // Plain images with no srcset: a sizes proposal does nothing there, so the group is told the variant widths instead.
     const plainGroup = members.every((m) => isPlainNoSrcset(m.kind, m.img.srcset, m.loader, framework));
-    const naturals = members.map((m) => m.pixelWidth).filter((w) => w > 0);
-    const srcsetWidths = plainGroup ? srcsetWidthsOf(members.map((m) => m.needed), naturals.length > 0 ? Math.min(...naturals) : undefined) : [];
+    const sources = members.map((m) => m.sourcePx).filter((w): w is number => w !== undefined);
+    const srcsetWidths = plainGroup ? srcsetWidthsOf(members.map((m) => m.needed), sources.length > 0 ? Math.min(...sources) : undefined) : [];
     const points: SizePoint[] = members
       .filter((m) => m.renderedWidth >= 1)
       .map((m) => ({ viewportWidth: m.viewport.width, renderedWidth: m.renderedWidth, mobile: m.viewport.mobile }));

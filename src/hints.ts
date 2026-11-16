@@ -78,9 +78,11 @@ export interface Hint {
     widths: number[];
     largest: number;
     sizes?: string;
-    /** Set when a layout needs more than the file's own width: the file's width (device px). */
+    /** The source's width (device px), when it is known. The variants stop at it. */
     source?: number;
-    /** The largest device px the layout wants (above `source`), and the DPR of the viewport that wants it. */
+    /** The width of the file the browser gets (device px), when it was decoded. */
+    served?: number;
+    /** The largest device px the layout wants (whole), and the DPR of the viewport that wants it. */
     display?: number;
     displayDpr?: number;
   };
@@ -404,11 +406,19 @@ export function qualityTarget(quality: NonNullable<Hint["quality"]>): string {
 }
 
 /**
- * A srcset advice whose layout wants more device px than the file has (its display need is above its source width): the variants
- * stop at the source, so they do not cover the need, and the advice says so.
+ * A srcset advice whose layout wants more device px than the KNOWN source has (its display need is above its source width): the
+ * variants stop at the source, so they do not cover the need, and the advice says so.
  */
 export function isLimitedSrcset(srcset: Hint["srcset"] | undefined): boolean {
   return srcset?.source !== undefined && srcset.display !== undefined && srcset.display > srcset.source;
+}
+
+/**
+ * A srcset advice with no known source, whose layout wants more device px than the served file has: the advice cannot say what the
+ * source holds, so it says the served width and asks for a larger request or more densities.
+ */
+export function isServedShortSrcset(srcset: Hint["srcset"] | undefined): boolean {
+  return srcset?.source === undefined && srcset?.served !== undefined && srcset.display !== undefined && srcset.display > srcset.served;
 }
 
 /** The srcset advice of a plain image with no srcset: the variants to serve, and the srcset and sizes to add. */
@@ -416,13 +426,20 @@ export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>): string {
   const candidates = srcset.widths.map((w) => `… ${w}w`).join(", ");
   const sizes = srcset.sizes !== undefined ? safeText(srcset.sizes) : "the rendered CSS width per viewport";
   const head = `srcset: no srcset today; serve variants at ${srcsetWidthLabel(srcset.widths)}`;
+  const dpr = srcset.displayDpr !== undefined ? ` at DPR ${srcset.displayDpr}` : "";
   if (isLimitedSrcset(srcset) && srcset.source !== undefined && srcset.display !== undefined) {
-    // The layout wants more pixels than the file has: the variants stop at the file's width, so they do not cover the need.
-    const dpr = srcset.displayDpr !== undefined ? ` at DPR ${srcset.displayDpr}` : "";
+    // The layout wants more pixels than the known source has: the variants stop at the source, so they do not cover the need.
     return (
       `${head} and add srcset="${candidates}" sizes="${sizes}"; ` +
       `the source is ${srcset.source} px; the display needs up to ${srcset.display} px${dpr}; a larger source would be sharper ` +
       `(the variants stop at ${srcset.source} px, so they do not cover that need)`
+    );
+  }
+  if (isServedShortSrcset(srcset)) {
+    // No known source: the served file is all there is to say, and the variants may need a larger request or more densities.
+    return (
+      `${head} and add srcset="${candidates}" sizes="${sizes}"; ` +
+      `served at ${srcset.served} px, the display needs up to ${srcset.display} px${dpr}: raise the requested width or add densities`
     );
   }
   return `${head} (largest needed ${srcset.largest} px) and add srcset="${candidates}" sizes="${sizes}"`;
@@ -437,16 +454,18 @@ export function groupSrcsetOf(group: { hints: Hint[] }): NonNullable<Hint["srcse
   if (all.length === 0 || all.length !== group.hints.length) return undefined;
   const widths = srcsetWidthsOf(all.flatMap((s) => s.widths), undefined);
   const sizes = all.find((s) => s.sizes !== undefined)?.sizes;
-  // The widest limited layout of the group (its display need above the file's width) keeps its source and DPR.
-  let limited: NonNullable<Hint["srcset"]> | undefined;
+  // The widest layout of the group keeps its display need, DPR, and the source or served width it was judged against.
+  let top: NonNullable<Hint["srcset"]> | undefined;
   for (const s of all) {
-    if (isLimitedSrcset(s) && (limited?.display ?? 0) < (s.display ?? 0)) limited = s;
+    if (s.display !== undefined && (top?.display ?? 0) < s.display) top = s;
   }
   return {
     widths,
     largest: Math.max(...all.map((s) => s.largest)),
     ...(sizes !== undefined ? { sizes } : {}),
-    ...(limited !== undefined ? { source: limited.source, display: limited.display, displayDpr: limited.displayDpr } : {}),
+    ...(top?.source !== undefined ? { source: top.source } : {}),
+    ...(top?.served !== undefined ? { served: top.served } : {}),
+    ...(top?.display !== undefined ? { display: top.display, displayDpr: top.displayDpr } : {}),
   };
 }
 
