@@ -284,7 +284,7 @@ function weightRange(weight: string, info: FontInfo): [number, number] {
  */
 export function isAstroFontApi(url: string): boolean {
   try {
-    return new URL(url).pathname.startsWith("/_astro/fonts/");
+    return new URL(url).pathname.includes("/_astro/fonts/");
   } catch {
     return false;
   }

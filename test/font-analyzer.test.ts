@@ -150,7 +150,8 @@ describe("font analyzer: findings", () => {
     expect(isAstroFontApi("https://site.example/_astro/fonts/abc.woff2")).toBe(true);
     expect(isAstroFontApi("https://site.example/_astro/fonts/abc.woff2?v=1")).toBe(true);
     expect(isAstroFontApi("https://site.example/_astro/Inter.abc.woff2")).toBe(false);
-    expect(isAstroFontApi("https://site.example/fonts/_astro/fonts/abc.woff2")).toBe(false);
+    // A site with an Astro base path serves the same folder under it.
+    expect(isAstroFontApi("https://site.example/docs/_astro/fonts/abc.woff2")).toBe(true);
     expect(isAstroFontApi("not a url")).toBe(false);
   });
 
