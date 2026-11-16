@@ -447,6 +447,13 @@ image-heavy commerce.
 - GPU scoring is optional. `--gpu` runs SSIMULACRA2 on an NVIDIA GPU through `imgtune-ssimu2-gpu`, an external program
   that is not bundled with the package. If it is missing or fails, the run prints a warning and scores on the CPU.
 
+## Development
+
+- `pnpm install`, then `pnpm run typecheck`, `pnpm run build` (the signal test runs `dist/cli.js`) and
+  `pnpm test`.
+- `pnpm test` skips the tests that encode on an NVIDIA GPU with NVENC. To run them, on a machine with such a GPU and an
+  ffmpeg that lists NVENC: `IMGTUNE_TEST_GPU=1 pnpm test`. The GPU's CUDA index is set in `test/media-nvenc.test.ts`.
+
 ## Limitations
 
 - **Only `<img>`, `srcset`, `<picture>` and CSS background images are measured.** Background layers are kept in their own
