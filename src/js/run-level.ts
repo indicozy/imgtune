@@ -42,7 +42,9 @@ export function mergeResources(existing: ResourceFinding[], added: ResourceFindi
   const kept = existing.map((f) =>
     f.kind === "loading" && f.details?.check === "unused-preload" && f.savedBytes > 0 && ran.has(f.url) ? { ...f, savedBytes: 0, details: { ...f.details, claimedBy: "executed" } } : f,
   );
-  const merged = capClaimsPerFile([...kept, ...withoutLoadingClaims(kept, added)]);
+  // A vendor row whose saving is 0 once the claims are counted is no finding: its files' own lines and loading lines hold the bytes.
+  // The vendor table keeps its presence and weight (vendors.ts); the row is not in the findings, the hints or the totals.
+  const merged = capClaimsPerFile([...kept, ...withoutLoadingClaims(kept, added)]).filter((f) => !(f.id.startsWith("js:vendor:") && f.savedBytes <= 0));
   return merged.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
 }
 

@@ -128,6 +128,17 @@ describe("mergeResources", () => {
     expect(kept?.title).toContain("5.9 KB of transfer");
   });
 
+  it("drops a vendor row whose saving is 0 once the claims are counted, and keeps a vendor row with a saving", () => {
+    const vendorUrl = "https://widgets.test/w.js";
+    const zero = finding("js:vendor:zero", 0, { url: "https://zero.test/z.js", bytes: 900, details: { vendor: "zero" } });
+    const saves = finding("js:vendor:saves", 700, { url: "https://saves.test/s.js", bytes: 900, details: { vendor: "saves" } });
+    expect(mergeResources([], [zero, saves]).map((f) => f.id)).toEqual(["js:vendor:saves"]);
+    // A vendor row cut to 0 by a loading line that claims its whole file is not a finding either.
+    const loading = finding("loading:w", 900, { kind: "loading", url: vendorUrl, bytes: 900 });
+    const cut = finding("js:vendor:cut", 500, { url: vendorUrl, bytes: 900, details: { vendor: "cut" } });
+    expect(mergeResources([loading], [cut]).map((f) => f.id)).toEqual(["loading:w"]);
+  });
+
   it("recognises js and css findings", () => {
     expect(isJsCss(finding("a", 1))).toBe(true);
     expect(isJsCss(finding("b", 1, { kind: "css" }))).toBe(true);
@@ -234,7 +245,8 @@ describe("an embed-no-embed claim is counted once", () => {
       ],
     );
     const byId = new Map(merged.map((f) => [f.id, f]));
-    expect(byId.get("js:vendor:1")?.savedBytes).toBe(0);
+    // The vendor row is claimed by the embed loader, so its saving is 0 and it is no finding.
+    expect(byId.has("js:vendor:1")).toBe(false);
     expect(byId.get("js:2")?.savedBytes).toBe(0);
     expect(byId.get("js:3")?.savedBytes).toBe(300);
     expect(byId.get("loading:embed:x:1")?.savedBytes).toBe(1500);
