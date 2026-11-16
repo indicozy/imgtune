@@ -246,6 +246,38 @@ export async function readPages(dir: string): Promise<PageResult[]> {
   return pages;
 }
 
+/** A scan folder's pages for a comparison, and the pages that were not scanned: a failed, blocked or broken page (no image list). */
+export interface RunPages {
+  pages: PageResult[];
+  failed: { url: string; status: string; error?: string }[];
+}
+
+/**
+ * Reads a scan folder for the repeat comparison (scripts/repeat-diff.mjs). Unlike readPages, a page that is not "ok" (failed,
+ * blocked, broken) is not an error: it is listed in `failed` with its status and left out of `pages`. A page without the
+ * completeness marker is skipped, as readPages skips it.
+ */
+export async function readRunPages(dir: string): Promise<RunPages> {
+  const names = (await readdir(dir)).filter((name) => name.endsWith(".json") && !name.endsWith(".located.json") && name !== "hints.json").sort();
+  const out: RunPages = { pages: [], failed: [] };
+  for (const name of names) {
+    let parsed: Partial<PageResult> | null;
+    try {
+      parsed = JSON.parse(await readFile(join(dir, name), "utf8")) as Partial<PageResult> | null;
+    } catch (err) {
+      out.failed.push({ url: name, status: "unreadable", error: (err as Error).message });
+      continue;
+    }
+    if (parsed === null || typeof parsed !== "object" || parsed.complete !== true) continue;
+    if (parsed.status !== "ok" || !Array.isArray(parsed.images)) {
+      out.failed.push({ url: String(parsed.url ?? name), status: String(parsed.status ?? "unknown"), ...(parsed.error !== undefined ? { error: String(parsed.error).split("\n")[0] } : {}) });
+      continue;
+    }
+    out.pages.push(parsed as PageResult);
+  }
+  return out;
+}
+
 async function readPageFile(file: string): Promise<PageResult> {
   let parsed: unknown;
   try {

@@ -79,7 +79,8 @@ import {
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
-import { replayActive, replayHarPath, transferSizesOfHar } from "./replay.js";
+import type { RangeInfo } from "./media-encode.js";
+import { recordedBodiesOf, replayActive, replayFetcher, replayHarPath, REPLAY_RANDOM_SCRIPT, transferSizesOfHar, type RecordedBody } from "./replay.js";
 import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
@@ -311,6 +312,19 @@ export function netSavings(served: number, rightBytes: number, ratio: number): {
   const exact = Math.max(0, served - rightBytes);
   const total = Math.max(0, served - rightBytes * ratio);
   return { exact, est: Math.max(0, total - exact), total };
+}
+
+/**
+ * A tracking beacon: an image element drawn at 2 by 2 CSS pixels or less whose file is a 2 by 2 pixel image, has no body, or was
+ * never fetched (an ad tag's pixel, a fingerprint GIF). A beacon is not a page's picture: it is left out of the image list, its
+ * findings and totals, and the page's image URL set hash. Judged by size only, never by host.
+ */
+export function isBeaconImage(img: { renderedWidth: number; renderedHeight: number }, record: ResponseRecord | undefined): boolean {
+  if (img.renderedWidth > 2 || img.renderedHeight > 2) return false;
+  // Never fetched: the element draws nothing at 2x2 or less (a tag that never loads its pixel, or a hidden one).
+  if (record === undefined) return true;
+  if (record.bytesKnown !== false && record.bytes === 0) return true;
+  return record.pixels !== undefined && record.pixels.width <= 2 && record.pixels.height <= 2;
 }
 
 /**
@@ -2458,7 +2472,11 @@ async function readGroup(
       });
       // Replay for development (IMGTUNE_REPLAY_HAR, see replay.ts): registered last, so the recorded page answers first.
       const replayHar = replayHarPath(pageUrl, first.name);
-      if (replayHar !== undefined) await context.routeFromHAR(replayHar, { notFound: "abort" });
+      if (replayHar !== undefined) {
+        // The page's random draws come from one seed under replay, so its random ids and URLs repeat (see REPLAY_RANDOM_SCRIPT).
+        await context.addInitScript({ content: REPLAY_RANDOM_SCRIPT });
+        await context.routeFromHAR(replayHar, { notFound: "abort" });
+      }
       // The recorded wire sizes of this replay's responses (see transferSizesOfHar): a replay serves decoded bodies.
       const replayTransfer = replayHar !== undefined ? transferSizesOfHar(replayHar) : undefined;
       context.on("requestfailed", (request) => {
@@ -2689,7 +2707,7 @@ async function readGroup(
               blockedRequests: blockedRequests - blockedBefore,
               thirdPartyBlocked: thirdPartyBlocked - thirdBefore,
               nextjs: seen.nextjs,
-              images: seen.images,
+              images: seen.images.filter((img) => !isBeaconImage(img, responses.get(img.currentSrc))),
               revealCapped: seen.revealCapped,
               backgrounds: seen.backgrounds,
               videos: seen.videos,
@@ -4666,7 +4684,10 @@ async function withBrowser<T>(
     const userAgent = await (await probe.newPage()).evaluate(() => navigator.userAgent);
     await probe.close();
     const resolver = opts.resolver ?? systemResolver;
-    const fetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
+    const liveFetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
+    // Under replay every body (a srcset candidate, a media file, a vector input) comes from the recorded HARs, never the network.
+    const recorded = recordedBodies();
+    const fetcher = recorded !== undefined ? replayFetcher(recorded, liveFetcher) : liveFetcher;
     // The result cache (see result-cache.ts): under the scan's folder, bounded, and off with --no-cache.
     const cache = opts.cache === false ? undefined : new ResultCache(opts.cacheDir ?? join(opts.cwd, CACHE_DIR));
     await cache?.trim();
@@ -4781,15 +4802,35 @@ async function runMediaFor(assets: MediaAsset[], run: PageRun, opts: ScanOptions
  * whatever the settings (a click-to-play video's per-play bytes need it, and no ffmpeg); the budget ranks the videos by
  * that length. A survey or a scan with quality off encodes nothing, and each asset says so. Never throws.
  */
+let recordedCache: { dir: string; bodies: Map<string, RecordedBody> } | undefined;
+/** The recorded bodies of the replay folder (IMGTUNE_REPLAY_HAR), read once per folder; undefined when replay is off. */
+function recordedBodies(): Map<string, RecordedBody> | undefined {
+  const dir = process.env.IMGTUNE_REPLAY_HAR;
+  if (dir === undefined || dir === "") return undefined;
+  if (recordedCache?.dir !== dir) recordedCache = { dir, bodies: recordedBodiesOf(dir) };
+  return recordedCache.bodies;
+}
+
 async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptions, urls: string[]): Promise<MediaResults> {
   if (assets.length === 0) return { byKey: new Map() };
   const allowPrivate = urls.length > 0 && urls.every((url) => isLocalTarget(url));
   let proxy: EgressProxy | undefined;
   // Declared outside the try: a media error after the probe keeps the lengths, so a click-to-play video's per-play bytes stay.
   let lengths = new Map<string, number>();
+  // Under replay the length of a video is its recorded one, and no request goes out (no egress proxy, no Range probe).
+  const recorded = recordedBodies();
+  const replayRange = recorded === undefined ? undefined : async (url: string): Promise<RangeInfo> => {
+    const length = recorded.get(url)?.length;
+    return length !== undefined ? { range: false, length } : { range: false };
+  };
   try {
     const videoUrls = assets.filter((asset) => asset.kind === "video").map((asset) => asset.url);
-    if (videoUrls.length > 0) {
+    if (recorded !== undefined) {
+      for (const url of videoUrls) {
+        const length = recorded.get(url)?.length;
+        if (length !== undefined) lengths.set(url, length);
+      }
+    } else if (videoUrls.length > 0) {
       proxy = await startEgressProxy({ resolver: run.resolver, allowPrivate, connectAddress: run.connectAddress });
       lengths = await probeLengths(
         assets.filter((asset) => asset.kind === "video").map((asset) => ({ url: asset.url, page: asset.page })),
@@ -4825,6 +4866,7 @@ async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptio
       {
         fetch: (url, maxBytes, hop) =>
           run.fetcher.get(url, { maxBytes: maxBytes ?? MAX_IMAGE_BYTES, allowPrivate, allowHop: hop?.allowHop, allowHopKey: hop?.page }),
+        ...(replayRange !== undefined ? { hasRange: replayRange } : {}),
       },
     );
     return { ...encoded, byKey: new Map([...encoded.byKey, ...skippedMedia(neverShown, NEVER_SHOWN).byKey]), lengths };

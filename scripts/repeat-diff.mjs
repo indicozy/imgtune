@@ -6,14 +6,16 @@
 // Each folder holds the per-page JSON that `imgtune scan --out` writes. Per page it prints the wasted total (image exact +
 // est., video saveable, resources) of each run, the parts and their differences, the relative difference, and page-variant
 // when the set of image URLs differs. The summary counts the pages, the exact repeats (equal totals), the variants, and the
-// 90th percentile of the relative difference over the pages that are not variants. Needs a build first: `npm run build`.
+// 90th percentile of the relative difference over the pages that are not variants. A page that is not "ok" in a run (failed,
+// blocked, broken) is listed as failed with its status and left out of every count, in either run. Needs a build first:
+// `npm run build`.
 // Variants: by imageUrlSetHash when both pages have it; else by the <img> src of page.images, which is the reference viewport's only.
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const { compareRuns, summarizePage } = await import(pathToFileURL(join(root, "dist", "repeat-diff.js")).href);
-const { readPages } = await import(pathToFileURL(join(root, "dist", "summary.js")).href);
+const { readRunPages } = await import(pathToFileURL(join(root, "dist", "summary.js")).href);
 
 const args = process.argv.slice(2);
 const json = args.includes("--json");
@@ -23,12 +25,21 @@ if (!runA || !runB) {
   process.exit(2);
 }
 
-const summariesOf = async (dir) => (await readPages(resolve(dir))).map(summarizePage);
-const report = compareRuns(await summariesOf(runA), await summariesOf(runB));
+const readRun = async (dir) => readRunPages(resolve(dir));
+const [runAPages, runBPages] = [await readRun(runA), await readRun(runB)];
+// A URL that failed in either run is not compared, and is not "only in" the other run.
+const failedUrls = new Set([...runAPages.failed, ...runBPages.failed].map((f) => f.url));
+const report = compareRuns(runAPages.pages.map(summarizePage), runBPages.pages.map(summarizePage));
+report.onlyInA = report.onlyInA.filter((url) => !failedUrls.has(url));
+report.onlyInB = report.onlyInB.filter((url) => !failedUrls.has(url));
+report.failed = { a: runAPages.failed, b: runBPages.failed };
 
 if (json) {
   console.log(JSON.stringify(report, null, 2));
 } else {
+  for (const [label, list] of [["A", runAPages.failed], ["B", runBPages.failed]]) {
+    for (const f of list) console.log(`failed in ${label} (excluded): ${f.url} [${f.status}]${f.error ? ` ${f.error}` : ""}`);
+  }
   const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
   const pct = (value) => (value === null ? "n/a" : `${value.toFixed(1)} %`);
   console.log(`page${" ".repeat(40)} total A   total B   diff      rel     image A/B          video A/B          resources A/B`);
@@ -43,6 +54,6 @@ if (json) {
   for (const url of report.onlyInB) console.log(`only in B: ${url}`);
   const s = report.summary;
   console.log(
-    `\n${s.pages} page(s) compared; exact repeats ${s.exactRepeats}; page-variant ${s.variants}; 90th percentile relative difference ${pct(s.p90RelativeDiff)} (non-variant pages)`,
+    `\n${s.pages} page(s) compared; failed ${runAPages.failed.length} in A, ${runBPages.failed.length} in B (excluded); exact repeats ${s.exactRepeats}; page-variant ${s.variants}; 90th percentile relative difference ${pct(s.p90RelativeDiff)} (non-variant pages)`,
   );
 }
