@@ -1221,6 +1221,8 @@ export interface ObservedImage {
   inPanel?: true;
   /** The element is shown by a :hover rule (a hover swap): it is not shown on load. Absent otherwise. */
   hover?: true;
+  /** The element is shown after an interaction (a tooltip, menu, dialog, popover, or a closed-state wrapper a component opens). */
+  revealed?: true;
   /**
    * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
    * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
@@ -1298,6 +1300,8 @@ export interface ObservedVideo {
   inPanel?: true;
   /** The video is shown by a :hover rule (a hover swap), so it is not shown on load. */
   hover?: true;
+  /** The video is shown after an interaction (a tooltip, menu, dialog or popover), so it is not shown on load. */
+  revealed?: true;
   /** Hidden at the snapshot and not re-read (past REVEAL_CAP): its reason is the snapshot's, unverified. */
   unstable?: "unknown";
   locator: ObservedLocator;
@@ -1727,7 +1731,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           return false;
         }
       });
-      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean } | undefined => {
+      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined => {
         let displayNone = false;
         let opacityZero = false;
         let inPanel = false;
@@ -1766,8 +1770,9 @@ export async function readView(page: Page, light = false, withVideos = false, qu
                   : undefined;
         // Revealed by an interaction (a hover, focus or click opens it): a tooltip, menu, dialog or popover, or a state wrapper that
         // a component opens. Such an element is shown after the user acts, so it gets "load on demand", never "remove it" (radix-website 2).
-        const revealedByInteraction = img.closest('dialog, [role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
-        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img) || revealedByInteraction };
+        // A [data-state] wrapper counts only when its state is a closed one (an open accordion or tab keeps its content shown).
+        const revealedByInteraction = img.closest('dialog, [role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state="closed"], [data-state="hidden"], [data-state="inactive"], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
+        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction };
       };
       // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
       const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
@@ -1831,7 +1836,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           lazy: img.loading === "lazy",
           ...(img.getAttribute("fetchpriority") ? { fetchpriority: (img.getAttribute("fetchpriority") as string).toLowerCase() } : {}),
           ...(hidden !== undefined
-            ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}) }
+            ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}), ...(hidden.revealed ? { revealed: true as const } : {}) }
             : {}),
           ...(hidden !== undefined ? { themeClasses: themeClassesOf(img) } : {}),
           layout: light ? undefined : layoutOf(img),
@@ -1871,7 +1876,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             // Hidden: the reason (see hiddenReasonOf). A hidden layer is measured only when its file was downloaded.
             hidden: hiddenInfo !== undefined,
             ...(hiddenInfo !== undefined
-              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}) }
+              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}), ...(hiddenInfo.revealed ? { revealed: true as const } : {}) }
               : {}),
             // Capped here as well: one character over the cap is enough for Node to skip the element.
             backgroundImage: (value.length > maxValue ? value.slice(0, maxValue + 1) : value).replace(/url\((["']?)data:[^)]*\)/g, 'url("data:")'),
@@ -1927,7 +1932,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             // A full read uses the same check as an image (hiddenReasonOf); a light read keeps the display and box check only.
             hidden: hiddenInfo !== undefined || (light && (cs.display === "none" || cs.visibility === "hidden" || rect.width === 0 || rect.height === 0)),
             ...(hiddenInfo !== undefined
-              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}) }
+              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}), ...(hiddenInfo.revealed ? { revealed: true as const } : {}) }
               : {}),
             locator: {
               testid: video.closest("[data-testid]")?.getAttribute("data-testid") ?? undefined,
@@ -1949,8 +1954,8 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         interface Candidate {
           el: Element;
           isVideo: boolean;
-          snap: { reason: HiddenReason; inPanel: boolean; hover: boolean };
-          apply: (info: { reason: HiddenReason; inPanel: boolean; hover: boolean } | undefined, unstable: boolean) => void;
+          snap: { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean };
+          apply: (info: { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined, unstable: boolean) => void;
         }
         const candidates: Candidate[] = [];
         // A copy the scan's scroll pass saw visible at some step is shown (see MARK_VISIBLE_SCRIPT in measure.ts).
@@ -1962,21 +1967,24 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             delete obj.hidden;
             delete obj.inPanel;
             delete obj.hover;
+            delete obj.revealed;
             return;
           }
           candidates.push({
             el: img,
             isVideo: false,
-            snap: { reason: obj.hidden, inPanel: obj.inPanel === true, hover: obj.hover === true },
+            snap: { reason: obj.hidden, inPanel: obj.inPanel === true, hover: obj.hover === true, revealed: obj.revealed === true },
             apply: (info, unstable) => {
               delete obj.hidden;
               delete obj.inPanel;
               delete obj.hover;
+              delete obj.revealed;
               if (unstable) (obj as { unstable?: "unknown" }).unstable = "unknown";
               if (info !== undefined) {
                 obj.hidden = info.reason;
                 if (info.inPanel) obj.inPanel = true;
                 if (info.hover) obj.hover = true;
+                if (info.revealed) obj.revealed = true;
               }
             },
           });
@@ -1988,23 +1996,26 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             delete obj.hiddenReason;
             delete obj.inPanel;
             delete obj.hover;
+            delete obj.revealed;
             obj.hidden = false;
             return;
           }
           candidates.push({
             el: video,
             isVideo: true,
-            snap: { reason: obj.hiddenReason, inPanel: obj.inPanel === true, hover: obj.hover === true },
+            snap: { reason: obj.hiddenReason, inPanel: obj.inPanel === true, hover: obj.hover === true, revealed: obj.revealed === true },
             apply: (info, unstable) => {
               delete obj.hiddenReason;
               delete obj.inPanel;
               delete obj.hover;
+              delete obj.revealed;
               obj.hidden = info !== undefined;
               if (unstable) obj.unstable = "unknown";
               if (info !== undefined) {
                 obj.hiddenReason = info.reason;
                 if (info.inPanel) obj.inPanel = true;
                 if (info.hover) obj.hover = true;
+                if (info.revealed) obj.revealed = true;
               }
             },
           });
@@ -2042,7 +2053,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         const second = checked.map((c) => hiddenReasonOf(c.el, c.el.getBoundingClientRect()));
         // Read 3: one pass, each candidate read after a scroll to it.
         // Read 3a: each candidate right after its own scroll (a display that a scroll shows is read at its own position).
-        const third: ({ reason: HiddenReason; inPanel: boolean; hover: boolean } | undefined)[] = [];
+        const third: ({ reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined)[] = [];
         for (const c of checked) {
           const box = c.el.getBoundingClientRect();
           window.scrollBy(box.left + box.width / 2 - window.innerWidth / 2, box.top + box.height / 2 - window.innerHeight / 2);

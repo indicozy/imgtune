@@ -412,17 +412,39 @@ describe("hiddenLines: a lazy hint says what lazy can and cannot defer (val3 ite
   });
 });
 
-describe("an element revealed by an interaction is load-on-demand, never remove (val3 radix-website 2)", () => {
-  it("a hidden element inside a tooltip, menu or popover (flagged hover) gets the lazy action and no remove line", () => {
+describe("revealed by an interaction is load-on-demand, never remove, and apart from a hover swap (val3 radix-website 2, review 6)", () => {
+  it("a hidden element revealed by an interaction (a tooltip, menu, dialog or closed wrapper) gets the lazy action and the on-interaction wording", () => {
     const entries = [
-      { viewport: { name: "mobile", width: 390 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: true, lazy: false },
-      { viewport: { name: "desktop", width: 1280 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: true, lazy: false },
+      { viewport: { name: "mobile", width: 390 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: false, revealed: true, lazy: false },
+      { viewport: { name: "desktop", width: 1280 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: false, revealed: true, lazy: false },
     ];
     const fix = hiddenFixCore(entries, 2);
     expect(fix?.action).toBe("lazy");
-    expect(fix?.hover).toBe(true);
+    expect(fix?.revealed).toBe(true);
+    expect(fix?.hover).toBeUndefined();
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
-    expect(text).toMatch(/a hover swap/);
+    expect(text).toMatch(/shown on interaction: load it on demand/);
+    expect(text).not.toMatch(/a hover swap/);
     expect(text).not.toMatch(/remove it/);
   });
+
+  it("a real hover swap keeps its own wording", () => {
+    const entries = [{ viewport: { name: "desktop", width: 1280 }, bytes: 30_000, hidden: "display" as const, inPanel: false, hover: true, lazy: false }];
+    const fix = hiddenFixCore(entries, 1);
+    expect(fix?.action).toBe("lazy");
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/a hover swap/);
+    expect(text).not.toMatch(/shown on interaction/);
+  });
+
+  it("a carousel slide clipped sideways inside an open accordion is not revealed: it keeps the sideways text", () => {
+    // The observer sets `revealed` only for a closed-state wrapper, so an open accordion's carousel carries no revealed flag.
+    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false }];
+    const fix = hiddenFixCore(entries, 1);
+    expect(fix?.revealed).toBeUndefined();
+    const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
+    expect(text).toMatch(/add loading="lazy" only if the slide is outside the vertical lazy band/);
+    expect(text).not.toMatch(/shown on interaction/);
+  });
+});
 });

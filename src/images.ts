@@ -247,6 +247,8 @@ export interface HiddenFix {
   inPanel: boolean;
   /** The element is shown by a :hover rule (a hover swap) at a hidden viewport. */
   hover?: true;
+  /** The element is shown after an interaction (a tooltip, menu, dialog, popover or a closed-state wrapper a component opens). */
+  revealed?: true;
   /** A hidden viewport was not re-read (past REVEAL_CAP), so the reason is the snapshot's and unverified. */
   unstable?: "unknown";
   /** The viewports where it is not shown on load. */
@@ -279,6 +281,7 @@ export interface HiddenEntry {
   hidden?: HiddenReason;
   inPanel: boolean;
   hover: boolean;
+  revealed?: boolean;
   /** The element has loading="lazy" (absent for a background layer). */
   lazy?: boolean;
   /** The reading was not re-read (see HiddenFix.unstable). */
@@ -292,17 +295,19 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   const reasons = [...new Set(hidden.map((e) => e.hidden).filter((r): r is HiddenReason => r !== undefined))];
   const inPanel = hidden.some((e) => e.inPanel);
   const hover = hidden.some((e) => e.hover);
+  const revealed = hidden.some((e) => e.revealed === true);
   const unstable = hidden.some((e) => e.unstable === true);
   const shownIn = entries.filter((e) => e.hidden === undefined).map((e) => e.viewport.name);
   const alreadyLazy = hidden.some((e) => e.lazy === true);
   const onlyClipped = reasons.every((r) => r === "clipped");
   // A responsive twin: shown on load somewhere, and hidden by a rule that is not a carousel's clipping.
   const action: HiddenAction =
-    shownIn.length > 0 && !onlyClipped ? "responsive" : reasons.includes("clipped") || inPanel || hover ? "lazy" : "never-shown-on-load";
+    shownIn.length > 0 && !onlyClipped ? "responsive" : reasons.includes("clipped") || inPanel || hover || revealed ? "lazy" : "never-shown-on-load";
   return {
     reasons,
     inPanel,
     ...(hover ? { hover: true as const } : {}),
+    ...(revealed ? { revealed: true as const } : {}),
     ...(unstable ? { unstable: "unknown" as const } : {}),
     viewports: hidden.map((e) => e.viewport.name),
     of: viewportCount,
@@ -326,6 +331,7 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
       hidden: m.kind === "hidden" ? m.img.hidden : undefined,
       inPanel: m.img.inPanel === true,
       hover: m.img.hover === true,
+      revealed: m.img.revealed === true,
       lazy: m.img.lazy === true,
       unstable: m.img.unstable === "unknown",
     })),

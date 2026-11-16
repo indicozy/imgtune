@@ -519,6 +519,7 @@ export function hiddenLines(hidden: HiddenFix): string[] {
     ...hidden.reasons,
     ...(hidden.inPanel ? ["in a tab panel, a hidden subtree or a closed details"] : []),
     ...(hidden.hover === true ? ["shown on hover"] : []),
+    ...(hidden.revealed === true ? ["shown on interaction"] : []),
   ].join(", ");
   const lines = [
     `   loaded but not shown on load: ${kb(hidden.perViewBytes)}/view, hidden at ${hidden.viewports.length} of ${hidden.of} viewport(s) (${names(hidden.viewports)}): ${safeText(reasons)}; not in the saving`,
@@ -529,16 +530,19 @@ export function hiddenLines(hidden: HiddenFix): string[] {
       `   responsive twin, shown on load at ${names(hidden.shownIn)}: serve one file per viewport. Replace the two elements with <picture><source media="${twinMediaOf(hidden)}" srcset="<the file shown there>"><img …></picture>, or delete the hidden copy if the design does not need it.`,
     );
   } else if (hidden.action === "lazy") {
-    const what = hidden.hover === true ? "a hover swap" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
+    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
     // A carousel slide clipped sideways stays inside the vertical lazy band, which loading="lazy" does not defer (Chrome defers by
     // distance on the vertical axis only). Its fix is to render the off-screen slides on demand.
-    const sideways = hidden.hover !== true && !hidden.inPanel;
+    // A slide clipped sideways stays a carousel slide: an open accordion or tab around it does not make it revealed (see revealed).
+    const sideways = hidden.hover !== true && hidden.revealed !== true && !hidden.inPanel;
     if (hidden.alreadyLazy === true && sideways) {
       lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded: a slide clipped sideways sits in the vertical lazy band, which lazy does not defer. Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add lazy again.`);
     } else if (hidden.alreadyLazy === true) {
       // loading="lazy" is there and the browser still loads it: inside its distance of a viewport, or fetched by the component before it renders the img
       // (Radix Avatar's new Image() preloads src, which no attribute on the rendered img can defer).
       lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded (within the browser's lazy-load distance, or a component that fetches the file before it renders the img, such as Radix Avatar's new Image(), which lazy on the rendered element cannot reach). Render it on activation (when the tab, details or hover opens); do not add lazy again.`);
+    } else if (hidden.revealed === true && hidden.hover !== true && !hidden.inPanel) {
+      lines.push(`   shown on interaction (${names(hidden.viewports)}): load it on demand (when the menu, dialog, tooltip or popover opens); not on load.`);
     } else if (sideways) {
       lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy" only if the slide is outside the vertical lazy band (lazy does not defer a slide clipped sideways inside it); otherwise render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`);
     } else {
@@ -563,6 +567,7 @@ export function videoHiddenLines(hidden: HiddenFix): string[] {
     ...hidden.reasons,
     ...(hidden.inPanel ? ["in a tab panel, a hidden subtree or a closed details"] : []),
     ...(hidden.hover === true ? ["shown on hover"] : []),
+    ...(hidden.revealed === true ? ["shown on interaction"] : []),
   ].join(", ");
   const lines = [
     `   loaded but not shown on load: ${kb(hidden.perViewBytes)}/view, hidden at ${hidden.viewports.length} of ${hidden.of} viewport(s) (${names(hidden.viewports)}): ${safeText(reasons)}; not in the savings`,
@@ -577,7 +582,7 @@ export function videoHiddenLines(hidden: HiddenFix): string[] {
       `     <source media> on video: Chrome and Edge 120+ and Firefox 120+ restored support; Safari has always supported it. A browser that ignores it takes the first source, so the fallback is a script that sets src from matchMedia("${media}") and reloads on change.`,
     );
   } else if (hidden.action === "lazy") {
-    const what = hidden.hover === true ? "a hover swap" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
+    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
     lines.push(
       `   ${what} (${names(hidden.viewports)}): preload="none", no autoplay until it is shown (an IntersectionObserver, or the tab, details or hover opens), and the poster only.`,
     );
