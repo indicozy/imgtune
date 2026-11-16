@@ -36,8 +36,8 @@ const TEST_PATH = /(?:^|\/)(?:__tests__|__mocks__|__fixtures__|fixtures?)\/|\.(?
 const COMMENT_LINE = /^\s*(?:\/\/|\/\*|\*|<!--|\{#|#(?!\[)|\{\{!--)/;
 /** Whether a file is data (counted, never returned). */
 export const isDataFile = (file: string): boolean => DATA_NAME.test(file);
-/** A project path the text search may name in a result (checked again when a saved scan is read). */
-const RESULT_PATH = /^[\w@.\-/[\]() +]+$/;
+/** Control characters and backslashes: never in a project path a result names. */
+const UNSAFE_PATH = /[\u0000-\u001f\u007f\\]/;
 const ASSET_EXT = "(?:png|jpe?g|webp|avif|gif|svg)";
 
 /** A bundler's built name of an image: Astro (`/_astro/name.HASH.ext`), Vite (`/assets/name-HASH.ext`), Next (`/_next/static/media/name.HASH.ext`). */
@@ -102,7 +102,7 @@ export function textKeysOf(src: string, pageUrl: string, depth = 0): TextKey[] {
 export function textSourcePath(path: string): string | undefined {
   if (path.length === 0 || path.length > 256 || path.startsWith("/") || path.includes("\\")) return undefined;
   if (path.split("/").some((s) => s === "..")) return undefined;
-  if (!RESULT_PATH.test(path) || !SOURCE_NAME.test(path)) return undefined;
+  if (UNSAFE_PATH.test(path) || !SOURCE_NAME.test(path)) return undefined;
   return path;
 }
 

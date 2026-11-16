@@ -100,6 +100,15 @@ describe("expandBraces and the result paths", () => {
     expect(textSourcePath("assets/logo.png")).toBeUndefined();
   });
 
+  it("keeps a path with $ or non-ASCII characters (a SvelteKit $lib folder, an accented name)", () => {
+    expect(textSourcePath("src/$lib/Hero.astro")).toBe("src/$lib/Hero.astro");
+    expect(textSourcePath("src/näv/Ärtikel Karte.vue")).toBe("src/näv/Ärtikel Karte.vue");
+    expect(textSourcePath("src/(group)/[slug]/page.tsx")).toBe("src/(group)/[slug]/page.tsx");
+    expect(textSourcePath("src/a\\b.vue")).toBeUndefined();
+    expect(textSourcePath("src/\u0007bell.vue")).toBeUndefined();
+    expect(textSourcePath("src/../x.vue")).toBeUndefined();
+  });
+
   it("makes a project-relative path of a file under the root", () => {
     expect(projectRelative("/w/app", "/w/app/src/A.vue")).toBe("src/A.vue");
     expect(projectRelative("/w/app", "/w/other/A.vue")).toBeUndefined();
