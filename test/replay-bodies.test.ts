@@ -34,7 +34,11 @@ describe("recordedBodiesOf and replayFetcher", () => {
   });
 
   it("answers the fetcher from the recording only, and honours the size limit", async () => {
-    const base = { get: async () => Buffer.from("LIVE"), getPage: async () => undefined, hostIsBlocked: async () => false };
+    const base = {
+      get: async (_url: string, _opts?: { maxBytes?: number }): Promise<Buffer | undefined> => Buffer.from("LIVE"),
+      getPage: async (_url: string, _opts?: { maxBytes?: number }): Promise<{ body: Buffer; finalUrl: string } | undefined> => undefined,
+      hostIsBlocked: async (_url: string): Promise<boolean> => false,
+    };
     const fetcher = replayFetcher(bodies, base);
     expect((await fetcher.get("https://example.com/full.mp4"))?.toString()).toBe("abcdef");
     expect(await fetcher.get("https://example.com/full.mp4", { maxBytes: 3 })).toBeUndefined();
