@@ -600,3 +600,30 @@ describe("responses that start late", () => {
     }
   });
 });
+
+describe("one claim per byte per file, in the resource phase", () => {
+  // Two kinds claim 8 KB each on one 10 KB file. The phase caps them without any JavaScript pass (a page with only notes has none).
+  const claimer = (kind: string, saved: number): ResourceAnalyzer =>
+    ({
+      kind,
+      wants: () => true,
+      analyze: async (records: ResourceRecord[]): Promise<ResourceFinding[]> =>
+        records.map((r) => ({ id: `${kind}:${r.url}`, kind, url: r.url, bytes: r.bytes, savedBytes: saved, estimate: false, title: `${kind} ${r.url}`, fix: [] })),
+    }) as unknown as ResourceAnalyzer;
+
+  it("caps the claims of two kinds on one URL at the file's bytes, with no JavaScript findings", async () => {
+    const url = `${page}app.svg`;
+    const viewport: Viewport = { name: "desktop", width: 1440, height: 900, dpr: 1, mobile: false };
+    const findings = await runPhaseWith(
+      [claimer("svg", 8000), claimer("compression", 8000)],
+      [{ viewport, resources: [recordOf({ url, body: Buffer.alloc(10_000), contentType: "image/svg+xml", resourceType: "image" })] }],
+      page,
+      { fetcher: noFetch, allowPrivate: false },
+    );
+    const total = findings.filter((f) => f.url === url).reduce((sum, f) => sum + f.savedBytes, 0);
+    expect(total).toBe(10_000);
+    // The higher-ranked kind keeps its claim; the other is cut to what the file has left.
+    expect(findings.find((f) => f.kind === "svg")?.savedBytes).toBe(8000);
+    expect(findings.find((f) => f.kind === "compression")?.savedBytes).toBe(2000);
+  });
+});
