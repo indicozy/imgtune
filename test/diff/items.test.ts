@@ -133,6 +133,43 @@ describe("diffItemsOf: videos and resources", () => {
     expect(new Set(items.map((i) => i.key)).size).toBe(2);
   });
 
+  it("keys a run-level never-runs finding by its module and route type, not by the chunk it was loaded from", () => {
+    const never = (url: string, id: string, routeType: string) => ({
+      id: `js:never:${id}`,
+      kind: "js",
+      url,
+      bytes: 2_000,
+      savedBytes: 2_000,
+      estimate: true,
+      title: "src/components/a.tsx is loaded on /blog/* and did not run during load",
+      fix: [],
+      details: { module: "src/components/a.tsx", routeType, routePages: 2, lead: true },
+    });
+    const [a, b, c] = diffItemsOf(
+      pageOf({ resources: [never("https://shop.example/chunks/src_aaa._.js", "0229e68cbf9a", "/blog/*") as never, never("https://shop.example/chunks/src_bbb._.js", "0229e68cbf9a", "/blog/*") as never, never("https://shop.example/chunks/src_aaa._.js", "0229e68cbf9a", "/docs/*") as never] }),
+      { page: PAGE, repoFiles: REPO },
+    );
+    expect(a.key).toBe(b.key);
+    expect(a.key).not.toBe(c.key);
+    expect(a).toMatchObject({ runLevel: true });
+  });
+
+  it("marks a loaded-on-all-pages finding run-level, and leaves a per-page coverage finding alone", () => {
+    const everywhere = { id: "js:unused:abc123", kind: "js", url: "https://shop.example/a.js", bytes: 9_000, savedBytes: 9_000, estimate: false, title: "x is loaded on all 3 pages and 40% used", fix: [], details: { pages: 3, usedShare: 0.4 } };
+    const coverage = { id: "js:abc123", kind: "js", url: "https://shop.example/a.js", bytes: 9_000, savedBytes: 4_000, estimate: true, title: "a.js: 33% unused on this page", fix: [], details: { unusedShare: 0.33 } };
+    const [e, c] = diffItemsOf(pageOf({ resources: [everywhere as never, coverage as never] }), { page: PAGE, repoFiles: REPO });
+    expect(e).toMatchObject({ runLevel: true, key: "js:js:unused:abc123|" });
+    expect(c.runLevel).toBeUndefined();
+  });
+
+  it("gives a chunk finding the same content when only the chunk file name changed", () => {
+    const chunk = (name: string) => ({ id: "js:minify:9f", kind: "js", url: `https://shop.example/chunks/${name}`, bytes: 7_000, savedBytes: 1_500, estimate: true, title: `${name} is not minified: 81 KB source`, fix: [] });
+    const [a] = diffItemsOf(pageOf({ resources: [chunk("src_0il2s5b._.js") as never] }), { page: PAGE, repoFiles: REPO });
+    const [b] = diffItemsOf(pageOf({ resources: [chunk("src_6bd6eb33._.js") as never] }), { page: PAGE, repoFiles: REPO });
+    expect(a.alt).toBe("js:<chunk> is not minified: 81 KB source");
+    expect(a.alt).toBe(b.alt);
+  });
+
   it("names a font under public/ as the asset its resource is", () => {
     const font = { id: "font:f1", kind: "font", url: "https://shop.example/font.woff2", bytes: 1, savedBytes: 0, estimate: false, title: "font", fix: [] };
     const [item] = diffItemsOf(pageOf({ resources: [font as never] }), { page: PAGE, repoFiles: REPO });

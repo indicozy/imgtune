@@ -42,13 +42,33 @@ export function imageKeyOf(record: ImageRecord): string {
 }
 
 /**
- * The key of a resource finding: its kind and URL, with the id suffix when the URL has several findings. An aggregate over several
- * files (a font family, id `font:<hash>-family`) has the URL of its first file, which is also the URL of that file's own finding:
- * it is keyed by its id, so the two never pair with each other.
+ * A finding the whole run judges, over the pages it scanned: "never runs" (`js:never:`, once per route type) and "loaded on all N
+ * pages" (`js:unused:` with a page count). Its verdict depends on the set of pages, so a diff that scanned fewer pages than the
+ * base cannot judge it (see classifyFindings).
+ */
+export function isRunLevel(finding: ResourceFinding): boolean {
+  if (finding.id.startsWith("js:never:")) return true;
+  return finding.id.startsWith("js:unused:") && finding.details?.pages !== undefined;
+}
+
+/**
+ * The key of a resource finding: its kind and URL, with the id suffix when the URL has several findings. Two kinds have no URL
+ * identity. An aggregate over several files (a font family, id `font:<hash>-family`) has the URL of its first file, which is also
+ * that file's own finding's URL: it is keyed by its id. A run-level finding (see isRunLevel) is keyed by its module identity (the
+ * id hashes it) and its route type, not by the chunk file it came from: a rebuilt chunk has another URL and the same module.
  */
 export function resourceKeyOf(finding: ResourceFinding): string {
   if (finding.id.endsWith("-family")) return `${finding.kind}:${finding.id}`;
+  if (isRunLevel(finding)) return `${finding.kind}:${finding.id}|${String(finding.details?.routeType ?? "")}`;
   return `${finding.kind}:${finding.url}${suffixOf(finding.id)}`;
+}
+
+/**
+ * The content of a resource finding for pairing (its alt): its kind and title, with every chunk file name in the title replaced by
+ * `<chunk>`. A rebuilt chunk ("src_0il2s5b._.js: 33% unused") then has the same content as the chunk it replaced.
+ */
+export function resourceAltOf(finding: ResourceFinding): string {
+  return `${finding.kind}:${finding.title.replace(/\S+\.(?:js|css)\b/g, "<chunk>")}`;
 }
 
 /** The part of a resource id after its kind and hash (`:2` for the second finding of a URL), or "". */
@@ -112,7 +132,8 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
       line: finding.locator?.line,
       assetPath: assetPathOf(finding.url, result.url, ctx.repoFiles),
       detail: [finding.title, ...finding.fix],
-      alt: `${finding.kind}:${finding.title}`,
+      alt: resourceAltOf(finding),
+      ...(isRunLevel(finding) ? { runLevel: true } : {}),
     });
   }
   return items;

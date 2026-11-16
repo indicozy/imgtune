@@ -35,6 +35,12 @@ export interface DiffItem {
    * it is touched or untouched, and never added, grew or fixed, since nothing says which base item it is.
    */
   unjoinable?: boolean;
+  /**
+   * True for a finding the whole run judged over its pages (a "never runs" or "loaded on all N pages" verdict). The verdict
+   * depends on which pages the run scanned: a head that scanned fewer pages than the base cannot judge it. So an unpaired one is
+   * never added, and an unpaired base one is never fixed: it is touched or untouched, with delta 0.
+   */
+  runLevel?: boolean;
 }
 
 export interface ClassifyOptions {
@@ -171,6 +177,10 @@ export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[],
       continue;
     }
     const b = pairOf.get(h);
+    if (b === undefined && h.runLevel === true) {
+      out.push({ item: h, class: touchedBy(h, changed) ? "touched" : "untouched", delta: 0 });
+      continue;
+    }
     if (b === undefined) {
       out.push({ item: h, class: "added", delta: Math.max(h.bytesPerView, h.saving) });
       continue;
@@ -187,7 +197,7 @@ export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[],
   }
 
   for (const b of base) {
-    if (b.unjoinable || pairedBase.has(b)) continue;
+    if (b.unjoinable || b.runLevel === true || pairedBase.has(b)) continue;
     out.push({ item: b, class: failed.has(b.page) ? "failed" : "fixed", delta: Math.min(-b.bytesPerView, -b.saving) });
   }
   return out;
