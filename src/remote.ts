@@ -1221,7 +1221,7 @@ export interface ObservedImage {
   /** The element is shown by a :hover rule (a hover swap): it is not shown on load. Absent otherwise. */
   hover?: true;
   /**
-   * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeImages on the light
+   * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
    * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
    */
   theme?: true;
@@ -2342,6 +2342,27 @@ function responsesOfStep(
  *
  * `light` (the locate and sizes-only paths) reads no image bodies and no layout chain, and is always a single fresh load.
  */
+/**
+ * The theme check of one viewport step (see ObservedImage.theme). The elements this read hides are re-read on the same open page with
+ * the dark colour scheme emulated, at the same viewport and DOM (no extra load): an element the dark read shows is marked `theme`.
+ * Only a step with a hidden element pays for it. The scheme is set back to light before the step goes on, even when the dark read
+ * fails, and a failed dark read marks nothing. The never-shown verdict is made later, from every step's marks (hiddenFixCore).
+ */
+async function markThemeAtStep(page: Page, images: ObservedImage[]): Promise<void> {
+  const hidden = images.filter((img) => img.hidden !== undefined);
+  if (hidden.length === 0) return;
+  try {
+    await page.emulateMedia({ colorScheme: "dark" });
+    const dark = await readView(page, false, false, true);
+    const shownInDark = new Set(dark.seen.images.filter((img) => img.hidden === undefined).map((img) => img.index));
+    for (const img of hidden) if (shownInDark.has(img.index)) img.theme = true;
+  } catch {
+    // The dark read failed: nothing is marked, and the light verdict stands.
+  } finally {
+    await page.emulateMedia({ colorScheme: "light" }).catch(() => undefined);
+  }
+}
+
 async function readGroup(
   browser: Browser,
   pageUrl: string,
@@ -2355,7 +2376,6 @@ async function readGroup(
   withVideos = false,
   captureResources: ResourceCapture = false,
   indexOn = false,
-  colorScheme: "light" | "dark" = "light",
 ): Promise<{ outcomes: ViewportOutcome[]; fresh: Viewport[] }> {
   const first = viewports[0];
   const outcomes: ViewportOutcome[] = [];
@@ -2414,8 +2434,6 @@ async function readGroup(
   try {
     const context = await measure("context start", () => browser.newContext({
       viewport: { width: first.width, height: first.height },
-      // The colour scheme of the read: "dark" for the theme re-read (see markThemeImages); a scan reads in light.
-      colorScheme,
       deviceScaleFactor: first.dpr,
       isMobile: first.mobile,
       hasTouch: first.mobile,
@@ -2650,6 +2668,8 @@ async function readGroup(
             fresh = viewports.slice(step);
             break;
           }
+          // The theme check of this viewport: its hidden elements are re-read on this same page with the dark colour scheme.
+          if (!light) await markThemeAtStep(page, seen.images);
           // What the page shows, once it has settled (the resource analyzers read it; a light read takes none).
           const pageContext = captureResources && !light ? await measure("page context", () => readPageContext(page)) : undefined;
           // The document's response HTML, read once per page at the fresh load: the LCP image the markup does not name is inserted
@@ -2769,11 +2789,10 @@ export async function observeLoads(
   withVideos = false,
   captureResources: ResourceCapture = false,
   indexOn = false,
-  colorScheme: "light" | "dark" = "light",
 ): Promise<ViewportOutcome[]> {
-  const { outcomes, fresh } = await readGroup(browser, pageUrl, viewports, guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources, indexOn, colorScheme);
+  const { outcomes, fresh } = await readGroup(browser, pageUrl, viewports, guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources, indexOn);
   for (const viewport of fresh) {
-    const [outcome] = await observeLoads(browser, pageUrl, [viewport], guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources, indexOn, colorScheme);
+    const [outcome] = await observeLoads(browser, pageUrl, [viewport], guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources, indexOn);
     outcomes.push(outcome);
   }
   return outcomes;
@@ -3194,7 +3213,7 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   };
   const skip = (reason: string): Instance => ({ ...instance, skipped: reason });
 
-  // A theme image is shown in the dark colour scheme (see markThemeImages): hidden here in the light one, and not a never-shown
+  // A theme image is shown in the dark colour scheme (see markThemeAtStep): hidden here in the light one, and not a never-shown
   // element, so it gets no "remove it" fix. Its light bytes are not a saving.
   if (img.theme === true) return skip("theme: shown in the dark colour scheme");
   // A hidden element is measured whatever its box: its file was downloaded, and that is what the page spends (see hidden).
@@ -4251,55 +4270,6 @@ export async function checkRobots(
   return ignoreRobots ? { allowed: true, ignored: true } : { allowed: false };
 }
 
-/**
- * The never-shown elements of a page's light reads, re-read with the dark colour scheme emulated. An element hidden in the light
- * scheme and shown in the dark one (a logo with a light:sl-hidden class) is a theme image: it is marked `theme` at each viewport
- * where the dark read shows it. Only the candidates are judged: an element that some light read shows is never one, so a page with
- * no never-shown element costs no extra load. A failed dark read marks nothing, and the candidates keep the light verdict.
- */
-async function markThemeImages(
-  browser: Browser,
-  pageUrl: string,
-  observations: ViewportObservation[],
-  guard: RequestGuard,
-  run: { loadCapMs: number; storageState?: StorageState; idleTimeoutMs: number },
-): Promise<void> {
-  const candidates = new Set<number>();
-  for (const img of observations[0]?.images ?? []) {
-    if (img.hidden === undefined) continue;
-    const hiddenEverywhere = observations.every((o) => (o.images ?? []).some((x) => x.index === img.index && x.hidden !== undefined));
-    if (hiddenEverywhere) candidates.add(img.index);
-  }
-  if (candidates.size === 0) return;
-  let outcomes: ViewportOutcome[];
-  try {
-    outcomes = await observeLoads(
-      browser,
-      pageUrl,
-      observations.map((o) => o.viewport),
-      guard,
-      run.loadCapMs,
-      run.storageState,
-      false,
-      undefined,
-      run.idleTimeoutMs,
-      false,
-      false,
-      false,
-      "dark",
-    );
-  } catch {
-    return;
-  }
-  outcomes.forEach((outcome, i) => {
-    if (!outcome.ok) return;
-    const shownInDark = new Set((outcome.value.images ?? []).filter((img) => img.hidden === undefined).map((img) => img.index));
-    for (const img of observations[i].images ?? []) {
-      if (candidates.has(img.index) && img.hidden !== undefined && shownInDark.has(img.index)) img.theme = true;
-    }
-  });
-}
-
 async function scanPage(
   browser: Browser,
   run: {
@@ -4459,7 +4429,6 @@ async function scanPage(
   } catch (err) {
     return { ...base, status: "failed", error: messageOf(err) };
   }
-  await markThemeImages(browser, pageUrl, observations, guard, run);
   const described: PageResult = { ...base };
   if (finalUrl !== undefined) described.finalUrl = finalUrl;
   if (loadTimedOut) described.loadTimedOut = true;

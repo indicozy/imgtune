@@ -86,4 +86,23 @@ describe("theme images in a scan", () => {
       await rm(out, { recursive: true, force: true });
     }
   }, 120_000);
+
+  it("keeps the theme mark through a staged run that is interrupted and resumed", async () => {
+    const { mkdtemp, rm } = await import("node:fs/promises");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const out = await mkdtemp(join(tmpdir(), "imgtune-theme-stage-"));
+    try {
+      const url = `${base}/page`;
+      // Interrupted after the page is measured and staged (the marks are in the stage, not in memory).
+      await expect(
+        runScan([url], scanOptions(out, { log: (message) => { if (message.startsWith("estimates:")) throw new Error("interrupted"); } })),
+      ).rejects.toThrow("interrupted");
+      const [resumed] = await runScan([url], scanOptions(out, { resume: true }));
+      const neverShown = (resumed.images ?? []).filter((r) => r.hidden?.action === "never-shown-on-load").map((r) => r.current.src);
+      expect(neverShown).toEqual([`${base}/gone.png`]);
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
