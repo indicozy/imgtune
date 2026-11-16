@@ -14,6 +14,11 @@
   0 KB saving.
 - An inline `<script>` (no `src`) is reported under the same floor as an inline stylesheet: a saving under 1 KB, or under 5%
   of its transfer bytes, is no finding. Before, a row another line had claimed down to 0 KB stayed in the list.
+- A scan no longer grows the heap with every source map a page loads. A parsed map kept its segments as nested arrays (about 40 bytes of
+  heap per segment), and a scan keeps up to 64 of them (512 with `--index`), so a site with large bundles reached the
+  "heap out of memory" limit within a few pages. The segments are now in typed arrays (about 33 bytes each, outside the heap).
+  On a synthetic 15-page site with large bundles and maps (`--index`), the heap after each page went from 0.7 GB to 2.0 GB
+  in the survey and now stays at 0.18 to 0.25 GB over all 15 pages of the survey and the deep pass. The findings are unchanged.
 
 - `imgtune index` writes nothing into the scanned app's `.imgtune/cache`. Its result cache, its asset digests and its per-page scan output go under the index folder: the folder of `--out-index`, else `.imgtune/index/` in the working directory (`cache/` and `scan/<timestamp>/`). `check` and `audit` keep their cache in `.imgtune/cache`.
 - Dev-server index (`imgtune index`). Run it against a dev server (`next dev`, `astro dev`, `vite`) on the repository, and it

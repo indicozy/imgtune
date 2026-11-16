@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { SegmentTable } from "../src/segment-table.js";
 import {
   COMPONENT_NAME,
   MAX_MAP_LINES,
@@ -65,7 +66,7 @@ describe("decodeMappings", () => {
 describe("originalPosition", () => {
   const map: SourceMapData = {
     sources: ["webpack://app/./components/Card.tsx"],
-    lines: [[[0, 0, 9, 0], [10, 0, 11, 4]]],
+    lines: SegmentTable.fromNested([[[0, 0, 9, 0], [10, 0, 11, 4]]]),
   };
 
   it("takes the last segment at or before the column", () => {
@@ -183,7 +184,7 @@ describe("urlPattern and loaderName", () => {
 describe("resolveOwners", () => {
   const map: SourceMapData = {
     sources: ["webpack://app/./components/Card.tsx"],
-    lines: [[[0, 0, 41, 0]]],
+    lines: SegmentTable.fromNested([[[0, 0, 41, 0]]]),
   };
   const noMaps = async () => undefined;
 
@@ -200,7 +201,7 @@ describe("resolveOwners", () => {
     const seen: string[] = [];
     const loadMap = async (chunk: string) => {
       seen.push(chunk);
-      return chunk.endsWith("node_modules_next.js") ? { sources: ["turbopack:///[project]/node_modules/next/x.js"], lines: [[[0, 0, 1, 0]]] } : map;
+      return chunk.endsWith("node_modules_next.js") ? { sources: ["turbopack:///[project]/node_modules/next/x.js"], lines: SegmentTable.fromNested([[[0, 0, 1, 0]]]) } : map;
     };
     expect(await resolveOwners(owners, loadMap)).toEqual({ file: "components/Card.tsx", line: 42 });
     expect(seen).toEqual([
@@ -232,7 +233,7 @@ describe("resolveOwnerChain", () => {
   });
 
   it("starts with the entry resolveOwners returns", async () => {
-    const map: SourceMapData = { sources: ["webpack://app/./components/Card.tsx"], lines: [[[0, 0, 41, 0]]] };
+    const map: SourceMapData = { sources: ["webpack://app/./components/Card.tsx"], lines: SegmentTable.fromNested([[[0, 0, 41, 0]]]) };
     const owners: OwnerTrace[] = [
       { frames: [{ url: "http://localhost:3000/_next/static/chunks/_components_Card.js", line: 1, col: 3 }] },
       { name: "Page", source: { file: "webpack://app/./src/pages/Home.tsx", line: 9 }, frames: [] },
@@ -308,7 +309,7 @@ describe("hostile source maps", () => {
     ];
     const parsed = parseSourceMap(JSON.stringify({ sections }));
     expect(parsed?.sources).toEqual(["a.tsx", "b.tsx"]);
-    expect(parsed?.lines.length).toBeLessThanOrEqual(MAX_MAP_LINES);
+    expect(parsed?.lines.lineCount).toBeLessThanOrEqual(MAX_MAP_LINES);
   });
 
   it("refuses a map with too many sources or sections, and a non-object section", () => {

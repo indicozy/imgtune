@@ -2,6 +2,7 @@
 // names to project paths, and the URL pattern of an image loader. Pure apart from the injected map loader.
 
 import { adapterFor } from "./loaders.js";
+import { type PlacedSection, SegmentTable, SegmentTableBuilder } from "./segment-table.js";
 
 /** A browser stack frame that points into a bundled chunk. */
 export interface StackFrame {
@@ -18,10 +19,10 @@ export interface OwnerTrace {
   frames: StackFrame[];
 }
 
-/** The source-map fields this module reads. `lines[i]` holds the segments of generated line i + 1. */
+/** The source-map fields this module reads. `lines` holds the segments of each generated line (see SegmentTable). */
 export interface SourceMapData {
   sources: string[];
-  lines: number[][][];
+  lines: SegmentTable;
 }
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -55,29 +56,34 @@ function decodeSegment(segment: string): number[] {
  * the whole string, as the format specifies.
  */
 export function decodeMappings(mappings: string): number[][][] {
-  const lines: number[][][] = [];
+  const table = decodeTable(mappings);
+  return Array.from({ length: table.lineCount }, (_, i) => table.lineAt(i) ?? []);
+}
+
+/** The segments of a `mappings` string as a SegmentTable (the form a parsed map keeps; see decodeMappings for the reading). */
+function decodeTable(mappings: string): SegmentTable {
+  const builder = new SegmentTableBuilder();
   let sourceIndex = 0;
   let sourceLine = 0;
   let sourceColumn = 0;
   for (const line of mappings.split(";")) {
     let generatedColumn = 0;
-    const segments: number[][] = [];
     for (const segment of line.split(",")) {
       if (segment === "") continue;
       const values = decodeSegment(segment);
       generatedColumn += values[0];
-      const decoded = [generatedColumn];
       if (values.length >= 4) {
         sourceIndex += values[1];
         sourceLine += values[2];
         sourceColumn += values[3];
-        decoded.push(sourceIndex, sourceLine, sourceColumn);
+        builder.add(generatedColumn, sourceIndex, sourceLine, sourceColumn);
+      } else {
+        builder.add(generatedColumn);
       }
-      segments.push(decoded);
     }
-    lines.push(segments);
+    builder.endLine();
   }
-  return lines;
+  return builder.build();
 }
 
 /** Most generated lines an index map may place: a hostile offset cannot make the reader allocate more. */
@@ -91,7 +97,7 @@ function plainMap(json: unknown): SourceMapData | undefined {
   const map = json as { sources?: unknown; mappings?: unknown } | null;
   if (!map || typeof map !== "object" || !Array.isArray(map.sources) || typeof map.mappings !== "string") return undefined;
   if (map.sources.length > MAX_SOURCES) return undefined;
-  return { sources: map.sources.map(String), lines: decodeMappings(map.mappings) };
+  return { sources: map.sources.map(String), lines: decodeTable(map.mappings) };
 }
 
 /** A section offset: a non-negative safe integer, or undefined. */
@@ -106,7 +112,7 @@ const offsetOf = (value: unknown): number | undefined =>
 function flattenSections(sections: unknown[]): SourceMapData | undefined {
   if (sections.length > MAX_SECTIONS) return undefined;
   const sources: string[] = [];
-  const lines: number[][][] = [];
+  const placed: PlacedSection[] = [];
   let lastLine = 0;
   for (const raw of sections) {
     const section = raw as { offset?: { line?: unknown; column?: unknown }; map?: unknown } | null;
@@ -115,24 +121,14 @@ function flattenSections(sections: unknown[]): SourceMapData | undefined {
     const offsetColumn = offsetOf(section.offset?.column);
     if (offsetLine === undefined || offsetColumn === undefined || offsetLine < lastLine) continue;
     const map = plainMap(section.map);
-    if (!map || offsetLine + map.lines.length > MAX_MAP_LINES) continue;
+    if (!map || offsetLine + map.lines.lineCount > MAX_MAP_LINES) continue;
     lastLine = offsetLine;
     const base = sources.length;
     sources.push(...map.sources);
-    while (lines.length < offsetLine + map.lines.length) lines.push([]);
-    map.lines.forEach((segments, i) => {
-      const target = offsetLine + i;
-      for (const segment of segments) {
-        const moved = [...segment];
-        if (i === 0) moved[0] += offsetColumn;
-        if (moved.length >= 4) moved[1] += base;
-        lines[target].push(moved);
-      }
-    });
+    placed.push({ table: map.lines, offsetLine, offsetColumn, base });
   }
   if (sources.length === 0) return undefined;
-  for (const segments of lines) segments.sort((x, y) => x[0] - y[0]);
-  return { sources, lines };
+  return { sources, lines: SegmentTable.join(placed) };
 }
 
 /** Parses a source map's JSON text (a plain map or an index map). Undefined when it is neither. */
@@ -148,18 +144,11 @@ export function parseSourceMap(text: string): SourceMapData | undefined {
 
 /** The original source and line of a generated position (both 1-based), or undefined when no segment covers it. */
 export function originalPosition(map: SourceMapData, line: number, col: number): { source: string; line: number } | undefined {
-  const segments = map.lines[line - 1];
-  if (!segments) return undefined;
-  const target = col - 1;
-  let best: number[] | undefined;
-  for (const segment of segments) {
-    if (segment[0] > target) break;
-    if (segment.length >= 4) best = segment;
-  }
+  const best = map.lines.sourceAt(line - 1, col - 1);
   if (!best) return undefined;
-  const source = map.sources[best[1]];
+  const source = map.sources[best.sourceIndex];
   if (source === undefined) return undefined;
-  return { source, line: best[2] + 1 };
+  return { source, line: best.sourceLine + 1 };
 }
 
 /** Bundler schemes a source name may carry. Any other scheme (file:, http:, about:, rsc:) is not a project source. */
