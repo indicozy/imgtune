@@ -138,3 +138,86 @@ describe("readRunPages: failed pages in a scan folder", () => {
     ]);
   });
 });
+
+describe("time-limited assets: the cut in compareRuns", () => {
+  /** A hand-made page summary: its video parts per file (video = their sum), and its time-limited assets. */
+  const page = (url: string, views: Record<string, number>, extra: Partial<PageSummary> = {}): PageSummary => {
+    const video = Object.values(views).reduce((total, v) => total + v, 0);
+    return { url, total: video, image: 0, video, resources: 0, imageUrls: [], videoFileViews: views, timeLimited: [], ...extra };
+  };
+
+  it("leaves a time-limited video's saving out of both totals, so a time limit in run A reads as an exact repeat", () => {
+    // Run A's encode of /clip.mp4 hit the time limit (no saving); run B's finished with 400 bytes saved per view.
+    const a = [page("http://h/v/", { "/clip.mp4": 0, "/other.mp4": 100 }, { timeLimited: [{ kind: "video", url: "/clip.mp4" }] })];
+    const b = [page("http://h/v/", { "/clip.mp4": 400, "/other.mp4": 100 })];
+    const report = compareRuns(a, b);
+    const [p] = report.pages;
+    expect(p.total).toEqual({ a: 100, b: 100, diff: 0 });
+    // The cut file is left out of both: run A keeps /other.mp4 (100), run B keeps /other.mp4 too (100).
+    expect(p.video).toEqual({ a: 100, b: 100, diff: 0 });
+    expect(p.timeLimited).toEqual([{ kind: "video", url: "/clip.mp4" }]);
+    expect(p.timeLimitedCut).toBe(1);
+    expect(report.summary.exactRepeats).toBe(1);
+    expect(report.summary.timeLimited).toBe(1);
+    expect(report.summary.timeLimitedAssets).toBe(1);
+    expect(report.summary.timeLimitedCut).toBe(1);
+    expect(report.summary.timeLimitedList).toEqual([{ url: "http://h/v/", assets: [{ kind: "video", url: "/clip.mp4" }] }]);
+  });
+
+  it("cuts from both runs when the time limit is in run B, not in run A", () => {
+    const a = [page("http://h/v/", { "/clip.mp4": 400, "/other.mp4": 100 })];
+    const b = [page("http://h/v/", { "/clip.mp4": 0, "/other.mp4": 100 }, { timeLimited: [{ kind: "video", url: "/clip.mp4" }] })];
+    const report = compareRuns(a, b);
+    expect(report.pages[0].total).toEqual({ a: 100, b: 100, diff: 0 });
+    expect(report.pages[0].timeLimitedCut).toBe(1);
+  });
+
+  it("keeps a difference that no time limit explains, and lists no time-limited page", () => {
+    const a = [page("http://h/v/", { "/clip.mp4": 0, "/other.mp4": 100 })];
+    const b = [page("http://h/v/", { "/clip.mp4": 400, "/other.mp4": 100 })];
+    const report = compareRuns(a, b);
+    expect(report.pages[0].total.diff).toBe(400);
+    expect(report.summary.exactRepeats).toBe(0);
+    expect(report.summary.timeLimited).toBe(0);
+    expect(report.summary.timeLimitedAssets).toBe(0);
+    expect(report.summary.timeLimitedCut).toBe(0);
+    expect(report.summary.timeLimitedList).toEqual([]);
+  });
+
+  it("lists a time-limited animated image with its URL and cuts nothing for it, its encode being outside the totals", () => {
+    const image = { kind: "image" as const, url: "/anim.gif" };
+    const report = compareRuns([page("http://h/i/", {}, { timeLimited: [image] })], [page("http://h/i/", {})]);
+    expect(report.pages[0].total.diff).toBe(0);
+    expect(report.pages[0].timeLimited).toEqual([image]);
+    expect(report.pages[0].timeLimitedCut).toBe(0);
+    expect(report.summary.timeLimited).toBe(1);
+    expect(report.summary.timeLimitedAssets).toBe(1);
+    expect(report.summary.timeLimitedCut).toBe(0);
+    expect(report.summary.exactRepeats).toBe(1);
+  });
+});
+
+describe("summarizePage: the time-limited assets", () => {
+  it("flags a video file when any of its records is time-limited (before the per-file dedup) and an image whose animated encode is", () => {
+    const videos = [
+      { page: "http://h/x/", src: "/clip.mp4", bytes: { perView: 900, perPlay: 900 }, notEncoded: "time-limit" },
+      { page: "http://h/x/", src: "/clip.mp4", bytes: { perView: 100, perPlay: 100 } },
+      { page: "http://h/x/", src: "/ok.mp4", bytes: { perView: 50, perPlay: 50 } },
+    ];
+    const images = [
+      { current: { src: "/anim.gif", srcsetCandidates: [] }, fix: { animated: { notEncoded: "time-limit" } } },
+      { current: { src: "/still.jpg", srcsetCandidates: [] }, fix: {} },
+    ];
+    const summary = summarizePage({ url: "http://h/x/", status: "ok", videos, images, resources: [] } as unknown as PageResult);
+    expect(summary.timeLimited).toEqual([
+      { kind: "image", url: "/anim.gif" },
+      { kind: "video", url: "/clip.mp4" },
+    ]);
+    expect(Object.keys(summary.videoFileViews ?? {}).sort()).toEqual(["/clip.mp4", "/ok.mp4"]);
+  });
+
+  it("lists nothing for a page with no time limit", () => {
+    const summary = summarizePage({ url: "http://h/x/", status: "ok", videos: [], images: [], resources: [] } as unknown as PageResult);
+    expect(summary.timeLimited).toEqual([]);
+  });
+});
