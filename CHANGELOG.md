@@ -2,6 +2,16 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A sizes proposal is printed for a listing card that also has a resize width. Before, the width suppressed the "sizes X -> Y" line, so the
+  readable hints dropped a change that hints.json carried (bakerydemo-rc6 2).
+
+- Growth of a below-need image is the bytes of a wider real file the page offers, and nothing else. The growth candidate is the smallest
+  candidate covering the wanted width, or the largest when none does; its measured bytes are counted when it is wider than the file
+  served. Below need with no wider real file, a larger variant is an estimate, counted (labelled est.) only when the hint proposes a concrete
+  larger file: the source is larger than the file served, or the source is unknown and the URL takes a width on request. When the source
+  is the limit, or the URL cannot be resized, the estimate is shown in the hint ("would add about X, est., not counted") and not summed. Before, that estimate was counted: bakerydemo's 15 rows predicted 527 KB against
+  43 KB measured, and the page sharpness read 347 and 233 KiB where the real figures were 12 and 30 KiB (bakerydemo-rc6 1).
+
 - A response with no Content-Encoding whose wire size is unknown (zero or cached) is "unknown", so an SVG from it is saved on the brotli basis, not the raw one.
 
 - A font row with no saving says "not judged" when its use could not be judged, and "used" only when it was.

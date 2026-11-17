@@ -149,9 +149,9 @@ describe("a below-need srcset (the largest file served is below the wanted width
     // Undersized keeps its batch-2 meaning: no larger candidate exists here (the served file is the largest), so the flag is off.
     expect(report.undersized).toBeUndefined();
     // Below need is its own signal (belowNeed): the growth is predicted from it, to the wanted 168 px (within the 3x cap).
-    expect(report.sharpnessGrowth).toBeGreaterThan(0);
-    expect(report.sharpnessGrowthApprox).toBe(true);
-    expect(report.sharpnessGrowth).toBeCloseTo(upscaledBytesOf(report.bytes, 96, 168) - report.bytes, -1);
+    // No wider real candidate exists (the largest file is the served one): nothing measured is added. The larger variant's bytes are
+    // an estimate for the hint only (bakerydemo-rc6 1: counting it overstated the growth twelvefold).
+    expect(report.sharpnessGrowth).toBe(0);
     expect(report.exactSaved).toBe(0);
     expect(report.estSaved).toBe(0);
   }, 120_000);
@@ -283,5 +283,221 @@ describe("upscale cap and the per-image rows (review 3)", () => {
     expect(instances.every((i) => i.growthApprox === true)).toBe(true);
     expect(rows.reduce((a, b) => a + b, 0) / views.length).toBeCloseTo(record.fix.bytes.addedForSharpness, 5);
     expect(record.fix.sharpnessApprox).toBe(true);
+  });
+});
+
+// bakerydemo-rc6 1: the record shape of 11639b49bfd8 as the scan measured it. iphone-se serves the 250 px file (10,143 B) for a 433 px need;
+// the 433 px candidate (19,496 B, the file the other viewports serve) covers it. rc5 counted that real file's growth: (19,496 - 10,143)
+// over six viewports = 1,558.8 B per view (rc5 predicted 1,559 and measured 1,559). The below-need viewports have no wider real file, so
+// their larger-variant estimate is shown for the hint and not counted.
+describe("bakerydemo's record shape: the rc5 figure is the real covering candidate, the below-need estimate is not counted (rc6 1)", () => {
+  const SRC433 = `${ORIGIN}/media/images/Olandshvedebrod.fill-433x487-c100.jpg`;
+  const SRC250 = `${ORIGIN}/media/images/Olandshvedebrod.fill-250x320-c100.jpg`;
+  const VIEWS: Viewport[] = [
+    { name: "iphone-se", width: 375, height: 667, dpr: 2, mobile: true },
+    { name: "iphone-15", width: 390, height: 844, dpr: 3, mobile: true },
+    { name: "pixel-7", width: 412, height: 915, dpr: 2.625, mobile: true },
+    { name: "iphone-15-pro-max", width: 430, height: 932, dpr: 3, mobile: true },
+    { name: "desktop", width: 1440, height: 900, dpr: 2, mobile: false },
+    { name: "desktop-1280", width: 1280, height: 800, dpr: 1, mobile: false },
+  ];
+  const rendered = [325, 340, 362, 380, 443.3, 403.3];
+  const bytes = { iphone250: 10143, n433: 19496 };
+  const instanceOf = (v: Viewport, i: number): Instance => {
+    const onSmall = v.name === "iphone-se";
+    const served = onSmall ? 250 : 433;
+    const url = onSmall ? SRC250 : SRC433;
+    return {
+      viewport: v,
+      element: 0,
+      img: { index: 0, currentSrc: url, renderedWidth: rendered[i], renderedHeight: 200, srcset: `${SRC250} 250w, ${SRC433} 433w`, classes: "picture-card", nextImage: false, inFirstViewport: false, locator: { selector: "img", owners: [] } },
+      url,
+      bytes: onSmall ? bytes.iphone250 : bytes.n433,
+      pixelWidth: served,
+      renderedWidth: rendered[i],
+      needed: Math.ceil(rendered[i] * v.dpr),
+      kind: "srcset",
+      exact: 0,
+      est: 0,
+      estAggressive: 0,
+      growth: 0,
+      group: "card",
+      loader: "generic",
+      qualityParam: "none",
+      format: "jpeg",
+    } as unknown as Instance;
+  };
+
+  it("counts the 433 px candidate's growth on iphone-se only, which is rc5's 1,558.8 B; below-need viewports add nothing counted", () => {
+    const instances = VIEWS.map((v, i) => instanceOf(v, i));
+    // The growth the baseline measures: the covering candidate's bytes minus the served bytes, on the viewport that serves 250 px.
+    instances[0].growth = bytes.n433 - bytes.iphone250;
+    const observations = VIEWS.map((v) => ({ viewport: v, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    const [record] = buildImageRecords({
+      pageUrl: `${ORIGIN}/`,
+      observations: observations as never[],
+      instances,
+      refName: "iphone-se",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    });
+    expect(record.fix.bytes.addedForSharpness).toBeCloseTo((bytes.n433 - bytes.iphone250) / 6, 5);
+    expect(record.fix.bytes.addedForSharpness).toBeCloseTo(1558.8, 1);
+    // The below-need estimate on the other viewports is never counted: it is the hint's figure only.
+    expect(record.fix.belowNeedAdds).toBeUndefined();
+    expect(record.fix.bytes.saved).toBe(0);
+  });
+
+  it("with no wider real candidate on a below-need viewport, the estimate is shown and the growth stays zero", () => {
+    const instances = VIEWS.map((v, i) => instanceOf(v, i));
+    const observations = VIEWS.map((v) => ({ viewport: v, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    const [record] = buildImageRecords({
+      pageUrl: `${ORIGIN}/`,
+      observations: observations as never[],
+      instances: instances.slice(1),
+      refName: "iphone-15",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    });
+    expect(record.fix.bytes.addedForSharpness).toBe(0);
+    // The estimate is an instance-level figure here (the baseline sets it); with none set, the record carries none.
+    expect(record.fix.belowNeedAdds).toBeUndefined();
+  });
+});
+
+describe("the baseline on bakerydemo's two files: growth is the covering candidate's measured bytes (rc6 1)", () => {
+  it("iphone-se gets the 433 px candidate's real growth; desktop, with no wider file, gets none counted", async () => {
+    const pixels = gradientNoise(433, 487, 40, 7, false);
+    const big = await sharp(Buffer.from(pixels.data.buffer), { raw: { width: 433, height: 487, channels: 4 } }).jpeg({ quality: 80 }).toBuffer();
+    const small = await sharp(big).resize(250, 320).jpeg({ quality: 80 }).toBuffer();
+    const SMALL = `${ORIGIN}/media/images/card.fill-250x320-c100.jpg`;
+    const BIG = `${ORIGIN}/media/images/card.fill-433x487-c100.jpg`;
+    const srcset = `${SMALL} 250w, ${BIG} 433w`;
+    const observationOf = (viewport: Viewport, currentSrc: string, served: Buffer, rendered: number): ViewportObservation => ({
+      viewport,
+      load: "fresh",
+      status: 200,
+      blocked: false,
+      blockedRequests: 0,
+      nextjs: false,
+      images: [{ index: 0, currentSrc, renderedWidth: rendered, renderedHeight: 200, srcset, sizes: undefined, classes: "card", nextImage: false, inFirstViewport: false } as unknown as ObservedImage],
+      responses: new Map([
+        [SMALL, { url: SMALL, contentType: "image/jpeg", bytes: small.length, buffer: small, pixels: undefined } as never],
+        [BIG, { url: BIG, contentType: "image/jpeg", bytes: big.length, buffer: big, pixels: undefined } as never],
+      ]),
+    });
+    // Fill the pixel sizes the scan reads from each served file.
+    const fill = async (o: ViewportObservation): Promise<ViewportObservation> => {
+      for (const [url, r] of o.responses) {
+        const rec = r as unknown as { buffer: Buffer; pixels?: unknown };
+        rec.pixels = await pixelSize(rec.buffer);
+        o.responses.set(url, rec as never);
+      }
+      return o;
+    };
+    const se = await fill(observationOf({ name: "iphone-se", width: 375, height: 667, dpr: 2, mobile: true }, SMALL, small, 325));
+    const desk = await fill(observationOf({ name: "desktop", width: 1440, height: 900, dpr: 2, mobile: false }, BIG, big, 443.3));
+    const fetcher = { get: async () => undefined, hostIsBlocked: async () => false };
+    const base: PageResult = {
+      url: `${ORIGIN}/`, host: "example.test", scannedAt: new Date(0).toISOString(), imgtuneVersion: "test", metric: "ssimulacra2", delta: 2,
+      viewports: ["iphone-se", "desktop"], status: "ok", nextjs: false, perViewport: {}, groups: [],
+      counts: { images: 0, qualityNA: 0, skipped: 0, blockedRequests: 0, byLoader: {} },
+    };
+    const ctx: Omit<AnalysisContext, "store"> = {
+      pageUrl: `${ORIGIN}/`,
+      fetcher: fetcher as unknown as AnalysisContext["fetcher"],
+      allowPrivate: false,
+      deps: { score: (ref, test) => ssim(ref, test) * 100 },
+      quality: false,
+      aggressive: false,
+    };
+    const { value: page } = await withEstimates((store) => analysePage({ ...ctx, store }, [se, desk], base), 2);
+    const [seReport] = page.perViewport["iphone-se"].images;
+    const [deskReport] = page.perViewport["desktop"].images;
+    // iphone-se: 250 px served (undersized for 325 css px at DPR 2); the 433 px file covers the need, so its real bytes less the served ones.
+    expect(seReport.sharpnessGrowth).toBe(big.length - small.length);
+    expect(seReport.sharpnessGrowthApprox).toBeUndefined();
+    // desktop: 433 px served and no wider file: nothing counted (its below-need estimate is the hint's figure).
+    expect(deskReport.sharpnessGrowth).toBe(0);
+  }, 120_000);
+});
+
+// Review decision (bakerydemo / starlight / bloomfolio): a below-need estimate is COUNTED when the hint proposes a concrete larger file
+// (the source is larger than the file served, or the source is unknown and the URL takes a width on request); it is hint-only, and the
+// hint says the source is the limit, when the source is the limit (no larger file exists).
+describe("a below-need estimate is counted when a larger file is proposed, and only then (review decision)", () => {
+  const VIEWS6: Viewport[] = [
+    { name: "iphone-se", width: 375, height: 667, dpr: 2, mobile: true },
+    { name: "iphone-15", width: 390, height: 844, dpr: 3, mobile: true },
+    { name: "pixel-7", width: 412, height: 915, dpr: 2.625, mobile: true },
+    { name: "iphone-15-pro-max", width: 430, height: 932, dpr: 3, mobile: true },
+    { name: "desktop", width: 1440, height: 900, dpr: 2, mobile: false },
+    { name: "desktop-1280", width: 1280, height: 800, dpr: 1, mobile: false },
+  ];
+  // The rendered width is 360 css px, so the wanted width is 720 at DPR 2 and 1080 at DPR 3; the served file is 600 px.
+  const run = (src: string, sourcePx: number | undefined, adds: number) => {
+    const instances = VIEWS6.map(
+      (v) =>
+        ({
+          viewport: v,
+          element: 0,
+          img: { index: 0, currentSrc: src, renderedWidth: 360, renderedHeight: 200, srcset: `${src} 600w`, classes: "hero", nextImage: false, inFirstViewport: false, locator: { selector: "img", owners: [] } },
+          url: src,
+          bytes: 30_000,
+          pixelWidth: 600,
+          renderedWidth: 360,
+          needed: Math.ceil(360 * v.dpr),
+          kind: "srcset",
+          exact: 0,
+          est: 0,
+          estAggressive: 0,
+          growth: 0,
+          belowNeedAdds: adds,
+          ...(sourcePx === undefined ? {} : { sourcePx }),
+          group: "hero",
+          loader: "generic",
+          qualityParam: "none",
+          format: "jpeg",
+        }) as unknown as Instance,
+    );
+    const observations = VIEWS6.map((v) => ({ viewport: v, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    const [record] = buildImageRecords({
+      pageUrl: `${ORIGIN}/`,
+      observations: observations as never[],
+      instances,
+      refName: "iphone-se",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    });
+    return record;
+  };
+
+  it("counts the estimate, labelled est., when the source is larger than the file served (astro-bloomfolio: 1,200 px source, 600 px served)", () => {
+    const record = run(`${ORIGIN}/bloomfolio/hero.jpg`, 1200, 9000);
+    expect(record.fix.bytes.addedForSharpness).toBeCloseTo(9000, 5);
+    expect(record.fix.sharpnessApprox).toBe(true);
+    expect(record.fix.belowNeedAdds).toBeUndefined();
+  });
+
+  it("does not count it when the source is the limit (bakerydemo: the source is no larger than the file served)", () => {
+    const record = run(`${ORIGIN}/media/images/card.fill-645x480.avif`, 600, 9000);
+    expect(record.fix.bytes.addedForSharpness).toBe(0);
+    expect(record.fix.belowNeedAdds).toBe(9000);
+    expect(record.fix.sharpnessApprox).toBeUndefined();
+  });
+
+  it("counts it when the source is unknown and the URL takes a width on request (a width parameter on a named host)", () => {
+    const record = run(`https://images.unsplash.com/photo-1?w=600&q=80`, undefined, 9000);
+    expect(record.fix.bytes.addedForSharpness).toBeCloseTo(9000, 5);
+    expect(record.fix.sharpnessApprox).toBe(true);
+  });
+
+  it("does not count it when the source is unknown and the URL cannot take a width (a static rendition, re-made at the template)", () => {
+    const record = run(`${ORIGIN}/media/images/card.fill-645x480.avif`, undefined, 9000);
+    expect(record.fix.bytes.addedForSharpness).toBe(0);
+    expect(record.fix.belowNeedAdds).toBe(9000);
   });
 });

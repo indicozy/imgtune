@@ -1,6 +1,7 @@
 // `imgtune hints <scan.json>`: a compact batch of the per-image fix records of one scanned page, for an AI agent to work
 // through. Sorted by the bytes a fix saves; each hint is a few short lines so ten of them fit in a small context.
 
+import { urlParamsOf } from "./candidates.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { hasFix, OWNER_PLACEHOLDERS, type HiddenAction, type HiddenFix, type ImageRecord } from "./images.js";
@@ -124,6 +125,8 @@ export interface Hint {
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
   /** The largest device px any viewport needs, for a URL whose width parameter is the target (see makeFileLine). */
   urlWidthPx?: number;
+  /** A larger variant's bytes per view, an estimate, for a below-need image with no wider real file: shown, never counted. */
+  belowNeedAdds?: number;
   /** The source file's width, when known, with or without a srcset: the below-need line names the source as the limit from it. */
   sourcePx?: number;
   /** "approx": the sharpness bytes are an upscale estimate (the wider file was not measured). Printed as "est.". */
@@ -275,6 +278,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     };
     if (record.fix.sharpnessApprox === true) hint.sharpnessApprox = true;
     if (record.fix.sourcePx !== undefined) hint.sourcePx = record.fix.sourcePx;
+    if (record.fix.belowNeedAdds !== undefined) hint.belowNeedAdds = record.fix.belowNeedAdds;
     const lcpViewports = record.lcpViewports ?? [];
     if (lcpViewports.length > 0) {
       hint.lcp = true;
@@ -702,7 +706,9 @@ export function renderHint(hint: Hint, rank: number): string[] {
       // A plain or Next image keeps the resize target next to the larger-variant advice (review 8).
       const target = hint.width !== undefined ? ` (resize target ${hint.width} px)` : "";
       const cap = source !== undefined ? `, up to the source's ${source} px` : "";
-      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap} (or raise the requested width)${target}`);
+      // The larger variant's bytes are an estimate the page does not realise yet: shown, not counted in the saving or the sharpness.
+      const adds = hint.belowNeedAdds !== undefined && hint.belowNeedAdds > 0 ? `; a larger variant would add about ${saveKb(hint.belowNeedAdds)} (est., not counted)` : "";
+      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap} (or raise the requested width)${target}${adds}`);
     }
   } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
     lines.push(`   width ${hint.width}px (device pixels needed)`);
@@ -713,7 +719,9 @@ export function renderHint(hint: Hint, rank: number): string[] {
     // A limited srcset says the same as the below-need line (the largest variant is below the need): one line for that fact.
     if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
   }
-  else if (hint.width === undefined && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
+  // A sizes proposal is printed whatever the resize width: a listing card with a width target and a layout-formula sizes is one change
+  // (bakerydemo-rc6 2: the width suppressed the sizes line that hints.json carried).
+  else if ((hint.width === undefined || hint.sizes.proposed !== undefined) && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
     lines.push(`   sizes ${safeText(hint.sizes.current ?? "none")} -> ${safeText(hint.sizes.proposed ?? "-")} (${hint.sizes.basis ?? "-"})`);
     if (hint.sizesSlot !== undefined) lines.push(sizesSlotLine(hint.sizesSlot));
   }
@@ -759,12 +767,6 @@ export function renderHint(hint: Hint, rank: number): string[] {
  * Whether the image's own URL already resizes or converts on request: Cloudinary, or a named adapter (imgix, Unsplash and the like,
  * whose loader is not a plain or unknown host), or a width or format parameter in the URL. Undefined for a plain file on a host.
  */
-export function urlParamsOf(loader: string, src: string): "cloudinary" | "params" | undefined {
-  if (loader === "cloudinary") return "cloudinary";
-  const named = loader !== "" && loader !== "plain-img" && loader !== "generic" && loader !== "unknown" && !loader.startsWith("cdn:");
-  if (named) return "params";
-  return /[?&](w|width|h|fm|format|auto|f|q)=/.test(src) ? "params" : undefined;
-}
 
 /**
  * How an agent makes the new files a hint asks for (variant widths, a new format): the framework prop that builds them where the
@@ -1864,3 +1866,5 @@ function pathOf(url: string): string {
     return url;
   }
 }
+
+export { urlParamsOf } from "./candidates.js";

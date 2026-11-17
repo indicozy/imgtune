@@ -14,7 +14,7 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, urlParamsOf, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
@@ -207,6 +207,11 @@ export interface ImageFix {
    * format saving on top of it (est.). sizes + resize + quality = saved; resize is absent except for those plain images.
    */
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number };
+  /**
+   * Below need with no wider real file: the bytes a larger variant would add per view, as an estimate. Shown in the hint, never counted
+   * in addedForSharpness (the fix is a new file the page does not serve).
+   */
+  belowNeedAdds?: number;
   /** "approx": addedForSharpness is an upscale estimate (no measured file is wider than the one served). Absent when measured. */
   sharpnessApprox?: true;
   /** The source file's width, when it is known (an Astro href's origWidth, or an original file's own width). See Instance.sourcePx. */
@@ -764,6 +769,19 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     // srcset line prints), not the variant of its own need; a srcset image's growth is measured or estimated per viewport (remote.ts).
     // The plain members' growth is written back here, so the per-image rows of the report carry the same bytes as the record (they sum
     // to the viewport's figure). A plain image's growth is always an upscale estimate; a srcset image's is measured unless marked approx.
+    // A below-need estimate is counted when the hint proposes a concrete larger file: the source is larger than the file served, or the
+    // source is unknown and the URL takes a width on request. A source that is the limit (no larger file exists) is hint-only (bakerydemo).
+    const resizableUrl = urlParamsOf(locator.loader, member.img.currentSrc) !== undefined;
+    for (const m of members) {
+      const adds = m.belowNeedAdds ?? 0;
+      if (adds <= 0 || m.growth > 0) continue;
+      const countable = m.sourcePx !== undefined ? m.sourcePx > m.pixelWidth : resizableUrl;
+      if (countable) {
+        m.growth = adds;
+        m.growthApprox = true;
+        m.belowNeedAdds = undefined;
+      }
+    }
     if (plainNoSrcset) {
       const variantWidths = srcsetWidthsOf(members.map((m) => m.needed), member.sourcePx);
       for (const m of members) {
@@ -774,12 +792,15 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     }
     const addedForSharpness = scoped.reduce((sum, m) => sum + m.growth, 0) / viewportCount;
     const sharpnessApprox = scoped.some((m) => m.growth > 0 && m.growthApprox === true);
+    // A below-need image with no wider real file: the larger variant's bytes, an estimate for the hint only (never summed into the growth).
+    const belowNeedAdds = scoped.reduce((sum, m) => sum + (m.belowNeedAdds ?? 0), 0) / viewportCount;
     const fix: ImageFix = {
       bytes: plainNoSrcset || resizeOnly
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }
         : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
+    if (belowNeedAdds > 0) fix.belowNeedAdds = Math.round(belowNeedAdds);
     // The source's width, when it is known, on every record: a below-need hint says the source is the limit from it, with or without a srcset (astrowind-rc5 4).
     if (member.sourcePx !== undefined) fix.sourcePx = member.sourcePx;
     if (member.cdnQuality !== undefined) fix.cdnQuality = { ...member.cdnQuality };

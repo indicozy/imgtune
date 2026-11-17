@@ -233,7 +233,8 @@ describe("renderHint and renderHints", () => {
   });
 
   it("uses the width for a plain image and the selector when no file resolved", () => {
-    const plain = { ...hint, component: [], file: undefined, line: undefined, selector: "body > img", width: 120, quality: undefined, format: undefined };
+    // A plain image with no srcset never gets a sizes proposal (images.ts), so the fixture has none.
+    const plain = { ...hint, component: [], file: undefined, line: undefined, selector: "body > img", width: 120, quality: undefined, format: undefined, sizes: { current: undefined, proposed: undefined, basis: undefined } };
     const lines = renderHint(plain, 2);
     expect(lines[0]).toBe('2. c1c774f4dfb8  "body > img"  https://shop.example/bags');
     expect(lines[1]).toBe("   width 120px (device pixels needed)");
@@ -1732,5 +1733,17 @@ describe("the source is the limit without a srcset (Fable review 5, astrowind-rc
     const text = renderHint(hint, 1).join("\n");
     expect(text).toContain("the source's own width (the source is 144 px): no larger variant can be made");
     expect(text).not.toContain("add a larger variant");
+  });
+});
+
+describe("a sizes proposal with a resize width is still printed (bakerydemo-rc6 2)", () => {
+  it("prints the layout-formula sizes line for a listing card that also has a width target", () => {
+    const r = record("listing-card", { saved: 0, proposed: "(max-width: 640px) 100px, 180px" });
+    r.fix.width = 180;
+    r.perViewport = [{ viewport: "desktop", dpr: 2, renderedCssPx: 180, neededPx: 360, wantedPx: 360, servedBytes: 9000, undersized: false, loaded: true, servedPx: 180 }] as ImageRecord["perViewport"];
+    const hint = hintsOf(page([r]))[0];
+    expect(hint.sizes.proposed).toBe("(max-width: 640px) 100px, 180px");
+    const text = renderHint(hint, 1).join("\n");
+    expect(text).toContain("sizes 33vw -> (max-width: 640px) 100px, 180px (layout-formula)");
   });
 });
