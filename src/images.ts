@@ -162,6 +162,8 @@ export interface ImagePerViewport {
 
 export interface ImageFix {
   sizes?: { value: string; basis: SizesBasis; rung: MeasuredRung; branches: SizesBranch[] };
+  /** The resize bytes are a local estimate for an unreadable srcset candidate (approx), booked only with the kept sizes change. */
+  resizeEst?: true;
   /** Plain images: the device pixel width the file needs at the reference viewport. */
   width?: number;
   /**
@@ -831,7 +833,10 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const left = sizes === undefined ? undefined : undersizedProposal(sizes.value, measuredPoints(members), (srcset) => parseSrcset(srcset, pageUrl));
     // A proposal the page already has is applied: its saving is realised in the served bytes, so it is not a pending saving either.
     const keepSizes = sizes !== undefined && left === undefined && !sameSizes(member.img.sizes, sizes.value);
-    const savedEff = keepSizes ? saved : saved - savedSizes;
+    // A resize estimate (an unreadable srcset candidate) is booked only with the sizes change it stands for: with no kept sizes change the
+    // agent has nothing to apply, so it is no saving (Fable review 4).
+    const resizeEstAll = scoped.reduce((sum, m) => sum + (m.resizeEst === true ? m.est : 0), 0) / viewportCount;
+    const savedEff = keepSizes ? saved : saved - savedSizes - resizeEstAll;
     const savedSizesEff = keepSizes ? savedSizes : 0;
     // A plain image with no srcset: the sizes attribute does nothing without one, so no sizes proposal; its saving is the
     // resize (est.), not a re-encode.
@@ -884,8 +889,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const belowNeedAdds = scoped.reduce((sum, m) => sum + (m.belowNeedAdds ?? 0), 0) / viewportCount;
     // The resize estimate of an unreadable srcset candidate (remote.ts resizeEst) is a resize, not a quality claim: it is split out so the
     // quality withdrawal below never zeroes it.
-    const resizeEst = scoped.reduce((sum, m) => sum + (m.resizeEst === true ? m.est : 0), 0) / viewportCount;
-    const resizeSplit = Math.min(resizeEst, Math.max(0, savedEff - savedSizesEff));
+    const resizeSplit = keepSizes ? Math.min(resizeEstAll, Math.max(0, savedEff - savedSizesEff)) : 0;
     if (resizeSplit > 0) notes.push("srcset candidate not readable: its saving is a local resize estimate to the candidate's width (approx.), booked as resize");
     const fix: ImageFix = {
       bytes: plainNoSrcset || resizeOnly
@@ -907,6 +911,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       if (!carried.format && lossless && best !== served) fix.formatPending = true;
     }
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
+    if (resizeSplit > 0) fix.resizeEst = true;
     if (belowNeedAdds > 0) fix.belowNeedAdds = Math.round(belowNeedAdds);
     // The source's width, when it is known, on every record: a below-need hint says the source is the limit from it, with or without a srcset (astrowind-rc5 4).
     if (member.sourcePx !== undefined) fix.sourcePx = member.sourcePx;

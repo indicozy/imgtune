@@ -234,6 +234,8 @@ describe("srcset resize fallback guards", () => {
       // The browser picks the 600w file for a 300px slot; the layout needs 900px, so the candidate it would need (990w) is unreadable.
       "/wider": picture("/wide.png", "300px", "width:900px;height:auto", "/wide.png 600w, /wide.png?d=1 990w"),
       "/picture": picture("/w.png", "1320px", "width:300px;height:auto", "/w.png?d=0.5 660w, /w.png 1320w"),
+      // The sizes already match the layout (300px): the proposal is no change, so no sizes change is kept and no resize is booked (Fable 4).
+      "/matched": picture("/w.png", "300px", "width:300px;height:auto", "/w.png?d=0.5 660w, /w.png 1320w"),
     };
     server = createServer((req, res) => {
       const url = req.url ?? "";
@@ -304,6 +306,15 @@ describe("srcset resize fallback guards", () => {
     const rec = (result.images ?? []).find((r) => r.current.src === `${base}/anim.webp`);
     expect(rec).toBeDefined();
     expect(rec?.fix.bytes.resize ?? 0).toBe(0);
+  }, 120_000);
+
+  it("a resize estimate is booked only with a kept sizes change: a page whose sizes already match books no saving", async () => {
+    const result = await scanOne("/matched");
+    // No record at all (no fix to name) or a record with no saving: either way no resize is booked.
+    const rec = (result.images ?? []).find((r) => r.current.src === `${base}/w.png`);
+    expect(rec?.fix.resizeEst).toBeUndefined();
+    expect(rec?.fix.bytes.resize ?? 0).toBe(0);
+    expect(rec?.fix.bytes.saved ?? 0).toBe(0);
   }, 120_000);
 
   it("a served file that is not wider than the candidate by the ratio books no resize estimate", async () => {

@@ -81,7 +81,8 @@ export async function applySizesOutcome(
     if (outcome === undefined) continue;
     const quality = fix.bytes.quality ?? 0;
     // A plain image's resize saving (see images.ts) is kept beside the sizes saving: the total includes it (val3 review 10).
-    const resize = fix.bytes.resize ?? 0;
+    // An estimated resize (fix.resizeEst) belongs to the sizes change being dropped here: it goes with it (Fable review 4).
+    const resize = fix.resizeEst === true ? 0 : (fix.bytes.resize ?? 0);
     // A sharpness fix (the larger file is for an undersized image) is kept whatever its bytes: its cost is the sharpness bytes.
     const sharp = outcome.sharpAt.length > 0;
     if (sharp || (outcome.saved > outcome.grew && outcome.saved > 0)) {
@@ -99,7 +100,8 @@ export async function applySizesOutcome(
         : `no saving: proposed sizes ${fix.sizes.value} pick files of the same size as now`;
     delete fix.sizes;
     fix.noSaving = reason;
-    fix.bytes = { ...fix.bytes, saved: resize + quality, sizes: 0, quality };
+    fix.bytes = { ...fix.bytes, saved: resize + quality, sizes: 0, quality, resize };
+    if (fix.resizeEst === true) delete fix.resizeEst;
     record.evidence.notes.push(reason);
   }
 }
