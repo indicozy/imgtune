@@ -270,6 +270,8 @@ export interface HiddenFix {
   bandHedged?: true;
   /** The clipping box is a carousel or marquee (by its class names): the advice may name one. */
   carousel?: true;
+  /** The clipping box is collapsed (zero height, or a max-height under overflow hidden): hidden until it is opened. */
+  collapsed?: true;
   /** The element is shown after an interaction (a tooltip, menu, dialog, popover or a closed-state wrapper a component opens). */
   revealed?: true;
   /** A hidden viewport was not re-read (past REVEAL_CAP), so the reason is the snapshot's and unverified. */
@@ -322,6 +324,7 @@ export interface HiddenEntry {
   /** The band was measured against an overflow:hidden box: the deferral is unverified, so the advice is hedged. */
   bandHedged?: boolean;
   carousel?: boolean;
+  collapsed?: boolean;
 }
 
 /** The hidden fix of an element from its entries (one per viewport it was measured at), or undefined when it is shown on load everywhere. */
@@ -356,10 +359,12 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
           : "never-shown-on-load";
   const bandHedged = action === "render-on-demand" && sideways && clipBoxed;
   const carousel = hidden.some((e) => e.carousel === true);
+  const collapsed = hidden.some((e) => e.collapsed === true);
   return {
     reasons,
     ...(bandHedged ? { bandHedged: true as const } : {}),
     ...(carousel ? { carousel: true as const } : {}),
+    ...(collapsed ? { collapsed: true as const } : {}),
     inPanel,
     ...(hover ? { hover: true as const } : {}),
     ...(revealed ? { revealed: true as const } : {}),
@@ -392,6 +397,7 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
       inBand: m.img.inBand === true,
       bandHedged: m.img.bandHedged === true,
       carousel: m.img.carousel === true,
+      collapsed: m.img.collapsed === true,
     })),
     viewportCount,
   );

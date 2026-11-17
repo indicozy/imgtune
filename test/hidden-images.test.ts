@@ -421,7 +421,8 @@ describe("hiddenLines: a lazy hint says what lazy can and cannot defer (val3 ite
   });
 
   it("gives a not-yet-lazy sideways slide the caveat that lazy works only outside the vertical band", () => {
-    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false }];
+    // A carousel: its clipping box is one (the carousel flag), so the text names the slide.
+    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false, carousel: true }];
     const fix = hiddenFixCore(entries, 1);
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
     expect(text).toMatch(/add loading="lazy" only if the slide is outside the vertical lazy band/);
@@ -456,7 +457,8 @@ describe("revealed by an interaction is load-on-demand, never remove, and apart 
 
   it("a carousel slide clipped sideways inside an open accordion is not revealed: it keeps the sideways text", () => {
     // The observer sets `revealed` only for a closed-state wrapper, so an open accordion's carousel carries no revealed flag.
-    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false }];
+    // A carousel: its clipping box is one (the carousel flag), so the text names the slide.
+    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false, carousel: true }];
     const fix = hiddenFixCore(entries, 1);
     expect(fix?.revealed).toBeUndefined();
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
@@ -553,7 +555,7 @@ describe("the render-on-demand wording when the band is measured against an over
 // scroll container) is loaded by lazy and not shown, and lazy does not defer it: the action is render-on-demand, from the before scan, whatever
 // its distance. An element already loading="lazy" that still loaded is render-on-demand too. Lazy stays for what lazy defers.
 describe("hiddenFixCore: a clipped track in an overflow:hidden box is render-on-demand (rc8 1)", () => {
-  const clipEntry = (name: string, width: number, over: { inBand?: boolean; lazy?: boolean; bandHedged?: boolean } = {}) => ({
+  const clipEntry = (name: string, width: number, over: { inBand?: boolean; lazy?: boolean; bandHedged?: boolean; carousel?: boolean } = {}) => ({
     viewport: { name, width },
     bytes: 20_000,
     hidden: "clipped" as const,
@@ -562,6 +564,7 @@ describe("hiddenFixCore: a clipped track in an overflow:hidden box is render-on-
     lazy: over.lazy ?? false,
     inBand: over.inBand ?? false,
     bandHedged: over.bandHedged ?? true,
+    ...(over.carousel === true ? { carousel: true } : {}),
   });
 
   it("is render-on-demand for a slide in a clip box far past the band (the case lazy measured 0 on)", () => {
@@ -586,8 +589,12 @@ describe("hiddenFixCore: a clipped track in an overflow:hidden box is render-on-
     const text = hiddenLines(fix!).join("\n");
     expect(text).toContain('where loading="lazy" may not defer it; rendering it on demand does.');
     expect(text).not.toMatch(/add loading="lazy"/);
-    const lazy = hiddenLines(hiddenFixCore([{ ...clipEntry("phone", 390, { bandHedged: false }), inBand: false }], 1)!).join("\n");
+    const lazy = hiddenLines(hiddenFixCore([{ ...clipEntry("phone", 390, { bandHedged: false, carousel: true }), inBand: false }], 1)!).join("\n");
     expect(lazy).toContain('add loading="lazy" only if the slide is outside the vertical lazy band');
+    // A plain clipped element (no carousel flag) is "the element", not "the slide" (Fable review 1).
+    const plain = hiddenLines(hiddenFixCore([{ ...clipEntry("phone", 390, { bandHedged: false }), inBand: false }], 1)!).join("\n");
+    expect(plain).toContain('add loading="lazy" only if the element is outside the vertical lazy band');
+    expect(plain).not.toMatch(/slide|carousel/);
     expect(lazy).not.toContain("already loading");
   });
 

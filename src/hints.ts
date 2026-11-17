@@ -588,9 +588,12 @@ export function hiddenLines(hidden: HiddenFix): string[] {
     const sideways = hidden.hover !== true && hidden.revealed !== true && !hidden.inPanel;
     // The subject names a carousel only when the clipping box is one (carousel); any other clipped row is "clipped" (FacePile, astro-docs-rc8 4).
     const subject = hidden.carousel === true ? "a carousel slide, marquee item or other clipped element" : "a clipped element";
+    // A collapsed box (an accordion or "show more" panel, height 0 or a max-height under overflow hidden) is hidden until it is opened.
     const demand = hidden.carousel === true
       ? "Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view)."
-      : "It never scrolls into view while clipped: do not render it, or render it when it is shown.";
+      : hidden.collapsed === true
+        ? "It is hidden until opened: render it when opened, or lazy-load it."
+        : "It never scrolls into view while clipped: do not render it, or render it when it is shown.";
     if (!sideways) {
       const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : "a tab panel, a hidden subtree or a closed details";
       // loading="lazy" is there and the browser still loads it: inside its distance of a viewport, or fetched by the component before it renders the img
@@ -610,13 +613,18 @@ export function hiddenLines(hidden: HiddenFix): string[] {
       );
     }
   } else if (hidden.action === "lazy") {
-    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
+    // The subject is a carousel slide only when the clipping box is one (carousel flag); any other clipped element is "the element".
+    const slide = hidden.carousel === true;
+    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : slide ? "a carousel slide or other clipped box" : "a clipped element";
     // A slide clipped sideways is "lazy" only where lazy defers it: below the vertical band, or past the horizontal band of a scroll container
     // (an element inside the band, or already loading="lazy", is "render-on-demand" instead; see hiddenFixCore).
     if (hidden.revealed === true && hidden.hover !== true && !hidden.inPanel) {
       lines.push(`   shown on interaction (${names(hidden.viewports)}): load it on demand (when the menu, dialog, tooltip or popover opens); not on load.`);
     } else if (hidden.hover !== true && hidden.revealed !== true && !hidden.inPanel) {
-      lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy" only if the slide is outside the vertical lazy band (lazy does not defer a slide clipped sideways inside it); otherwise render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`);
+      const fix = slide
+        ? `add loading="lazy" only if the slide is outside the vertical lazy band (lazy does not defer a slide clipped sideways inside it); otherwise render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`
+        : `add loading="lazy" only if the element is outside the vertical lazy band (lazy does not defer an element clipped sideways inside it); otherwise render it on demand (mount it when it is shown).`;
+      lines.push(`   ${what} (${names(hidden.viewports)}): ${fix}`);
     } else {
       lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy", or load it on demand (when the tab, details or hover opens).`);
     }

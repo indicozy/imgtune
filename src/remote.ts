@@ -1264,6 +1264,8 @@ export interface ObservedImage {
   bandHedged?: true;
   /** The clipping box is a carousel, marquee or slider (by its class names): only then does the advice name a carousel. */
   carousel?: true;
+  /** The clipping box is collapsed (zero height, or a max-height under overflow hidden): the element is hidden until it is opened. */
+  collapsed?: true;
   /**
    * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
    * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
@@ -1780,7 +1782,19 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           return false;
         }
       });
-      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean; inBand: boolean; bandHedged: boolean; carousel: boolean } | undefined => {
+      // A carousel, marquee or slider by its class names as whole tokens (a token is the class, or its prefix before a "-" or "_": "sticker"
+      // and "range-slider" are not), or by aria-roledescription, on the element or one of its three nearest ancestors.
+      const CAROUSEL_TOKEN = /^(carousel|marquee|slider|swiper|embla|slick|splide|ticker)([-_]|$)/i;
+      const carouselLike = (e: Element): boolean =>
+        e.getAttribute("aria-roledescription")?.trim().toLowerCase() === "carousel" ||
+        e.hasAttribute("data-carousel") ||
+        (e.getAttribute("class") ?? "").split(/\s+/).some((token) => CAROUSEL_TOKEN.test(token));
+      const carouselNear = (e: Element): boolean => {
+        let node: Element | null = e;
+        for (let depth = 0; node !== null && depth <= 3; depth++, node = node.parentElement) if (carouselLike(node)) return true;
+        return false;
+      };
+      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean; inBand: boolean; bandHedged: boolean; carousel: boolean; collapsed: boolean } | undefined => {
         let displayNone = false;
         let opacityZero = false;
         let inPanel = false;
@@ -1790,6 +1804,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         let clipX: { left: number; right: number } | undefined;
         let clipKind: "clip" | "scroll" | undefined;
         let clipCarousel: boolean | undefined;
+        let clipCollapsed: boolean | undefined;
         for (let el: Element | null = img; el !== null; el = el.parentElement) {
           const s = getComputedStyle(el);
           // content-visibility: hidden keeps the box (a closed <details> does) but skips the rendering: not shown either.
@@ -1812,10 +1827,13 @@ export async function readView(page: Page, light = false, withVideos = false, qu
             const box = el.getBoundingClientRect();
             if (rect.width > 0 && rect.height > 0 && (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom)) {
               clipped = true;
-              // The first (nearest) box that hides it decides its kind; the horizontal one (if it is the clip) sets the band's box.
-              const scrolls = /^(auto|scroll)$/.test(s.overflowX) || /^(auto|scroll)$/.test(s.overflowY);
+              // The first (nearest) box that hides it decides its kind, from the axis it hides the element on: a box with overflow-x hidden
+              // and overflow-y visible computes overflow-y to auto, which is not a scroll along the axis that clips (Fable review 1).
+              const sideways = rect.right <= box.left || rect.left >= box.right;
+              const scrolls = /^(auto|scroll)$/.test(sideways ? s.overflowX : s.overflowY);
               clipKind ??= scrolls ? "scroll" : "clip";
-              clipCarousel ??= /carousel|marquee|slider|swiper|embla|slick|splide|ticker/i.test(`${el.className} ${el.getAttribute("data-carousel") ?? ""}`);
+              clipCarousel ??= carouselNear(el);
+              clipCollapsed ??= box.height === 0 || (s.maxHeight !== "none" && /^(hidden|clip)$/.test(s.overflowY));
               if (clipX === undefined && (rect.right <= box.left || rect.left >= box.right)) clipX = { left: box.left, right: box.right };
             }
           }
@@ -1847,7 +1865,8 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         // so the advice is hedged. Set only for a clipped element (not one hidden some other way).
         const bandHedged = reason === "clipped" && clipKind === "clip";
         const carousel = reason === "clipped" && clipCarousel === true;
-        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction, inBand, bandHedged, carousel };
+        const collapsed = reason === "clipped" && clipCollapsed === true;
+        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction, inBand, bandHedged, carousel, collapsed };
       };
       // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
       const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
@@ -1948,6 +1967,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           ...(hidden?.inBand === true ? { inBand: true as const } : {}),
           ...(hidden?.bandHedged === true ? { bandHedged: true as const } : {}),
           ...(hidden?.carousel === true ? { carousel: true as const } : {}),
+          ...(hidden?.collapsed === true ? { collapsed: true as const } : {}),
           ...(hidden !== undefined ? { themeClasses: themeClassesOf(img) } : {}),
           layout: light ? undefined : layoutOf(img),
           ...(listGroup !== undefined ? { listGroup } : {}),
