@@ -96,6 +96,11 @@ function embeddedRasters(text: string): { format: string; bytes: number }[] {
   return out;
 }
 
+/** The embedded rasters of an SVG with their decoded bytes: the bitmap a favicon SVG wraps, re-encoded as its own file. */
+export function embeddedRasterData(text: string): { format: string; data: Buffer }[] {
+  return [...text.matchAll(EMBEDDED_RASTER)].map((m) => ({ format: (m[1] ?? "").toLowerCase(), data: Buffer.from((m[2] ?? "").replace(/\s+/g, ""), "base64") }));
+}
+
 /** The measurement of one SVG: its optimised length and both brotli sizes, and the render's fidelity when the saving is worth a look. */
 async function measureSvg(body: Buffer, text: string): Promise<{ before: { bytes: number; estimate: boolean }; after: { bytes: number; estimate: boolean }; quality: number; optimisedBytes: number; saved: number }> {
   const optimised = optimizeSvg(text);

@@ -2,6 +2,11 @@
 
 ## 0.4.0 (2026-11-16)
 
+- Favicons measure the icon the page links (validation 5, vuetify-docs 1 and 2, astrowind 3, primevue 2, astro-bloomfolio 2). The fixed
+  /favicon.ico is measured only when the page links no favicon. A linked icon under the bar is a row with no saving, so the after scan
+  shows the new file (it was missing, and a removed file reads as -100%). The ICO export writes the frame at the size the estimate
+  assumes (`magick ... -resize 32x32`, it wrote 48 px). An SVG that only wraps a bitmap is re-encoded as that bitmap, with no SVGO hint.
+
 - An SVG's saving follows what the server sends (validation 5, radix-website 2). A file sent uncompressed (no content-encoding) saves
   its raw bytes: the radix dropdown SVG is 54 KB raw and the optimised file 20 KB, so the finding now predicts 34.7 KB, not the 10.3 KB
   brotli figure that the after scan measured as 34.7 KB. A compressed response keeps the brotli basis. The brotli saving on top of

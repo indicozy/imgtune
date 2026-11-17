@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import sharp from "sharp";
 import { analyzer as compression, MIN_BYTES, SAMPLE_BYTES, TYPICAL_BROTLI_RATIO } from "../src/resources/compression.js";
-import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, icoExportStep, largestPngFrame } from "../src/resources/favicon.js";
+import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, icoExportStep, largestPngFrame, roleOf } from "../src/resources/favicon.js";
 import { analyzeResources, labelFinding, REFETCH_MAX_BYTES, runPhaseWith } from "../src/resources/phase.js";
 import { completeFontFaces, fontFaceRulesOf } from "../src/resources/capture.js";
 import { dedupeOncePerSite, distinctById, findingTier, resourceLinesOf, resourceTotalsLine, siteResourceTotalsLine } from "../src/resources/report.js";
@@ -286,19 +286,53 @@ describe("favicon analyzer", () => {
     const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/x-icon", body, bytes: body.length, resourceType: "other" })], contextOf());
     const first = finding?.fix[0] ?? "";
     expect(first).toContain("export the largest frame first (256x256, directory entry 0");
-    expect(first).toContain("magick 'favicon.ico[0]' favicon-frame.png");
-    // The export comes before the sharp step, which reads the exported PNG.
-    expect(first.indexOf("magick")).toBeLessThan(first.indexOf("sharp: resize 32"));
+    // The export writes the frame at 32 px, the size the estimate assumes (val5 vuetify-docs 1), and comes before the estimate.
+    expect(first).toContain("magick 'favicon.ico[0]' -resize 32x32 favicon-frame.png");
+    expect(first.indexOf("magick")).toBeLessThan(first.indexOf("estimate: sharp resize 32"));
   });
 
   it("names a directory entry, and quotes a file name with spaces, in the ICO export step", () => {
     const step = icoExportStep("https://site.example/My%20icon.ico", { index: 1, width: 48, height: 48 });
     expect(step).toContain("directory entry 1");
-    expect(step).toContain("magick 'My icon.ico[1]' favicon-frame.png");
+    expect(step).toContain("magick 'My icon.ico[1]' -resize 32x32 favicon-frame.png");
     expect(step).toContain("magick identify 'My icon.ico'");
   });
 
-  it("flags an apple-touch-icon over 30 KB against 180 px, and leaves a small icon alone", async () => {
+  it("measures the linked icon, and /favicon.ico only when no favicon link exists (val5 vuetify-docs 2, astrowind 3)", async () => {
+    const linked = `${page}favicon-frame.png`;
+    const ctxLinked = contextOf({ icons: [{ rel: "icon", href: linked, type: "image/png" }] });
+    expect(roleOf(ctxLinked, `${page}favicon.ico`)).toBeUndefined();
+    expect(roleOf(ctxLinked, linked)).toBe("favicon");
+    expect(roleOf(contextOf({ icons: [] }), `${page}favicon.ico`)).toBe("favicon");
+    expect(roleOf(contextOf({ icons: [{ rel: "apple-touch-icon", href: `${page}a.png` }] }), `${page}favicon.ico`)).toBe("favicon");
+  });
+
+  it("gives a linked favicon under the bar a row with no saving, so the new file is visible (val5 primevue 2)", async () => {
+    const body = await noisyPng(16, 5);
+    const url = `${page}favicon-32.png`;
+    const ctx = contextOf({ icons: [{ rel: "shortcut icon", href: url, type: "image/png", sizes: "32x32" }] });
+    const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/png", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(finding).toBeDefined();
+    expect(finding.savedBytes).toBe(0);
+    expect(finding.bytes).toBe(body.length);
+    expect(finding.fix).toEqual([]);
+  });
+
+  it("re-encodes an SVG that only wraps a bitmap as that bitmap, not an SVGO hint (val5 astro-bloomfolio 2)", async () => {
+    const png = await noisyPng(512);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512"><image width="512" height="512" href="data:image/png;base64,${png.toString("base64")}"/></svg>`;
+    const body = Buffer.from(svg.padEnd(12 * 1024, " "));
+    const url = `${page}favicon.svg`;
+    const ctx = contextOf({ icons: [{ rel: "icon", href: url, type: "image/svg+xml" }] });
+    const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/svg+xml", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(finding).toBeDefined();
+    expect(finding.details).toMatchObject({ wrapped: "png", px: 32 });
+    expect(finding.fix.join("\n")).not.toMatch(/npx svgo|serve it as an optimised SVG/);
+    expect(finding.fix[0]).toMatch(/replace the SVG with a 32x32 PNG/);
+    expect(finding.savedBytes).toBeGreaterThan(body.length * 0.5);
+  });
+
+  it("flags an apple-touch-icon over 30 KB against 180 px, and lists a small linked icon with no saving", async () => {
     const big = await noisyPng(1024);
     const small = await noisyPng(16, 5);
     const apple = `${page}apple.png`;
@@ -316,8 +350,10 @@ describe("favicon analyzer", () => {
       ],
       ctx,
     );
-    expect(findings).toHaveLength(1);
-    expect(findings[0].details).toMatchObject({ role: "apple-touch", px: 180 });
+    // The small linked icon is a row with no saving (the after scan shows the new file), the big one a saving.
+    expect(findings).toHaveLength(2);
+    expect(findings.find((f) => f.url === apple)?.details).toMatchObject({ role: "apple-touch", px: 180 });
+    expect(findings.find((f) => f.url === tiny)).toMatchObject({ savedBytes: 0, details: { small: true } });
   });
 });
 
