@@ -485,10 +485,15 @@ function mediaFor(used: LoadingView[], unused: LoadingView[]): string {
 function usedAt(as: string, href: string, view: LoadingView, pageUrl: string): boolean | undefined {
   const ctx = view.pageContext;
   if (as === "font") {
-    const face = ctx?.fontFaces.find((f) => f.url === href);
-    if (ctx === undefined || face === undefined) return undefined;
-    const family = face.family.replace(/["']/g, "").trim().toLowerCase();
-    return ctx.usedFonts.some((u) => u.family === family && weightHolds(face.weight, u.weight) && u.style.split(" ")[0] === face.style.split(" ")[0]);
+    // Every face mapped to the file: a face the browser loaded at this view uses the file there, whatever the rendered text
+    // shows (val5 excalidraw 1: the @font-face fetches the file at phone widths too). A used weight of any face counts.
+    const faces = ctx?.fontFaces.filter((f) => f.url === href) ?? [];
+    if (ctx === undefined || faces.length === 0) return undefined;
+    if (faces.some((face) => face.status === "loaded")) return true;
+    return faces.some((face) => {
+      const family = face.family.replace(/["']/g, "").trim().toLowerCase();
+      return ctx.usedFonts.some((u) => u.family === family && weightHolds(face.weight, u.weight) && u.style.split(" ")[0] === face.style.split(" ")[0]);
+    });
   }
   if (as === "image") {
     const painted = view.images.some(

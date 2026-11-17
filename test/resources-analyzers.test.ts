@@ -4,10 +4,10 @@ import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
 import sharp from "sharp";
 import { analyzer as compression, MIN_BYTES, SAMPLE_BYTES, TYPICAL_BROTLI_RATIO } from "../src/resources/compression.js";
-import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, icoExportStep, largestPngFrame } from "../src/resources/favicon.js";
+import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, icoExportStep, largestPngFrame, roleOf } from "../src/resources/favicon.js";
 import { analyzeResources, labelFinding, REFETCH_MAX_BYTES, runPhaseWith } from "../src/resources/phase.js";
 import { completeFontFaces, fontFaceRulesOf } from "../src/resources/capture.js";
-import { dedupeOncePerSite, findingTier, resourceLinesOf, resourceTotalsLine } from "../src/resources/report.js";
+import { dedupeOncePerSite, distinctById, findingTier, resourceLinesOf, resourceTotalsLine, siteResourceTotalsLine } from "../src/resources/report.js";
 import { ANALYZERS } from "../src/resources/index.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceRecord } from "../src/resources/types.js";
 import type { Viewport } from "../src/types.js";
@@ -286,19 +286,69 @@ describe("favicon analyzer", () => {
     const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/x-icon", body, bytes: body.length, resourceType: "other" })], contextOf());
     const first = finding?.fix[0] ?? "";
     expect(first).toContain("export the largest frame first (256x256, directory entry 0");
-    expect(first).toContain("magick 'favicon.ico[0]' favicon-frame.png");
-    // The export comes before the sharp step, which reads the exported PNG.
-    expect(first.indexOf("magick")).toBeLessThan(first.indexOf("sharp: resize 32"));
+    // The export writes the frame at 32 px, the size the estimate assumes (val5 vuetify-docs 1), and comes before the estimate.
+    expect(first).toContain("magick 'favicon.ico[0]' -resize 32x32 favicon-frame.png");
+    expect(first.indexOf("magick")).toBeLessThan(first.indexOf("estimate: sharp resize 32"));
   });
 
   it("names a directory entry, and quotes a file name with spaces, in the ICO export step", () => {
     const step = icoExportStep("https://site.example/My%20icon.ico", { index: 1, width: 48, height: 48 });
     expect(step).toContain("directory entry 1");
-    expect(step).toContain("magick 'My icon.ico[1]' favicon-frame.png");
+    expect(step).toContain("magick 'My icon.ico[1]' -resize 32x32 favicon-frame.png");
     expect(step).toContain("magick identify 'My icon.ico'");
   });
 
-  it("flags an apple-touch-icon over 30 KB against 180 px, and leaves a small icon alone", async () => {
+  it("measures the linked icon, and /favicon.ico only when no favicon link exists (val5 vuetify-docs 2, astrowind 3)", async () => {
+    const linked = `${page}favicon-frame.png`;
+    const ctxLinked = contextOf({ icons: [{ rel: "icon", href: linked, type: "image/png" }] });
+    expect(roleOf(ctxLinked, `${page}favicon.ico`)).toBeUndefined();
+    expect(roleOf(ctxLinked, linked)).toBe("favicon");
+    expect(roleOf(contextOf({ icons: [] }), `${page}favicon.ico`)).toBe("favicon");
+    expect(roleOf(contextOf({ icons: [{ rel: "apple-touch-icon", href: `${page}a.png` }] }), `${page}favicon.ico`)).toBe("favicon");
+    // A Safari mask-icon is an icon link, not a favicon: it is not measured, and it does not stop /favicon.ico being the fallback.
+    const mask = contextOf({ icons: [{ rel: "mask-icon", href: `${page}mask.svg` }] });
+    expect(roleOf(mask, `${page}mask.svg`)).toBeUndefined();
+    expect(roleOf(mask, `${page}favicon.ico`)).toBe("favicon");
+  });
+
+  it("gives a linked favicon under the bar a row with no saving, so the new file is visible (val5 primevue 2)", async () => {
+    const body = await noisyPng(16, 5);
+    const url = `${page}favicon-32.png`;
+    const ctx = contextOf({ icons: [{ rel: "shortcut icon", href: url, type: "image/png", sizes: "32x32" }] });
+    const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/png", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(finding).toBeDefined();
+    expect(finding.savedBytes).toBe(0);
+    expect(finding.bytes).toBe(body.length);
+    expect(finding.fix).toEqual([]);
+  });
+
+  it("does not treat a vector logo with a small embedded texture as a bitmap wrapper (val6 review 6)", async () => {
+    const texture = await noisyPng(32, 5);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500"><path d="M0 0h500v500H0z" fill="#336699"/><circle cx="250" cy="250" r="120" fill="#fff"/><image width="64" height="64" href="data:image/png;base64,${texture.toString("base64")}"/></svg>`;
+    const body = Buffer.from(svg.padEnd(12 * 1024, " "));
+    const url = `${page}logo.svg`;
+    const ctx = contextOf({ icons: [{ rel: "icon", href: url, type: "image/svg+xml" }] });
+    const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/svg+xml", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(finding).toBeDefined();
+    expect(finding.details?.wrapped).toBeUndefined();
+    expect(finding.fix.join("\n")).not.toMatch(/only wraps/);
+  });
+
+  it("re-encodes an SVG that only wraps a bitmap as that bitmap, not an SVGO hint (val5 astro-bloomfolio 2)", async () => {
+    const png = await noisyPng(512);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512"><image width="512" height="512" href="data:image/png;base64,${png.toString("base64")}"/></svg>`;
+    const body = Buffer.from(svg.padEnd(12 * 1024, " "));
+    const url = `${page}favicon.svg`;
+    const ctx = contextOf({ icons: [{ rel: "icon", href: url, type: "image/svg+xml" }] });
+    const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/svg+xml", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(finding).toBeDefined();
+    expect(finding.details).toMatchObject({ wrapped: "png", px: 32 });
+    expect(finding.fix.join("\n")).not.toMatch(/npx svgo|serve it as an optimised SVG/);
+    expect(finding.fix[0]).toMatch(/replace the SVG with a 32x32 PNG/);
+    expect(finding.savedBytes).toBeGreaterThan(body.length * 0.5);
+  });
+
+  it("flags an apple-touch-icon over 30 KB against 180 px, and lists a small linked icon with no saving", async () => {
     const big = await noisyPng(1024);
     const small = await noisyPng(16, 5);
     const apple = `${page}apple.png`;
@@ -316,8 +366,10 @@ describe("favicon analyzer", () => {
       ],
       ctx,
     );
-    expect(findings).toHaveLength(1);
-    expect(findings[0].details).toMatchObject({ role: "apple-touch", px: 180 });
+    // The small linked icon is a row with no saving (the after scan shows the new file), the big one a saving.
+    expect(findings).toHaveLength(2);
+    expect(findings.find((f) => f.url === apple)?.details).toMatchObject({ role: "apple-touch", px: 180 });
+    expect(findings.find((f) => f.url === tiny)).toMatchObject({ savedBytes: 0, details: { small: true } });
   });
 });
 
@@ -335,6 +387,19 @@ describe("resource phase", () => {
     const findings = await analyzeResources(views, page, { fetcher: noFetch, allowPrivate: false });
     expect(findings).toHaveLength(1);
     expect(findings[0].bytes).toBe(50_000);
+  });
+
+  it("fetches /favicon.ico when the page links only an apple-touch or mask icon, and never fetches a mask icon (val6 review 7)", async () => {
+    const png = await noisyPng(512);
+    const apple = `${page}apple-touch.png`;
+    const mask = `${page}mask.svg`;
+    const fetched: string[] = [];
+    const fetcher = { get: async (url: string) => { fetched.push(url); return url === `${page}favicon.ico` ? png : undefined; } } as unknown as Parameters<typeof analyzeResources>[2]["fetcher"];
+    const views = [{ viewport: desktop, resources: [], pageContext: { ...contextOf(), icons: [{ rel: "apple-touch-icon", href: apple }, { rel: "mask-icon", href: mask }] } }];
+    const findings = await analyzeResources(views, page, { fetcher, allowPrivate: false });
+    expect(fetched).toContain(`${page}favicon.ico`);
+    expect(fetched).not.toContain(mask);
+    expect(findings.some((f) => f.kind === "favicon" && f.url === `${page}favicon.ico`)).toBe(true);
   });
 
   it("fetches a declared icon the page did not load, and sniffs its type", async () => {
@@ -483,6 +548,21 @@ describe("resource report lines", () => {
     expect(resourceTotalsLine([{ ...finding, estimate: true }])).toMatch(/est\. in part/);
   });
 
+  it("counts a file several pages share once per view: the site total is the mean over the pages (val5 react-router 1)", () => {
+    // The same 49 KB finding on two pages is 49 KB per view, not 98. A page with no finding counts 0 in the mean, as an image page does.
+    expect(siteResourceTotalsLine([[finding], [finding]])).toMatch(/^resources: 1 finding\(s\), saves ~49 KB\/view,/);
+    expect(siteResourceTotalsLine([[finding], []])).toMatch(/^resources: 1 finding\(s\), saves ~24 KB\/view,/);
+    expect(siteResourceTotalsLine([[], []])).toBeUndefined();
+    // Single-page totals are unchanged.
+    expect(siteResourceTotalsLine([[finding]])).toBe(resourceTotalsLine([finding]));
+  });
+
+  it("lists a file several pages share once in the site totals and once in the rows (val5 radix-website 2)", () => {
+    const svg: ResourceFinding = { id: "svg:abc", kind: "svg", url: `${page}marketing/dropdown.svg`, bytes: 54_000, savedBytes: 34_000, estimate: false, title: "svg", fix: [] };
+    expect(siteResourceTotalsLine([[svg], [svg]])).toMatch(/^resources: 1 finding\(s\), saves ~33 KB\/view,/);
+    expect(distinctById([svg, { ...svg }, finding])).toHaveLength(2);
+  });
+
   it("renders one row and its first fix line per finding", () => {
     const lines = resourceLinesOf([finding], (text) => text);
     expect(lines[0]).toMatch(/^ {2}resources:/);
@@ -568,6 +648,16 @@ describe("third-party and lead findings", () => {
     const own = labelFinding(base({ url: "https://static.site.example/app.js" }), "https://www.site.example/");
     expect(own.title).toBe("a finding");
     expect(own.details?.thirdParty).toBeUndefined();
+  });
+
+  it("words a third-party minify line as a request to the vendor, and a first-party one as a change here (val5 react-dev 8)", () => {
+    const minify = (url: string) => base({ kind: "js", url, fix: ["enable minification for index.js", "expected: about 14 KB less transfer (estimate)"], details: { minify: true } });
+    const vendor = labelFinding(minify("https://786946de.sandpack-bundler-4bw.pages.dev/index.af0b290c.js"), "https://react.example/learn");
+    expect(vendor.title).toMatch(/^third-party \(ask the vendor\): /);
+    expect(vendor.fix[0]).toBe("ask the vendor to serve index.js minified (a third-party file: no change in this repo)");
+    expect(vendor.fix[1]).toBe("expected: about 14 KB less transfer (estimate)");
+    const own = labelFinding(minify("https://react.example/index.js"), "https://react.example/learn");
+    expect(own.fix[0]).toBe("enable minification for index.js");
   });
 
   it("labels a small saving of a weak kind as a lead, and leaves a real saving of that kind alone", () => {

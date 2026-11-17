@@ -144,7 +144,8 @@ describe("buildCheckReport", () => {
       fix: ["enable brotli for text/javascript"],
     };
     const withResources = buildCheckReport({ ...input, deep: [{ ...deep[0], resources: [saving] } as PageResult, deep[1], deep[2]] });
-    expect(withResources).toMatch(/^resources: 1 finding\(s\), saves ~49 KB\/view, not in the image totals$/m);
+    // Three deep pages, one with the saving: the site total is the mean over the pages (val5 react-router 1), 49 KB / 3 = 16 KB.
+    expect(withResources).toMatch(/^resources: 1 finding\(s\), saves ~16 KB\/view, not in the image totals$/m);
     expect(withResources).not.toContain("&#58;");
     expect(withResources).not.toContain("&#126;");
   });

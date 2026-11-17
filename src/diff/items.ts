@@ -128,6 +128,7 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
       page: ctx.page,
       bytesPerView: finding.bytes,
       saving: finding.savedBytes,
+      noClaim: finding.savedBytes <= 0,
       file: finding.locator?.file,
       line: finding.locator?.line,
       assetPath: assetPathOf(finding.url, result.url, ctx.repoFiles),

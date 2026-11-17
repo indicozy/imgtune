@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import * as wawoff2 from "wawoff2";
-import { analyzer, isAstroFontApi } from "../src/resources/font.js";
+import { analyzer, isAstroFontApi, usableFamily } from "../src/resources/font.js";
 import { countRanges, detectFormat, inRanges, intersectRanges, mergeCodes, parseSfnt, toSfnt } from "../src/resources/sfnt.js";
 import type { PageContext, ResourceRecord } from "../src/resources/types.js";
 
@@ -163,10 +163,15 @@ describe("font analyzer: findings", () => {
     expect(f.fix.join("\n")).toContain("U+0400-04FF");
   });
 
-  it("an already WOFF2 font with the same coverage as the page needs gets no finding", async () => {
+  it("an already WOFF2 font with the same coverage as the page needs is a row with no saving (val5 tldraw 5)", async () => {
     const body = fixture("synthetic-sans-regular.woff2");
     const out = await analyzer.analyze([record("https://page.example.test/a.woff2", body)], ctx({ text: "" }));
-    expect(out).toEqual([]);
+    // Every fetched font is recorded, so the after scan shows it; it saves nothing.
+    expect(out).toHaveLength(1);
+    expect(out[0].savedBytes).toBe(0);
+    expect(out[0].bytes).toBe(body.length);
+    // No rendered text to judge use from: the row says so, and does not say "used" (val6 review 8).
+    expect(out[0].title).toMatch(/not judged; no saving/);
   });
 
   it("an unused face (status unloaded, family not in the rendered text) is reported as wasted bytes", async () => {
@@ -342,10 +347,34 @@ describe("font analyzer: findings", () => {
     expect(out.every((f) => !f.fix.join("\n").includes("pyftsubset"))).toBe(true);
   });
 
-  it("a saving under 10% of the file is not reported", async () => {
+  it("a saving under 10% of the file is not reported as a saving, but the file is still a row (val5 tldraw 5)", async () => {
     // The WOFF2 of this font is already smaller than the file by well over 5%, so use the WOFF2 bytes: no saving.
     const out = await analyzer.analyze([record("https://page.example.test/x.woff2", fixture("synthetic-sans-regular.woff2"))], ctx({ text: "" }));
-    expect(out).toEqual([]);
+    expect(out.every((f) => f.savedBytes === 0)).toBe(true);
+  });
+
+  it("a file is used if any face mapped to it is used: a variable file serving several weights (val5 astro-paper 1)", async () => {
+    // One file for two faces: the 300 face is unused, the 400 face is rendered. The file is used, so it is no "not used" claim.
+    const body = fixture("synthetic-sans-regular.woff2");
+    const url = "https://page.example.test/fonts/variable.woff2";
+    const faces = [
+      { family: "Serif", weight: "300", style: "normal", status: "unloaded", url },
+      { family: "Serif", weight: "400", style: "normal", status: "unloaded", url },
+    ];
+    const used = [{ family: "Serif", weight: 400, style: "normal" }];
+    const out = await analyzer.analyze([record(url, body)], ctx({ text: "Hello world, this is the page text.", fontFaces: faces, usedFonts: used }));
+    expect(out.some((f) => f.id.endsWith("-unused"))).toBe(false);
+    // Without any used weight, the same file is one "not used" finding.
+    const unusedOut = await analyzer.analyze([record(url, body)], ctx({ text: "Hello world, this is the page text.", fontFaces: faces, usedFonts: [{ family: "Other", weight: 400, style: "normal" }] }));
+    expect(unusedOut.some((f) => f.id.endsWith("-unused"))).toBe(true);
+  });
+
+  it("a family name from a broken name table is not a family (val5 react-dev 5)", () => {
+    expect(usableFamily(".\u007f")).toBeUndefined();
+    expect(usableFamily("Inter\u0000")).toBeUndefined();
+    expect(usableFamily("...")).toBeUndefined();
+    expect(usableFamily("Inter")).toBe("Inter");
+    expect(usableFamily(undefined)).toBeUndefined();
   });
 
   it("never throws: garbage, missing bodies and an empty list give no findings", async () => {

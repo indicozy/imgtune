@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { looksUnminified, minifiedSize, minifyVerdict, minifyWorthReporting, MINIFY_MIN_BYTES, MINIFY_MIN_SAVING } from "../../src/js/minify.js";
+import { calibratedSavedShare, looksUnminified, MINIFY_FORMULA, MINIFY_MIN_BYTES, MINIFY_MIN_SAVING, MINIFY_SAVED_CAP, minifiedSize, minifyCacheKey, minifyVerdict, minifyWorthReporting } from "../../src/js/minify.js";
 
 describe("looksUnminified", () => {
   it("flags indented, multi-line code", () => {
@@ -119,6 +119,48 @@ describe("minify thresholds", () => {
   });
 });
 
+describe("calibrated saved share (val5 tldraw 1)", () => {
+  // Out of sample: the fit (m, cap) used held-out files only. The tldraw validation files (src-BNe2pY5Z.js strip 22.8% -> 43.2% saved;
+  // commenting-DJZpCvI9.js 29.1% -> 53.2%) are a check, not a fit target.
+  it("under-predicts the two out-of-sample tldraw files by about 30%, as the source comment says", () => {
+    // Out of sample (not a fit target): 43% and 53% measured on the compressed transfer. The estimate gives 30% and 38%.
+    expect(calibratedSavedShare(0.228, "js")).toBeLessThan(0.432);
+    expect(calibratedSavedShare(0.291, "js")).toBeLessThan(0.532);
+    expect(Math.abs(calibratedSavedShare(0.228, "js") - 0.432) / 0.432).toBeLessThan(0.35);
+  });
+
+  it("keeps the strip share for CSS: no multiplier is measured for it", () => {
+    expect(calibratedSavedShare(0.228, "css")).toBe(0.228);
+    expect(calibratedSavedShare(0.9, "css")).toBe(0.9);
+  });
+
+  it("is zero for no strip and capped at MINIFY_SAVED_CAP", () => {
+    expect(calibratedSavedShare(0, "js")).toBe(0);
+    expect(calibratedSavedShare(0.9, "js")).toBe(MINIFY_SAVED_CAP);
+  });
+
+  it("keeps the report gate on the raw strip share: a 19% strip is not reported even though it calibrates high", async () => {
+    // One unindented line with a block comment of about 18% of the file: looksUnminified (comments over 2%) and a raw strip
+    // share under MINIFY_MIN_SAVING, so no verdict, even though the calibrated share of 18% would be about 24%.
+    const body = Array.from({ length: 300 }, (_, i) => `const v${i}=compute(${i})+offset;`).join("");
+    const pad = "x".repeat(Math.round((body.length * 0.18) / 0.82));
+    const text = `${body}/*${pad}*/`;
+    const strip = (Buffer.byteLength(text) - (await minifiedSize(text, "js"))!) / Buffer.byteLength(text);
+    expect(strip).toBeGreaterThan(0.1);
+    expect(strip).toBeLessThan(MINIFY_MIN_SAVING);
+    expect(calibratedSavedShare(strip, "js")).toBeGreaterThan(MINIFY_MIN_SAVING);
+    expect(await minifyVerdict(text, "js")).toBeUndefined();
+  });
+
+  it("returns the calibrated saved share and a minified size that matches it", async () => {
+    const pretty = Array.from({ length: 300 }, (_, i) => `    const value${i} = compute(${i}) + offset; // step ${i}`).join("\n");
+    const verdict = await minifyVerdict(pretty, "js");
+    expect(verdict).toBeDefined();
+    expect(verdict!.savedShare).toBeCloseTo(calibratedSavedShare(verdict!.strippedShare, "js"), 10);
+    expect(verdict!.minifiedBytes).toBe(Math.round(verdict!.bytes * (1 - verdict!.savedShare)));
+  });
+});
+
 describe("looksUnminified: an already-minified bundle is not a minify finding (val4 react-dev 3)", () => {
   // A bundle as the build writes it: a few very long lines, almost no whitespace, and `//` in strings and code that the
   // comment pattern would read as a comment running to the end of the line.
@@ -135,5 +177,12 @@ describe("looksUnminified: an already-minified bundle is not a minify finding (v
   it("reads a source file (short lines, indented) as unminified", () => {
     const source = Array.from({ length: 200 }, (_, i) => `  const value${i} = compute(${i}); // step ${i}`).join("\n");
     expect(looksUnminified(source)).toBe(true);
+  });
+});
+
+describe("minify cache key carries the formula (val6 review 2)", () => {
+  it("names the formula, so a verdict from an older formula is not read back", () => {
+    expect(minifyCacheKey("js", "abc")).toBe(`js:minify:${MINIFY_FORMULA}:js:abc`);
+    expect(minifyCacheKey("js", "abc")).not.toBe("js:minify:js:abc");
   });
 });

@@ -21,8 +21,17 @@ const summary = (rows: ReturnType<typeof classifyFindings>) => rows.map((r) => [
 
 describe("classifyFindings with a base", () => {
   it("puts a finding that is only in the head in added, with its size as the delta", () => {
-    const rows = classifyFindings([], [item("/", "hero", 5000)], []);
-    expect(rows).toEqual([{ item: item("/", "hero", 5000), class: "added", delta: 5000 }]);
+    const rows = classifyFindings([], [item("/", "hero", 5000, 5000)], []);
+    expect(rows).toEqual([{ item: item("/", "hero", 5000, 5000), class: "added", delta: 5000 }]);
+  });
+
+  it("does not add a row that claims nothing at its full size, and it cannot grow (val6 review 8)", () => {
+    const noClaim = (bytes: number) => item("/", "font-tail", bytes, 0, { noClaim: true });
+    const rows = classifyFindings([], [noClaim(24744)], []);
+    expect(rows[0]).toMatchObject({ class: "untouched", delta: 0 });
+    const grown = classifyFindings([noClaim(10000)], [noClaim(24744)], []);
+    expect(grown[0]).toMatchObject({ delta: 0 });
+    expect(grown[0].class).not.toBe("grew");
   });
 
   it("puts a finding that grew in bytes in grew, with the growth as the delta", () => {

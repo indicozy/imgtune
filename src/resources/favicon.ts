@@ -7,6 +7,22 @@ import sharp from "sharp";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceRecord } from "./types.js";
 import { cachedValue, digestOf } from "./cache.js";
 import { shellWord } from "../text.js";
+import { embeddedRasterData } from "./svg.js";
+
+/** The elements that draw: an SVG with one of them is a drawing, even when it also embeds a bitmap (val6 review 6). */
+const DRAWING_ELEMENT = /<(path|rect|circle|ellipse|polygon|polyline|line|text|use)\b/i;
+
+/**
+ * The bitmap an SVG only wraps: exactly one embedded raster and no drawing element. A vector logo with a small embedded texture
+ * is a drawing, not a wrapper, so it is not re-encoded as its texture (val6 review 6).
+ */
+export function bitmapWrapperOf(text: string): { format: string; data: Buffer } | undefined {
+  const rasters = embeddedRasterData(text);
+  if (rasters.length !== 1) return undefined;
+  const images = (text.match(/<image\b/gi) ?? []).length;
+  if (images !== 1 || DRAWING_ELEMENT.test(text)) return undefined;
+  return rasters[0];
+}
 
 export const FAVICON_BYTES = 10 * 1024;
 export const APPLE_BYTES = 30 * 1024;
@@ -23,8 +39,12 @@ const kb = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
 /** The icon roles the page declares, by absolute URL: apple-touch for an apple-touch-icon link, else favicon. */
 export function roleOf(ctx: PageContext, url: string): "favicon" | "apple-touch" | undefined {
   const link = ctx.icons.find((icon) => icon.href === url);
-  if (link !== undefined) return /apple-touch/i.test(link.rel) ? "apple-touch" : "favicon";
-  if (/\/favicon\.ico$/i.test(new URL(url).pathname)) return "favicon";
+  // A mask-icon (Safari's pinned tab) is an icon link too, but not a favicon: it is not measured here.
+  if (link !== undefined) return /mask-icon/i.test(link.rel) ? undefined : /apple-touch/i.test(link.rel) ? "apple-touch" : "favicon";
+  // The fixed /favicon.ico is the browser's fallback: it is measured only when the page links no favicon (val5 vuetify-docs 2,
+  // astrowind 3, primevue 2). Once a favicon link exists, the linked file is the icon the page shows.
+  const linksFavicon = ctx.icons.some((icon) => !/apple-touch|mask-icon/i.test(icon.rel));
+  if (!linksFavicon && /\/favicon\.ico$/i.test(new URL(url).pathname)) return "favicon";
   return undefined;
 }
 
@@ -219,12 +239,13 @@ function iconNameOf(url: string): string {
  * The step that turns an ICO into a PNG the re-encode can read: the picked frame is exported first (sharp cannot read an ICO,
  * and imgtune writes no file). ImageMagick reads each frame of a file by its index, and `magick identify` lists them.
  */
-export function icoExportStep(url: string, picked: { index: number; width: number; height: number }): string {
+export function icoExportStep(url: string, picked: { index: number; width: number; height: number }, px = FAVICON_PX): string {
   const name = iconNameOf(url);
   const frame = shellWord(`${name}[${picked.index}]`);
+  // The export writes the frame at the size the estimate assumes: magick without a resize left a 48 px file (val5 vuetify-docs 1).
   return (
     `export the largest frame first (${picked.width}x${picked.height}, directory entry ${picked.index}, the frame imgtune reads): ` +
-    `magick ${frame} favicon-frame.png (ImageMagick; \`magick identify ${shellWord(name)}\` lists the frames)`
+    `magick ${frame} -resize ${px}x${px} favicon-frame.png (ImageMagick; \`magick identify ${shellWord(name)}\` lists the frames)`
   );
 }
 
@@ -269,36 +290,49 @@ export const analyzer: ResourceAnalyzer = {
         const role = roleOf(ctx, r.url);
         if (role === undefined) continue;
         const threshold = role === "apple-touch" ? APPLE_BYTES : FAVICON_BYTES;
-        if (r.bytes <= threshold) continue;
+        // A linked icon under the bar is still a row, with no saving: the after scan then shows the new file. A missing row reads
+        // as a removed file (val5 vuetify-docs 2, astrowind 3, primevue 2).
+        const small = r.bytes <= threshold;
         const px = role === "apple-touch" ? APPLE_PX : FAVICON_PX;
         const label = role === "apple-touch" ? "apple-touch-icon" : "favicon";
         const path = new URL(r.url).pathname;
         const isSvg = r.contentType === "image/svg+xml";
-        const decoded = isSvg ? undefined : decodableOf(r, r.body);
+        // An SVG that only wraps a bitmap is re-encoded as that bitmap: svgo cannot shrink the bitmap (val5 astro-bloomfolio 2).
+        const wrapped = isSvg ? bitmapWrapperOf(r.body.toString("utf8")) : undefined;
+        const decoded = wrapped !== undefined || isSvg ? undefined : decodableOf(r, r.body);
+        const frame: Frame | undefined = wrapped !== undefined ? { encoded: wrapped.data } : decoded?.frame;
         let measured: Reencode | undefined;
-        if (decoded !== undefined) {
+        if (frame !== undefined) {
           try {
-            measured = await reencode(decoded.frame, px);
+            measured = await reencode(frame, px);
           } catch {
             measured = undefined;
           }
         }
         const source = measured !== undefined && measured.sourceWidth > 0 ? `${measured.sourceWidth}x${measured.sourceHeight}` : "not measured";
-        const saved = measured === undefined ? 0 : Math.max(0, r.bytes - measured.bytes);
+        const saved = measured === undefined || small ? 0 : Math.max(0, r.bytes - measured.bytes);
         const fix: string[] = [];
-        if (isSvg) {
-          fix.push("serve it as an optimised SVG (svgo, default preset) or a 32 px PNG; an SVG icon scales at every size");
-        } else {
-          // An ICO is read through its frame, so the command has to start from that frame: sharp cannot read an ICO.
-          const toPng = decoded?.ico !== undefined ? `${icoExportStep(r.url, decoded.ico)}, then re-encode it` : "re-encode it";
+        if (!small && wrapped !== undefined) {
           fix.push(
             measured !== undefined
-              ? `replace with a ${px}x${px} PNG: ${toPng} (sharp: resize ${px}, fit cover, PNG compression 9): ${kb(measured.bytes)} (from ${kb(r.bytes)})`
+              ? `replace the SVG with a ${px}x${px} PNG (it only wraps an embedded ${wrapped.format} of ${source}; svgo cannot shrink the bitmap): ${kb(measured.bytes)} (from ${kb(r.bytes)})`
+              : `replace the SVG with a ${px}x${px} PNG (it only wraps an embedded ${wrapped.format}; not measured here)`,
+          );
+        } else if (!small && isSvg) {
+          fix.push("serve it as an optimised SVG (svgo, default preset) or a 32 px PNG; an SVG icon scales at every size");
+        } else if (!small) {
+          // An ICO is read through its frame, so the command has to start from that frame: sharp cannot read an ICO.
+          const toPng = decoded?.ico !== undefined ? icoExportStep(r.url, decoded.ico, px) : undefined;
+          fix.push(
+            measured !== undefined
+              ? toPng !== undefined
+                ? `replace with a ${px}x${px} PNG: ${toPng}: ${kb(measured.bytes)} (from ${kb(r.bytes)}, estimate: sharp resize ${px}, fit cover, PNG compression 9)`
+                : `replace with a ${px}x${px} PNG: re-encode it (sharp: resize ${px}, fit cover, PNG compression 9): ${kb(measured.bytes)} (from ${kb(r.bytes)})`
               : `replace with a ${px}x${px} PNG: not measured here (an ICO with no PNG frame and no 8, 24 or 32-bit BMP frame, or not an image)`,
           );
           if (role === "favicon") fix.push(`or an SVG favicon when the logo is vector: <link rel="icon" type="image/svg+xml" href="/icon.svg">`);
         }
-        fix.push(`point the <link rel="${role === "apple-touch" ? "apple-touch-icon" : "icon"}"> at the new file; it is fetched once per site, on a first visit`);
+        if (!small) fix.push(`point the <link rel="${role === "apple-touch" ? "apple-touch-icon" : "icon"}"> at the new file; it is fetched once per site, on a first visit`);
         findings.push({
           id: `favicon:${digestOf(r.url).slice(0, 16)}`,
           kind: "favicon",
@@ -307,9 +341,19 @@ export const analyzer: ResourceAnalyzer = {
           savedBytes: saved,
           estimate: false,
           // Fetched once per site: the bytes and the saving are per first visit, never per view (see resources/report.ts).
-          title: `${label} ${path}: ${source}${isSvg ? " SVG" : ""}, ${kb(r.bytes)} per first visit${measured !== undefined ? `; a ${px} px PNG is ${kb(measured.bytes)}` : ""}`,
+          title: small
+            ? `${label} ${path}: ${source}${isSvg ? " SVG" : ""}, ${kb(r.bytes)} per first visit, under ${kb(threshold)}: no saving`
+            : `${label} ${path}: ${source}${isSvg ? " SVG" : ""}, ${kb(r.bytes)} per first visit${measured !== undefined ? `; a ${px} px PNG is ${kb(measured.bytes)}` : ""}`,
           fix,
-          details: { role, source, px, bytes: r.bytes, rebuiltBytes: measured?.bytes ?? null },
+          details: {
+            role,
+            source,
+            px,
+            bytes: r.bytes,
+            rebuiltBytes: measured?.bytes ?? null,
+            ...(small ? { small: true } : {}),
+            ...(wrapped !== undefined ? { wrapped: wrapped.format } : {}),
+          },
         });
       }
       return findings;

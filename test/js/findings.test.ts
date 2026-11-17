@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEV_BUILD_NOTE, jsCssFindings, jsCssTextRows, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
 import type { ModuleUnused } from "../../src/js/attribute.js";
 import type { ResourceFinding, ResourceKind } from "../../src/resources/types.js";
-import { minifyVerdict } from "../../src/js/minify.js";
+import { calibratedSavedShare, minifyVerdict } from "../../src/js/minify.js";
 
 const SITE = "https://www.site.test";
 const APP = `${SITE}/_next/static/chunks/app.js`;
@@ -330,10 +330,41 @@ describe("duplicates, polyfills, minify and vendors", () => {
     expect(found?.fix[0]).toBe("enable minification for app.js");
     expect(found?.estimate).toBe(true);
     expect(found?.savedBytes).toBeGreaterThan(0);
-    // The title gives the share as whitespace and comments of the source, a floor (val3 tldraw 1): not "smaller minified".
-    expect(found?.title).toMatch(/whitespace and comments are \d+% of it \(a floor, estimate\)/);
-    expect(found?.title).not.toMatch(/smaller minified/);
-    expect(found?.fix[1]).toMatch(/a floor: the share applied to the bytes the unused line leaves/);
+    // The title gives the calibrated share (val5 tldraw 1: measured saved shares, not a strip-only floor).
+    expect(found?.title).toMatch(/a minifier would make it about \d+% smaller \(estimate, calibrated on measured minifier output\)/);
+    expect(found?.title).not.toMatch(/a floor/);
+    expect(found?.fix[1]).toMatch(/estimate: the calibrated share of the whole transfer; the unused line takes its share of the rest/);
+  });
+
+  it("the minify line takes the calibrated share of the whole transfer, and the unused line the rest (val5 tldraw 1)", async () => {
+    // tldraw src-BNe2pY5Z.js: 1,006,025 B transfer, 63% unused, strip 22.8%. Measured minify saving 434,390 B (43.2%).
+    const minify = { bytes: 4_381 * 1024, minifiedBytes: 0, strippedShare: 0.228, savedShare: calibratedSavedShare(0.228, "js") };
+    const found = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, minify, totalBytes: 1000, usedBytes: 370, transferBytes: 1_006_025 })])]);
+    const minifyRow = found.find((f) => f.id.includes(":minify:"));
+    const unusedRow = found.find((f) => f.kind === "js" && !f.id.includes(":minify:"));
+    // The estimate for strip 22.8% is 30% of the transfer (out of sample under-predicts tldraw's measured 43%, see minify.ts).
+    expect(minifyRow?.savedBytes ?? 0).toBeCloseTo(calibratedSavedShare(0.228, "js") * 1_006_025, 0);
+    // The unused line takes 63% of what the minifier leaves, so the two lines add up to at most the transfer.
+    expect(unusedRow?.savedBytes ?? 0).toBeCloseTo(0.63 * (1_006_025 - (minifyRow?.savedBytes ?? 0)), 0);
+    expect((minifyRow?.savedBytes ?? 0) + (unusedRow?.savedBytes ?? 0)).toBeLessThanOrEqual(1_006_025);
+  });
+
+  it("a dev-server page claims no minify saving, so its unused line keeps the whole transfer (val6 review 1)", async () => {
+    const minify = { bytes: 4_381 * 1024, minifiedBytes: 0, strippedShare: 0.228, savedShare: calibratedSavedShare(0.228, "js") };
+    const devPage = { ...page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, minify, totalBytes: 1000, usedBytes: 370, transferBytes: 1_000_000 })]), devServer: true };
+    const found = await findingsOf([devPage]);
+    expect(found.some((f) => f.id.includes(":minify:"))).toBe(false);
+    const unusedRow = found.find((f) => f.kind === "js" && !f.id.includes(":minify:"));
+    // 63% unused of the whole 1,000,000 B transfer: no minify share is taken off it first.
+    expect(unusedRow?.savedBytes ?? 0).toBeCloseTo(0.63 * 1_000_000, 0);
+  });
+
+  it("words a CSS minify line as the strip share, not as calibrated (val6 review 8)", async () => {
+    const css = Array.from({ length: 300 }, (_, i) => `  color: red; /* rule ${i} */`).join("\n");
+    const minify = await minifyVerdict(css, "css");
+    const found = (await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/site.css`, kind: "css", minify, totalBytes: css.length, usedBytes: css.length, transferBytes: 40000 })])])).find((f) => f.id.includes(":minify:"));
+    expect(found?.title).toMatch(/comments and whitespace are \d+% of it \(estimate: the strip share, CSS is not calibrated\)/);
+    expect(found?.title).not.toMatch(/calibrated on measured/);
   });
 
   it("does not report a small unminified file", async () => {

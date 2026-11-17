@@ -97,6 +97,9 @@ export async function readResourceBody(record: ResourceRecord, response: Respons
   }
   const length = Number(response.headers()["content-length"]);
   record.bytes = encoded > 0 ? encoded : Number.isFinite(length) && length >= 0 ? length : 0;
+  // A response with no Content-Encoding whose wire size is not known (0, or negative for a cached response) is "unknown", not raw:
+  // an SVG saved on the conservative brotli basis then, not on the raw one (val6 review 8).
+  if (record.contentEncoding === undefined && encoded <= 0) record.contentEncoding = "unknown";
   // The wire size: the encoded body when the response is encoded; an unencoded one's body is its wire size.
   if (record.contentEncoding !== undefined && encoded > 0) record.transferBytes = encoded;
   else record.transferBytes = record.bytes;

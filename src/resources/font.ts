@@ -92,7 +92,10 @@ interface Inspected {
   /** Human label for titles: WOFF2, WOFF, TTF, OTF or EOT. */
   label: string;
   info: FontInfo;
+  /** The page's first face mapped to this file (its title and family). */
   face?: MatchedFace;
+  /** Every face mapped to this file: a variable file serves all the weights its faces declare (val5 astro-paper 1). */
+  faces: MatchedFace[];
   /** WOFF2 bytes of the whole font (the fetched bytes when it already is WOFF2). */
   woff2Bytes?: number;
   woff2Estimate?: boolean;
@@ -174,15 +177,17 @@ async function inspect(r: ResourceRecord, ctx: PageContext, codepoints: Set<numb
   ]);
   const iconic = countRanges(privateUse) > info.codepoints / 2;
 
-  const face = ctx.fontFaces.find((f) => f.url !== undefined && f.url === r.url);
+  const faces: MatchedFace[] = ctx.fontFaces
+    .filter((f) => f.url !== undefined && f.url === r.url)
+    .map((f) => ({ family: f.family, weight: f.weight, style: f.style, status: f.status, unicodeRange: f.unicodeRange }));
+  const face = faces[0];
   const item: Inspected = {
     record: r,
     format,
     label: formatLabel(format, body),
     info,
-    face: face
-      ? { family: face.family, weight: face.weight, style: face.style, status: face.status, unicodeRange: face.unicodeRange }
-      : undefined,
+    face,
+    faces,
     textCodepoints,
     iconic,
     // A slice: the site's own unicode-range narrows it, or (no face URL to tell) it is a partial script without basic
@@ -245,10 +250,24 @@ async function inspect(r: ResourceRecord, ctx: PageContext, codepoints: Set<numb
   return item;
 }
 
-/** Why a downloaded face is unused, or undefined when it may be used. Needs the face's URL match and page text. */
+/**
+ * Why a downloaded file is unused, or undefined when it may be used. A file is used if any face mapped to its URL is used (a
+ * loaded face, or rendered text that uses one of its weights and styles): one variable file serves every weight its faces declare
+ * (val5 astro-paper 1). Needs the faces' URL match and the page text.
+ */
 function unusedReason(item: Inspected, ctx: PageContext): string | undefined {
-  const face = item.face;
-  if (!face || item.iconic || ctx.usedFonts.length === 0 || ctx.text.length < MIN_TEXT_CHARS) return undefined;
+  if (item.faces.length === 0 || item.iconic || ctx.usedFonts.length === 0 || ctx.text.length < MIN_TEXT_CHARS) return undefined;
+  let first: string | undefined;
+  for (const face of item.faces) {
+    const reason = faceUnusedReason(face, item.info, ctx);
+    if (reason === undefined) return undefined;
+    first ??= reason;
+  }
+  return first;
+}
+
+/** Why one face is unused on this page, or undefined when rendered text (or the browser's load) uses it. */
+function faceUnusedReason(face: MatchedFace, info: FontInfo, ctx: PageContext): string | undefined {
   // "loaded" means the browser rendered some text with this face (also as a fallback), so it is used.
   if (face.status === "loaded") return undefined;
   const family = norm(face.family);
@@ -256,13 +275,22 @@ function unusedReason(item: Inspected, ctx: PageContext): string | undefined {
   if (sameFamily.length === 0) {
     return `face status ${printable(face.status, 20)}; no rendered text uses the family ${printable(face.family, 60)}`;
   }
-  const [lo, hi] = weightRange(face.weight, item.info);
+  const [lo, hi] = weightRange(face.weight, info);
   const styleOk = (faceStyle: string, usedStyle: string): boolean =>
     faceStyle.startsWith("normal") ? usedStyle.startsWith("normal") : !usedStyle.startsWith("normal");
   if (!sameFamily.some((u) => u.weight >= lo && u.weight <= hi && styleOk(face.style, u.style))) {
     return `face status ${printable(face.status, 20)}; no rendered text uses this weight and style (${printable(face.weight, 20)} ${printable(face.style, 20)})`;
   }
   return undefined;
+}
+
+/**
+ * A family name read from the font's name table, or undefined when it is not one: a name with a control byte, or with no letter or
+ * digit, is a broken name table (val5 react-dev 5: the family ".\x7F" came from a URL fragment). A CSS face's family is used first.
+ */
+export function usableFamily(name: string | undefined): string | undefined {
+  if (name === undefined || /[\u0000-\u001f\u007f]/.test(name)) return undefined;
+  return /[\p{L}\p{N}]/u.test(name) ? name : undefined;
 }
 
 function weightRange(weight: string, info: FontInfo): [number, number] {
@@ -351,15 +379,32 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
       continue;
     }
 
+    // A used file with no saving is still a row, with 0 saved: the after scan then shows every file the page loads (val5 tldraw 5,
+    // astro-paper 2). A row missing from a scan reads as a removed file.
+    // "used" only when the use was judged: a face, the page text and the rendered families are needed (see unusedReason).
+    const judged = item.faces.length > 0 && !item.iconic && ctx.usedFonts.length > 0 && ctx.text.length >= MIN_TEXT_CHARS;
+    const noSaving = (note: string): ResourceFinding => ({
+      ...common,
+      id,
+      savedBytes: 0,
+      estimate: false,
+      title: `font ${name}: ${label}, ${kb(bytes)}, ${judged ? "used" : "not judged"}; no saving${note}`,
+      fix: [],
+    });
     const candidates: { bytes: number; estimate: boolean; what: "woff2" | "subset" }[] = [];
     if (item.woff2Bytes !== undefined && format !== "woff2") {
       candidates.push({ bytes: item.woff2Bytes, estimate: item.woff2Estimate === true, what: "woff2" });
     }
     if (item.subset) candidates.push({ bytes: item.subset.bytes, estimate: item.subset.estimate, what: "subset" });
-    if (candidates.length === 0) continue;
+    if (candidates.length === 0) {
+      out.push(noSaving(""));
+      continue;
+    }
     const best = candidates.reduce((a, b) => (b.bytes < a.bytes ? b : a));
     const savedBytes = bytes - best.bytes;
-    if (savedBytes >= MIN_SAVING_BYTES && savedBytes >= bytes * MIN_SAVING_SHARE) {
+    if (!(savedBytes >= MIN_SAVING_BYTES && savedBytes >= bytes * MIN_SAVING_SHARE)) {
+      out.push(noSaving(` (${candidates.map((c) => `${c.what === "woff2" ? "WOFF2" : "subset"} ${kb(c.bytes)}`).join(", ")} is not a real saving)`));
+    } else {
       const parts: string[] = [];
       if (item.woff2Bytes !== undefined && format !== "woff2") {
         parts.push(`WOFF2 ${kb(item.woff2Bytes)}${item.woff2Estimate ? " (estimate)" : ""}`);
@@ -435,7 +480,7 @@ function familyFindings(items: Inspected[]): ResourceFinding[] {
   for (const item of items) {
     // Variable files and slices of one weight (unicode-range splits) are not a family of static weights.
     if (item.info.axes.length > 0 || item.sliced) continue;
-    const family = norm(item.face?.family ?? item.info.families[0] ?? "");
+    const family = norm(item.face?.family ?? usableFamily(item.info.families[0]) ?? "");
     if (!family) continue;
     groups.set(family, [...(groups.get(family) ?? []), item]);
   }

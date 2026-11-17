@@ -10,7 +10,7 @@ import { attributeUnused, type ModuleUnused } from "./attribute.js";
 import type { CoverageRead } from "./capture.js";
 import { coverageByFile } from "./coverage.js";
 import { DEV_SERVER_URL, type ChunkInput, type PageJsCss } from "./findings.js";
-import { minifyVerdict } from "./minify.js";
+import { minifyCacheKey, minifyVerdict } from "./minify.js";
 import { vendorOf } from "./vendors.js";
 
 /** One viewport's evidence: its coverage (js/capture.ts) and its resource records (for the transfer bytes). */
@@ -94,7 +94,7 @@ export async function pageJsCssInput(
           modules = attributed ?? [];
         }
       }
-      const minify = await budgeted(`js:minify:${kind}:${digestOf(text)}`, () => minifyVerdict(text, kind));
+      const minify = await budgeted(minifyCacheKey(kind, digestOf(text)), () => minifyVerdict(text, kind));
       chunks.push({
         url: file.url,
         kind,

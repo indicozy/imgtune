@@ -2,6 +2,62 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A response with no Content-Encoding whose wire size is unknown (zero or cached) is "unknown", so an SVG from it is saved on the brotli basis, not the raw one.
+
+- A font row with no saving says "not judged" when its use could not be judged, and "used" only when it was.
+
+- In a diff check, a resource row with no saving claims no bytes: a new one is not "added" at its full size, and it cannot grow.
+
+- A CSS minify line says it is the strip share (CSS is not calibrated). Only the JavaScript line says "calibrated".
+
+- A page that links only an apple-touch or mask icon still has /favicon.ico fetched and measured, as browsers fetch it. A mask icon is never fetched.
+
+- An SVG favicon is a bitmap wrapper only when it has one embedded image and no drawing element. A vector logo with a small texture is not re-encoded as the texture.
+
+- An SVG's render is checked when either basis (raw or brotli) passes the saving bar, so an uncompressed SVG with a large raw saving is no longer dropped silently.
+
+- The minify and SVG-measure caches are keyed by a formula version, so a verdict stored under an older formula is not read back.
+
+- A dev-server page no longer loses its unused-JavaScript saving to a minify share it never reports: the minify claim is made only when its line is emitted.
+
+- A Safari mask-icon is not a favicon (it is not measured), and an SVG favicon's saving that is sent compressed is labelled brotli.
+
+- Fonts (validation 5, tldraw 5, astro-paper 1 and 2, react-dev 5). Every fetched font file is a row:
+  a used file with no saving is listed with 0 saved (before it was left out, and a row missing from a scan reads as a removed file).
+  A file is used if any face mapped to its URL is used, so one variable file that serves several weights is not "not used" on
+  the strength of one weight. A face the browser loaded at a view uses the file there, so a preload is not moved to other viewports
+  for a file the stylesheet also fetches at them. A family name from a broken name table (a control byte, no letter or digit) is no
+  family.
+
+- A third-party file's minify line asks the vendor (validation 5, react-dev 8). Its title already said "third-party (ask the vendor)",
+  but the action was "enable minification for X", a change to this repo. It now reads "ask the vendor to serve X minified (a third-party
+  file: no change in this repo)". The file was checked: the Sandpack bundle is an unminified development build (comments and
+  indentation, 24% strip), so the finding stands.
+
+- Favicons measure the icon the page links (validation 5, vuetify-docs 1 and 2, astrowind 3, primevue 2, astro-bloomfolio 2). The fixed
+  /favicon.ico is measured only when the page links no favicon. A linked icon under the bar is a row with no saving, so the after scan
+  shows the new file (it was missing, and a removed file reads as -100%). The ICO export writes the frame at the size the estimate
+  assumes (`magick ... -resize 32x32`, it wrote 48 px). An SVG that only wraps a bitmap is re-encoded as that bitmap, with no SVGO hint.
+
+- An SVG's saving follows what the server sends (validation 5, radix-website 2). A file sent uncompressed (no content-encoding) saves
+  its raw bytes: the radix dropdown SVG is 54 KB raw and the optimised file 20 KB, so the finding now predicts 34.7 KB, not the 10.3 KB
+  brotli figure that the after scan measured as 34.7 KB. A compressed response keeps the brotli basis. The uncompressed file stays in
+  the compression group at its optimised size (raw after minus brotli after), so the SVG line and that compression share add up to
+  raw before minus brotli after, with no byte counted twice (val6 review 5).
+
+- Resource totals are site-wide on the image totals' basis (validation 5, react-router 1, radix-website 2). The site line was the
+  sum of every page's rows, so a file that each page loads was counted once per page ("saves ~6 KB/view" for a 3 KB chunk on two
+  pages). It is now the mean over the pages of each page's per-view total, a page with no finding counting 0, as the image
+  totals are the mean over pages. A favicon stays once per site, and each listed finding appears once.
+
+- Minify estimate calibrated on held-out files (validation 5, tldraw 1; re-fit val6 review 3). The saving was the share that comments
+  and whitespace take, about a fifth of what a minifier saved on the tldraw bundles. A JavaScript file's saved share is now
+  min(60%, 1.31 x strip share), fitted on 23 held-out files outside the validation apps that the report gate would report, on
+  brotli-compressed transfer (the basis it is applied to). Median error 12% per file, 80th percentile 40%. Out of sample, the two
+  tldraw files are under-predicted by about 30%, so a real app bundle can save more than the estimate. Read it as an estimate, roughly
+  +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
+  transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
+  strip share, so no new file is reported.
 - `scan --locate-only` finds the source of an image the dev build cannot name, by a search of the project text. Before, an Astro,
   Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the
   flagged images on the validation apps: vuetify-docs, astrowind, bakerydemo, tldraw). A flagged image with no file after the join is
