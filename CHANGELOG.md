@@ -109,8 +109,9 @@
   "never shown on load: remove it" advice (starlight-rc5 5, react-dev-rc5 7). The pair check is unchanged for breakpoint twins
   (`mobile-hidden`), which still get the responsive-twin advice.
 
-- A fix that makes an image wider adds bytes, and its prediction now says so. An undersized image (below 0.9 x its wanted width,
-  the largest file the page offers included) or a plain image whose proposed variant is wider than its file is booked as sharpness
+- A fix that makes an image wider adds bytes, and its prediction now says so. An undersized image (a larger candidate exists and the
+  browser picked one below 0.9 x its need), a below-need image (the largest file the page offers is below 0.9 x the wanted width),
+  or a plain image whose proposed variant is wider than its file is booked as sharpness
   growth, not as a saving. The growth of a file that was not measured wider is an estimate (marked "est."). Before, an undersized
   plain image was booked as a saving on the viewports that were not undersized (starlight-rc5: +0.9 KB predicted, +21.4 KB measured),
   and a below-need srcset image was booked as a saving (astro-bloomfolio-rc5: +0.6 to +1.4 KB predicted, 5 to 13 KB added).

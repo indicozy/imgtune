@@ -146,7 +146,11 @@ describe("a below-need srcset (the largest file served is below the wanted width
     const page = await analyse(image, PHONE, served, LARGE);
     const [report] = page.perViewport["iphone-15"].images;
     expect(report.kind).toBe("srcset");
+    // Undersized keeps its batch-2 meaning: no larger candidate exists here (the served file is the largest), so the flag is off.
+    expect(report.undersized).toBeUndefined();
+    // Below need is its own signal (belowNeed): the growth is predicted from it, to the wanted 168 px (within the 3x cap).
     expect(report.sharpnessGrowth).toBeGreaterThan(0);
+    expect(report.sharpnessGrowthApprox).toBe(true);
     expect(report.sharpnessGrowth).toBeCloseTo(upscaledBytesOf(report.bytes, 96, 168) - report.bytes, -1);
     expect(report.exactSaved).toBe(0);
     expect(report.estSaved).toBe(0);

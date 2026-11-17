@@ -3375,8 +3375,8 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   const candidates = servedCandidatesOf(img, ctx.pageUrl);
   if (candidates.length > 0) {
     const largest = Math.max(...candidates.map((c) => c.width));
-    // The candidate is chosen at the need capped at the largest file; the undersized test is the wanted width, uncapped: a file
-    // below 0.9 x wanted is undersized even when it is the largest the page offers (below need, react-dev-rc5 2).
+    // The undersized flag keeps its meaning (a larger candidate exists and the browser picked one below 0.9 x its need: isUndersized).
+    // The largest file below the wanted width is a separate signal, belowNeed, and its growth is predicted from it (Fable review 4).
     const wanted = Math.ceil(img.renderedWidth * dpr);
     const need = neededWidth(img.renderedWidth, dpr, largest);
     const right = rightCandidate(candidates, need);
@@ -3384,7 +3384,7 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     instance.needed = need;
     const belowNeed = belowNeedOf(largest, wanted);
     if (belowNeed !== undefined) instance.belowNeed = belowNeed;
-    const undersized = served.width < UNDERSIZED_RATIO * wanted;
+    const undersized = isUndersized(served.width, need, largest);
     if (undersized) instance.undersized = true;
     let rightBuffer: Buffer | undefined;
     let measuredGrowth = false;
@@ -3399,9 +3399,9 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     if (rightBuffer) {
       const rightPixels = right.url === img.currentSrc ? served : await measure("decode: pixel size", () => pixelSize(rightBuffer as Buffer));
       const rightBytes = rightBuffer.length;
-      // The bytes an undersized file adds: the wider candidate's own bytes when it is a real, wider file. The below-need case
-      // (the largest file is the served one) has no wider file to measure, so the growth is an upscale estimate (approx).
-      if (undersized && right.width > served.width) {
+      // The bytes a fix adds to a too-small file: the wider candidate's own bytes when it is a real, wider file. A below-need file (belowNeed)
+      // is the largest the page offers, so there is no wider file to measure and the growth is an upscale estimate (approx).
+      if ((undersized || belowNeed !== undefined) && right.width > served.width) {
         instance.growth = Math.max(0, rightBytes - response.bytes);
         measuredGrowth = true;
       }
@@ -3416,7 +3416,7 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
         };
       }
     }
-    if (undersized && !measuredGrowth) {
+    if (!measuredGrowth && (belowNeed !== undefined || undersized)) {
       instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, belowNeed !== undefined ? wanted : need) - response.bytes);
       instance.growthApprox = true;
     }
@@ -3657,7 +3657,8 @@ function sweepMark(member: Instance): { sweep: "skipped-small" } | undefined {
  * reported apart, and is never subtracted from another image's saving.
  */
 export function applyQuality(inst: Instance): void {
-  if (inst.undersized) {
+  // A below-need file is replaced by a larger one, so its own quality saving is not realised (as an undersized file's is not).
+  if (inst.undersized || inst.belowNeed !== undefined) {
     inst.exact = 0;
     inst.est = 0;
     inst.estAggressive = 0;
@@ -3693,6 +3694,8 @@ export interface ImageReport {
   sharpnessGrowth: number;
   /** "approx": the sharpness growth is an upscale estimate (the wider file was not measured). Absent for a measured growth. */
   sharpnessGrowthApprox?: true;
+  /** The served file is undersized: a larger candidate exists and the browser picked one below 0.9 x its need (see isUndersized). */
+  undersized?: true;
   group: string;
   quality?: QualityInfo;
   qualityNA: boolean;
@@ -4000,6 +4003,7 @@ function toReport(inst: Instance): ImageReport {
     ...(inst.estimate !== undefined ? { estimate: inst.estimate } : {}),
     sharpnessGrowth: inst.growth,
     ...(inst.growthApprox === true && inst.growth > 0 ? { sharpnessGrowthApprox: true as const } : {}),
+    ...(inst.undersized === true ? { undersized: true as const } : {}),
     group: inst.group,
     quality: quality ? { ...quality } : undefined,
     qualityNA: inst.kind !== "skipped" && inst.qualityRatio === undefined,
