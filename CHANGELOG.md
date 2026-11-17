@@ -2,6 +2,32 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A clipped element that loading="lazy" does not defer is "render on demand", not "lazy" (mantine-docs-rc8 1 and 2, primevue-rc8 1,
+  astro-docs-rc8 4). A slide or marquee logo in a transform track inside an overflow:hidden box (not a scroll container) saved 0 bytes with
+  loading="lazy". The scan now records the box that clips the element; an element already loading="lazy" that still loaded is render on demand
+  too. Lazy stays for what lazy defers: below the vertical band, or past the horizontal band of a scroll container. The text names a carousel
+  only when the clipping box is one. A video gets its own render-on-demand line. Scan JSON from before this change keeps its actions.
+
+- The page's loaded-but-not-shown total is the sum of its items' bytes (mantine-docs-rc5 1). A file is downloaded once per viewport, so the
+  bytes are attributed per viewport to the first item that hides the file there; a repeated item says "the same file as <id>".
+
+- A CSS finding of an inline <style> block carries its own key (<page>#inline-style-<n>) and the title says "inline <style> n", not the
+  page's last path segment (primevue-rc8 2). An external stylesheet keeps its URL.
+
+- The Astro densities advice names the width attribute as the base when it differs from the rendered CSS size: densities are relative to
+  width (astro-docs-rc8 1). Set width to the rendered size, then densities={[1, 2, 3]}.
+
+- A URL that already carries the proposed width and format is applied: no resize is listed or counted (radix-website-rc8 1).
+
+- The SVG compression row names the optimised file it counts, and its expected line is computed from that size (radix-website-rc8 2). The
+  two SVG rows still add up: 34,673 (the svg line) + 14,961 (the optimised file's brotli) = 54,407 - 4,773.
+
+- The resize line names dpr only when the URL has a dpr parameter (mantine-docs-rc8 3).
+
+- A font with no file name in its URL (a third-party kit) is named by its @font-face family, not "font font" (tldraw-rc8 1).
+
+- The summary.md resource line carries its saving with the basis and the estimate label: "saves 3 KB/view (est.)" (react-router-rc8 1).
+
 - Every favicon fix names the command that writes its file, from the source as the page serves it: a PNG, JPEG or WebP is a pinned
   `npx sharp-cli@6.1.0` resize; an ICO is exported by magick at its own size (PNG32) and resized by sharp-cli; an SVG that wraps a bitmap
   is extracted by a node one-liner and resized; a vector SVG names svgo (with its measured size) and a 32 px PNG. The estimate runs the same
