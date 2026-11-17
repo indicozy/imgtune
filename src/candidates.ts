@@ -323,3 +323,14 @@ export function allSrcsetOf(img: { srcset: string; sources?: PictureSource[] }):
 export function sizeCheckSrcsetOf(img: { srcset: string; sources?: PictureSource[] }): string {
   return [img.srcset, ...(img.sources ?? []).filter((s) => (s.media ?? "").trim() === "").map((s) => s.srcset)].filter((t) => t.trim() !== "").join(", ");
 }
+
+/**
+ * How a URL takes a width on request: a named adapter (Cloudinary, imgix, Unsplash and the like) or a width/format parameter in the URL
+ * ("params"), or Cloudinary's path syntax ("cloudinary"). Undefined for a plain file on a host, which can only be re-made, not re-requested.
+ */
+export function urlParamsOf(loader: string, src: string): "cloudinary" | "params" | undefined {
+  if (loader === "cloudinary") return "cloudinary";
+  const named = loader !== "" && loader !== "plain-img" && loader !== "generic" && loader !== "unknown" && !loader.startsWith("cdn:");
+  if (named) return "params";
+  return /[?&](w|width|h|fm|format|auto|f|q)=/.test(src) ? "params" : undefined;
+}

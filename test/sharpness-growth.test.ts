@@ -423,3 +423,81 @@ describe("the baseline on bakerydemo's two files: growth is the covering candida
     expect(deskReport.sharpnessGrowth).toBe(0);
   }, 120_000);
 });
+
+// Review decision (bakerydemo / starlight / bloomfolio): a below-need estimate is COUNTED when the hint proposes a concrete larger file
+// (the source is larger than the file served, or the source is unknown and the URL takes a width on request); it is hint-only, and the
+// hint says the source is the limit, when the source is the limit (no larger file exists).
+describe("a below-need estimate is counted when a larger file is proposed, and only then (review decision)", () => {
+  const VIEWS6: Viewport[] = [
+    { name: "iphone-se", width: 375, height: 667, dpr: 2, mobile: true },
+    { name: "iphone-15", width: 390, height: 844, dpr: 3, mobile: true },
+    { name: "pixel-7", width: 412, height: 915, dpr: 2.625, mobile: true },
+    { name: "iphone-15-pro-max", width: 430, height: 932, dpr: 3, mobile: true },
+    { name: "desktop", width: 1440, height: 900, dpr: 2, mobile: false },
+    { name: "desktop-1280", width: 1280, height: 800, dpr: 1, mobile: false },
+  ];
+  // The rendered width is 360 css px, so the wanted width is 720 at DPR 2 and 1080 at DPR 3; the served file is 600 px.
+  const run = (src: string, sourcePx: number | undefined, adds: number) => {
+    const instances = VIEWS6.map(
+      (v) =>
+        ({
+          viewport: v,
+          element: 0,
+          img: { index: 0, currentSrc: src, renderedWidth: 360, renderedHeight: 200, srcset: `${src} 600w`, classes: "hero", nextImage: false, inFirstViewport: false, locator: { selector: "img", owners: [] } },
+          url: src,
+          bytes: 30_000,
+          pixelWidth: 600,
+          renderedWidth: 360,
+          needed: Math.ceil(360 * v.dpr),
+          kind: "srcset",
+          exact: 0,
+          est: 0,
+          estAggressive: 0,
+          growth: 0,
+          belowNeedAdds: adds,
+          ...(sourcePx === undefined ? {} : { sourcePx }),
+          group: "hero",
+          loader: "generic",
+          qualityParam: "none",
+          format: "jpeg",
+        }) as unknown as Instance,
+    );
+    const observations = VIEWS6.map((v) => ({ viewport: v, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    const [record] = buildImageRecords({
+      pageUrl: `${ORIGIN}/`,
+      observations: observations as never[],
+      instances,
+      refName: "iphone-se",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    });
+    return record;
+  };
+
+  it("counts the estimate, labelled est., when the source is larger than the file served (astro-bloomfolio: 1,200 px source, 600 px served)", () => {
+    const record = run(`${ORIGIN}/bloomfolio/hero.jpg`, 1200, 9000);
+    expect(record.fix.bytes.addedForSharpness).toBeCloseTo(9000, 5);
+    expect(record.fix.sharpnessApprox).toBe(true);
+    expect(record.fix.belowNeedAdds).toBeUndefined();
+  });
+
+  it("does not count it when the source is the limit (bakerydemo: the source is no larger than the file served)", () => {
+    const record = run(`${ORIGIN}/media/images/card.fill-645x480.avif`, 600, 9000);
+    expect(record.fix.bytes.addedForSharpness).toBe(0);
+    expect(record.fix.belowNeedAdds).toBe(9000);
+    expect(record.fix.sharpnessApprox).toBeUndefined();
+  });
+
+  it("counts it when the source is unknown and the URL takes a width on request (a width parameter on a named host)", () => {
+    const record = run(`https://images.unsplash.com/photo-1?w=600&q=80`, undefined, 9000);
+    expect(record.fix.bytes.addedForSharpness).toBeCloseTo(9000, 5);
+    expect(record.fix.sharpnessApprox).toBe(true);
+  });
+
+  it("does not count it when the source is unknown and the URL cannot take a width (a static rendition, re-made at the template)", () => {
+    const record = run(`${ORIGIN}/media/images/card.fill-645x480.avif`, undefined, 9000);
+    expect(record.fix.bytes.addedForSharpness).toBe(0);
+    expect(record.fix.belowNeedAdds).toBe(9000);
+  });
+});

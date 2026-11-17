@@ -14,7 +14,7 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, urlParamsOf, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
@@ -769,6 +769,19 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     // srcset line prints), not the variant of its own need; a srcset image's growth is measured or estimated per viewport (remote.ts).
     // The plain members' growth is written back here, so the per-image rows of the report carry the same bytes as the record (they sum
     // to the viewport's figure). A plain image's growth is always an upscale estimate; a srcset image's is measured unless marked approx.
+    // A below-need estimate is counted when the hint proposes a concrete larger file: the source is larger than the file served, or the
+    // source is unknown and the URL takes a width on request. A source that is the limit (no larger file exists) is hint-only (bakerydemo).
+    const resizableUrl = urlParamsOf(locator.loader, member.img.currentSrc) !== undefined;
+    for (const m of members) {
+      const adds = m.belowNeedAdds ?? 0;
+      if (adds <= 0 || m.growth > 0) continue;
+      const countable = m.sourcePx !== undefined ? m.sourcePx > m.pixelWidth : resizableUrl;
+      if (countable) {
+        m.growth = adds;
+        m.growthApprox = true;
+        m.belowNeedAdds = undefined;
+      }
+    }
     if (plainNoSrcset) {
       const variantWidths = srcsetWidthsOf(members.map((m) => m.needed), member.sourcePx);
       for (const m of members) {

@@ -1,6 +1,7 @@
 // `imgtune hints <scan.json>`: a compact batch of the per-image fix records of one scanned page, for an AI agent to work
 // through. Sorted by the bytes a fix saves; each hint is a few short lines so ten of them fit in a small context.
 
+import { urlParamsOf } from "./candidates.js";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { hasFix, OWNER_PLACEHOLDERS, type HiddenAction, type HiddenFix, type ImageRecord } from "./images.js";
@@ -766,12 +767,6 @@ export function renderHint(hint: Hint, rank: number): string[] {
  * Whether the image's own URL already resizes or converts on request: Cloudinary, or a named adapter (imgix, Unsplash and the like,
  * whose loader is not a plain or unknown host), or a width or format parameter in the URL. Undefined for a plain file on a host.
  */
-export function urlParamsOf(loader: string, src: string): "cloudinary" | "params" | undefined {
-  if (loader === "cloudinary") return "cloudinary";
-  const named = loader !== "" && loader !== "plain-img" && loader !== "generic" && loader !== "unknown" && !loader.startsWith("cdn:");
-  if (named) return "params";
-  return /[?&](w|width|h|fm|format|auto|f|q)=/.test(src) ? "params" : undefined;
-}
 
 /**
  * How an agent makes the new files a hint asks for (variant widths, a new format): the framework prop that builds them where the
@@ -1871,3 +1866,5 @@ function pathOf(url: string): string {
     return url;
   }
 }
+
+export { urlParamsOf } from "./candidates.js";

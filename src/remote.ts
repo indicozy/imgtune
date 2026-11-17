@@ -3470,9 +3470,12 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
         instance.growthApprox = true;
       }
     } else if (belowNeed !== undefined) {
-      // Below need with no wider real candidate: a larger variant would add about this many bytes. The fix is a new file the page does not
-      // serve, so the figure is the hint's estimate and is not counted in the growth (Fable/bakerydemo-rc6 1: counting it gave 12x too many).
-      instance.belowNeedAdds = Math.max(0, upscaledBytesOf(response.bytes, served.width, wanted) - response.bytes);
+      // Below need with no wider real candidate: a larger variant would add about this many bytes (an estimate). Whether it is counted
+      // depends on the source (images.ts): the source's width caps the estimate, and when the source is the limit it is zero.
+      const sourceWidth = origWidthOf(img.currentSrc, ctx.pageUrl);
+      if (sourceWidth !== undefined) instance.sourcePx = sourceWidth;
+      const adds = upscaledBytesOf(response.bytes, served.width, wanted, sourceWidth) - response.bytes;
+      if (adds > 0) instance.belowNeedAdds = adds;
     }
     return instance;
   }
