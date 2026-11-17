@@ -288,6 +288,9 @@
   (astro-docs 2). A quality saving needs a scored quality target: an image whose group has none keeps only its sizes saving, and its
   note says so (react-dev 4).
 
+- A duplicate image (its file is another element's) takes the shared file's served pixels and the undersize check of its own need, so
+  an undersized avatar shared by two elements is flagged (astro-docs 3).
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

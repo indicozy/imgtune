@@ -3999,6 +3999,21 @@ function referenceViewportName(viewports: Viewport[]): string {
   return viewports.find((v) => v.name === "iphone-15")?.name ?? viewports.find((v) => v.mobile)?.name ?? viewports[0].name;
 }
 
+/**
+ * A duplicate (an element whose file another element on the page already has) adds no bytes, so it is not measured again. But its
+ * size check is the same file against its own need: it takes the served pixels of the file it shares, and is undersized by the same
+ * rule (val4 astro-docs 3: an 84 px avatar shared by two elements was never flagged).
+ */
+export function markDuplicateSizes(instances: Instance[]): void {
+  for (const dup of instances) {
+    if (dup.skipped !== "duplicate" || dup.duplicateOf === undefined) continue;
+    const rep = instances.find((i) => i.viewport.name === dup.viewport.name && i.element === dup.duplicateOf);
+    if (rep === undefined || rep.pixelWidth <= 0 || dup.needed <= 0) continue;
+    dup.pixelWidth = rep.pixelWidth;
+    dup.undersized = rep.pixelWidth < UNDERSIZED_RATIO * dup.needed;
+  }
+}
+
 /** Turns the observations of one page into the report. Fetches and local encodes happen here. */
 export async function analysePage(
   ctx: AnalysisContext,
@@ -4040,6 +4055,7 @@ export async function analysePage(
       }
     }
   }
+  markDuplicateSizes(instances);
   const refWidth = new Map<number, number>();
   for (const inst of instances) {
     if (inst.viewport.name === refName && inst.renderedWidth >= 1) refWidth.set(inst.element, inst.renderedWidth);
