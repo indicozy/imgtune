@@ -1256,8 +1256,11 @@ export interface ObservedImage {
   revealed?: true;
   /** The element's box is inside the vertical lazy band at the snapshot (see LAZY_BAND_PX): loading="lazy" loads it at once there. */
   inBand?: true;
-  /** The band was measured against an overflow:hidden box, where the deferral is unverified: the hint hedges its advice. */
+  /** The element is clipped by an overflow:hidden box that is not a scroll container (a transform or marquee track, or any clipping row):
+   * the deferral is unverified, so the hint hedges its advice. */
   bandHedged?: true;
+  /** The clipping box is a carousel, marquee or slider (by its class names): only then does the advice name a carousel. */
+  carousel?: true;
   /**
    * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
    * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
@@ -1772,11 +1775,16 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           return false;
         }
       });
-      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean; inBand: boolean; bandHedged: boolean } | undefined => {
+      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean; inBand: boolean; bandHedged: boolean; carousel: boolean } | undefined => {
         let displayNone = false;
         let opacityZero = false;
         let inPanel = false;
         let clipped = false;
+        // The nearest box that clips the element sideways (its horizontal extent, and whether it is a scroll container or an
+        // overflow hidden/clip box: a transform or marquee track is not), and whether any clipping box is an overflow hidden one.
+        let clipX: { left: number; right: number } | undefined;
+        let clipKind: "clip" | "scroll" | undefined;
+        let clipCarousel: boolean | undefined;
         for (let el: Element | null = img; el !== null; el = el.parentElement) {
           const s = getComputedStyle(el);
           // content-visibility: hidden keeps the box (a closed <details> does) but skips the rendering: not shown either.
@@ -1797,7 +1805,14 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           const clips = /^(hidden|clip|auto|scroll)$/.test(s.overflowX) || /^(hidden|clip|auto|scroll)$/.test(s.overflowY);
           if (!root && el !== img && clips) {
             const box = el.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0 && (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom)) clipped = true;
+            if (rect.width > 0 && rect.height > 0 && (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom)) {
+              clipped = true;
+              // The first (nearest) box that hides it decides its kind; the horizontal one (if it is the clip) sets the band's box.
+              const scrolls = /^(auto|scroll)$/.test(s.overflowX) || /^(auto|scroll)$/.test(s.overflowY);
+              clipKind ??= scrolls ? "scroll" : "clip";
+              clipCarousel ??= /carousel|marquee|slider|swiper|embla|slick|splide|ticker/i.test(`${el.className} ${el.getAttribute("data-carousel") ?? ""}`);
+              if (clipX === undefined && (rect.right <= box.left || rect.left >= box.right)) clipX = { left: box.left, right: box.right };
+            }
           }
         }
         const own = getComputedStyle(img);
@@ -1817,25 +1832,17 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         // A [data-state] wrapper counts only when its state is a closed one (an open accordion or tab keeps its content shown).
         const revealedByInteraction = img.closest('dialog, [role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state="closed"], [data-state="hidden"], [data-state="inactive"], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
         // The lazy band is measured on both axes (Chrome 121+ applies it to horizontal scroll containers too). Vertically it is the
-        // viewport's; horizontally it is the nearest box that clips or scrolls the element (its own overflow box), or the viewport.
-        // An element within the band on both axes is loaded at once by loading="lazy", so lazy defers nothing there (rc5).
-        let box: { left: number; right: number } = { left: 0, right: window.innerWidth };
-        let boxKind: "scroll" | "clip" | undefined;
-        for (let el: Element | null = img.parentElement; el !== null && el !== document.documentElement && el !== document.body; el = el.parentElement) {
-          const ox = getComputedStyle(el).overflowX;
-          if (/^(auto|scroll|hidden|clip)$/.test(ox)) {
-            const b = el.getBoundingClientRect();
-            box = { left: b.left, right: b.right };
-            boxKind = ox === "auto" || ox === "scroll" ? "scroll" : "clip";
-            break;
-          }
-        }
+        // viewport's; horizontally it is the box that clips the element sideways (a scroll container), or the viewport. An element
+        // within the band on both axes is loaded at once by loading="lazy", so lazy defers nothing there (rc5).
+        const box = clipX ?? { left: 0, right: window.innerWidth };
         const dy = Math.max(0, rect.top - window.innerHeight, -rect.bottom);
         const dx = Math.max(0, box.left - rect.right, rect.left - box.right);
         const inBand = dy <= lazyBand && dx <= lazyBand;
-        // A clip box (overflow hidden) with a transform-moved track is not verified to be deferred the same way: the hint hedges it.
-        const bandHedged = boxKind === "clip";
-        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction, inBand, bandHedged };
+        // Clipped by an overflow hidden box that is not a scroll container (a transform or marquee track): lazy does not defer it in practice,
+        // so the advice is hedged. Set only for a clipped element (not one hidden some other way).
+        const bandHedged = reason === "clipped" && clipKind === "clip";
+        const carousel = reason === "clipped" && clipCarousel === true;
+        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction, inBand, bandHedged, carousel };
       };
       // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
       const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
@@ -1934,6 +1941,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           // Read at the snapshot (the position the page loads at), not after the scroll pass that centres each candidate.
           ...(hidden?.inBand === true ? { inBand: true as const } : {}),
           ...(hidden?.bandHedged === true ? { bandHedged: true as const } : {}),
+          ...(hidden?.carousel === true ? { carousel: true as const } : {}),
           ...(hidden !== undefined ? { themeClasses: themeClassesOf(img) } : {}),
           layout: light ? undefined : layoutOf(img),
           ...(listGroup !== undefined ? { listGroup } : {}),

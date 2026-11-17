@@ -191,12 +191,15 @@ describe("buildImageRecords and the hints of a hidden image", () => {
       { viewport: { name: "desktop", width: 1280 }, bytes: 90_000, inPanel: false, hover: false, lazy: true },
     ];
     const fix = hiddenFixCore(entries, 2);
-    expect(fix?.action).toBe("lazy");
+    // Already loading="lazy" and still loaded: render on demand, never lazy again (rc8: mantine-docs 1, primevue 1).
+    expect(fix?.action).toBe("render-on-demand");
     expect(fix?.alreadyLazy).toBe(true);
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
     // A slide clipped sideways: lazy does not defer it inside the vertical band, so the fix is to render the slides on demand (val3 item 3).
-    expect(text).toMatch(/already loading="lazy" and still loaded: a slide clipped sideways/);
-    expect(text).toMatch(/Render the off-screen slides on demand/);
+    expect(text).toMatch(/already loading="lazy" and still loaded: a clipped element sideways/);
+    // No carousel flag on the clipping box: the text does not name a carousel (astro-docs-rc8 4).
+    expect(text).toMatch(/never scrolls into view while clipped/);
+    expect(text).not.toMatch(/carousel/);
     expect(text).not.toMatch(/add loading="lazy"/);
     const plain = hiddenFixCore(entries.map((e) => ({ ...e, lazy: false })), 2);
     expect(plain?.alreadyLazy).toBeUndefined();
@@ -400,7 +403,8 @@ describe("hiddenLines: a lazy hint says what lazy can and cannot defer (val3 ite
       { viewport: { name: "desktop", width: 1280 }, bytes: 20_000, hidden: "display" as const, inPanel: true, hover: false, lazy: true },
     ];
     const fix = hiddenFixCore(entries, 2);
-    expect(fix?.action).toBe("lazy");
+    // Already loading="lazy" and still loaded: render on activation, and the Radix note stays (rc8: lazy would not reach its fetch).
+    expect(fix?.action).toBe("render-on-demand");
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
     expect(text).toMatch(/Radix Avatar's new Image\(\)/);
     expect(text).not.toMatch(/add loading="lazy"/);
@@ -532,5 +536,86 @@ describe("the render-on-demand wording when the band is measured against an over
     const fix = hiddenFixCore([entry("phone"), entry("desk")], 2);
     expect(fix?.bandHedged).toBeUndefined();
     expect(hiddenLines(fix!).join("\n")).toContain("Do not add loading=\"lazy\".");
+  });
+});
+
+// rc8 1 (mantine-docs 1 and 2, primevue 1, vuetify-docs): a slide or marquee logo in a transform track inside an overflow:hidden box (not a
+// scroll container) is loaded by lazy and not shown, and lazy does not defer it: the action is render-on-demand, from the before scan, whatever
+// its distance. An element already loading="lazy" that still loaded is render-on-demand too. Lazy stays for what lazy defers.
+describe("hiddenFixCore: a clipped track in an overflow:hidden box is render-on-demand (rc8 1)", () => {
+  const clipEntry = (name: string, width: number, over: { inBand?: boolean; lazy?: boolean; bandHedged?: boolean } = {}) => ({
+    viewport: { name, width },
+    bytes: 20_000,
+    hidden: "clipped" as const,
+    inPanel: false,
+    hover: false,
+    lazy: over.lazy ?? false,
+    inBand: over.inBand ?? false,
+    bandHedged: over.bandHedged ?? true,
+  });
+
+  it("is render-on-demand for a slide in a clip box far past the band (the case lazy measured 0 on)", () => {
+    const fix = hiddenFixCore([clipEntry("phone", 390), clipEntry("desk", 1280)], 2);
+    expect(fix?.action).toBe("render-on-demand");
+    expect(fix?.bandHedged).toBe(true);
+  });
+
+  it("is render-on-demand for an element already loading=lazy that still loaded, in a scroll container too", () => {
+    expect(hiddenFixCore([clipEntry("phone", 390, { lazy: true, bandHedged: false }), clipEntry("desk", 1280, { lazy: true, bandHedged: false })], 2)?.action).toBe("render-on-demand");
+    const scroll = { ...clipEntry("phone", 390, { lazy: true, bandHedged: false }) };
+    expect(hiddenFixCore([scroll], 1)?.action).toBe("render-on-demand");
+  });
+
+  it("keeps lazy for a clipped element below the band in a real scroll container (lazy defers it there)", () => {
+    const scroll = (name: string, width: number) => ({ ...clipEntry(name, width, { bandHedged: false }), inBand: false });
+    expect(hiddenFixCore([scroll("phone", 390), scroll("desk", 1280)], 2)?.action).toBe("lazy");
+  });
+
+  it("gives the clip-box slide a text with no lazy line, and the hedge; the lazy text keeps its own advice", () => {
+    const fix = hiddenFixCore([clipEntry("phone", 390), clipEntry("desk", 1280)], 2);
+    const text = hiddenLines(fix!).join("\n");
+    expect(text).toContain('where loading="lazy" may not defer it; rendering it on demand does.');
+    expect(text).not.toMatch(/add loading="lazy"/);
+    const lazy = hiddenLines(hiddenFixCore([{ ...clipEntry("phone", 390, { bandHedged: false }), inBand: false }], 1)!).join("\n");
+    expect(lazy).toContain('add loading="lazy" only if the slide is outside the vertical lazy band');
+    expect(lazy).not.toContain("already loading");
+  });
+
+  it("reads the already-lazy clip-box slide as render-on-demand in the summary cases", () => {
+    const fix = hiddenFixCore([clipEntry("phone", 390, { lazy: true, bandHedged: false })], 1);
+    expect(fix?.action).toBe("render-on-demand");
+    expect(hiddenLines(fix!).join("\n")).toContain("already loading=\"lazy\" and still loaded");
+  });
+});
+
+// astro-docs-rc8 4: a clipped row (FacePile avatars in a flex column with overflow: hidden) is "clipped", not a carousel. The carousel is
+// named only when the clipping box is one (the scan's carousel flag).
+describe("render-on-demand text names a carousel only for a carousel box (astro-docs-rc8 4)", () => {
+  const clipEntry = (carousel: boolean) => ({
+    viewport: { name: "mobile", width: 390 },
+    bytes: 1_000,
+    hidden: "clipped" as const,
+    inPanel: false,
+    hover: false,
+    lazy: false,
+    inBand: false,
+    bandHedged: true,
+    ...(carousel ? { carousel: true } : {}),
+  });
+
+  it("does not name a carousel for a plain clipped row", () => {
+    const fix = hiddenFixCore([clipEntry(false)], 1);
+    expect(fix?.action).toBe("render-on-demand");
+    expect(fix?.carousel).toBeUndefined();
+    const text = hiddenLines(fix!).join("\n");
+    expect(text).not.toMatch(/carousel|marquee/);
+    expect(text).toContain("a clipped element");
+    expect(text).toContain("never scrolls into view while clipped");
+  });
+
+  it("names the carousel when the clipping box is one", () => {
+    const fix = hiddenFixCore([clipEntry(true)], 1);
+    expect(fix?.carousel).toBe(true);
+    expect(hiddenLines(fix!).join("\n")).toContain("Render the off-screen slides on demand (the carousel's lazy option");
   });
 });

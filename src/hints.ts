@@ -577,29 +577,40 @@ export function hiddenLines(hidden: HiddenFix): string[] {
       `   responsive twin, shown on load at ${names(hidden.shownIn)}: serve one file per viewport. Replace the two elements with <picture><source media="${twinMediaOf(hidden)}" srcset="<the file shown there>"><img …></picture>, or delete the hidden copy if the design does not need it.`,
     );
   } else if (hidden.action === "render-on-demand") {
-    // Clipped inside the vertical lazy band: loading="lazy" loads it at once, so the only fix is to render it on demand. No lazy line.
-    // Inside the band on both axes, lazy loads the element at once. A box that clips with overflow:hidden is not verified to defer the same
-    // way (a transform-moved track), so that case is hedged and not categorical (Fable review 6).
-    lines.push(
-      hidden.bandHedged === true
-        ? `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the lazy band, in a box that clips with overflow: hidden, where loading="lazy" may not defer it; rendering it on demand does. Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`
-        : `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the lazy band, where loading="lazy" loads it at once. Render it on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add loading="lazy".`,
-    );
-  } else if (hidden.action === "lazy") {
-    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
-    // A carousel slide clipped sideways stays inside the vertical lazy band, which loading="lazy" does not defer (Chrome defers by
-    // distance on the vertical axis only). Its fix is to render the off-screen slides on demand.
-    // A slide clipped sideways stays a carousel slide: an open accordion or tab around it does not make it revealed (see revealed).
+    // loading="lazy" does not defer this element: it is rendered on demand, and no lazy line is given. Three cases: a clipped element in an
+    // overflow:hidden box that is not a scroll container (hedged: a transform or marquee track), a clipped element inside the vertical lazy band
+    // (loaded at once), and an element already loading="lazy" that still loaded (its distance, or a component that fetches it first).
     const sideways = hidden.hover !== true && hidden.revealed !== true && !hidden.inPanel;
-    if (hidden.alreadyLazy === true && sideways) {
-      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded: a slide clipped sideways sits in the vertical lazy band, which lazy does not defer. Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add lazy again.`);
-    } else if (hidden.alreadyLazy === true) {
+    // The subject names a carousel only when the clipping box is one (carousel); any other clipped row is "clipped" (FacePile, astro-docs-rc8 4).
+    const subject = hidden.carousel === true ? "a carousel slide, marquee item or other clipped element" : "a clipped element";
+    const demand = hidden.carousel === true
+      ? "Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view)."
+      : "It never scrolls into view while clipped: do not render it, or render it when it is shown.";
+    if (!sideways) {
+      const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : "a tab panel, a hidden subtree or a closed details";
       // loading="lazy" is there and the browser still loads it: inside its distance of a viewport, or fetched by the component before it renders the img
       // (Radix Avatar's new Image() preloads src, which no attribute on the rendered img can defer).
-      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded (within the browser's lazy-load distance, or a component that fetches the file before it renders the img, such as Radix Avatar's new Image(), which lazy on the rendered element cannot reach). Render it on activation (when the tab, details or hover opens); do not add lazy again.`);
-    } else if (hidden.revealed === true && hidden.hover !== true && !hidden.inPanel) {
+      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded (within the browser's lazy-load distance, or a component that fetches the file before it renders the img, such as Radix Avatar's new Image(), which lazy on the rendered element cannot reach). Render it on activation (when the tab, details, menu or hover opens); do not add lazy again.`);
+    } else if (hidden.bandHedged === true) {
+      lines.push(
+        `   ${subject} (${names(hidden.viewports)}): clipped by an overflow: hidden box that is not a scroll container, where loading="lazy" may not defer it; rendering it on demand does. ${demand}`,
+      );
+    } else if (hidden.alreadyLazy === true) {
+      lines.push(
+        `   ${subject} (${names(hidden.viewports)}): already loading="lazy" and still loaded: a clipped element sideways sits in the vertical lazy band, which lazy does not defer. ${demand} Do not add lazy again.`,
+      );
+    } else {
+      lines.push(
+        `   ${subject} (${names(hidden.viewports)}): inside the lazy band, where loading="lazy" loads it at once. Render it on demand. ${demand} Do not add loading="lazy".`,
+      );
+    }
+  } else if (hidden.action === "lazy") {
+    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
+    // A slide clipped sideways is "lazy" only where lazy defers it: below the vertical band, or past the horizontal band of a scroll container
+    // (an element inside the band, or already loading="lazy", is "render-on-demand" instead; see hiddenFixCore).
+    if (hidden.revealed === true && hidden.hover !== true && !hidden.inPanel) {
       lines.push(`   shown on interaction (${names(hidden.viewports)}): load it on demand (when the menu, dialog, tooltip or popover opens); not on load.`);
-    } else if (sideways) {
+    } else if (hidden.hover !== true && hidden.revealed !== true && !hidden.inPanel) {
       lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy" only if the slide is outside the vertical lazy band (lazy does not defer a slide clipped sideways inside it); otherwise render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`);
     } else {
       lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy", or load it on demand (when the tab, details or hover opens).`);
@@ -641,6 +652,11 @@ export function videoHiddenLines(hidden: HiddenFix): string[] {
     const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
     lines.push(
       `   ${what} (${names(hidden.viewports)}): preload="none", no autoplay until it is shown (an IntersectionObserver, or the tab, details or hover opens), and the poster only.`,
+    );
+  } else if (hidden.action === "render-on-demand") {
+    // A video lazy does not defer (inside the band, in a clip box, or already loading="lazy") is mounted when it is shown, like an image.
+    lines.push(
+      `   ${hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box"} (${names(hidden.viewports)}): loading="lazy" does not defer it here; render the <video> on demand (mount it when the slide scrolls into view or the tab opens), with preload="none" and no autoplay until it is shown, and the poster only.`,
     );
   } else {
     lines.push(`   never shown on load at any of ${hidden.of} viewport(s): remove it, or load it on demand (when the modal, menu or hover opens).`);

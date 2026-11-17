@@ -263,8 +263,13 @@ export interface HiddenFix {
   inPanel: boolean;
   /** The element is shown by a :hover rule (a hover swap) at a hidden viewport. */
   hover?: true;
-  /** The render-on-demand case is measured against an overflow:hidden box (see HiddenEntry.bandHedged): the advice is hedged. */
+  /**
+   * Every hidden viewport clips the element with an overflow:hidden box that is not a scroll container (a transform or marquee track,
+   * see HiddenEntry.bandHedged): the render-on-demand advice is hedged (lazy is not verified to defer it there).
+   */
   bandHedged?: true;
+  /** The clipping box is a carousel or marquee (by its class names): the advice may name one. */
+  carousel?: true;
   /** The element is shown after an interaction (a tooltip, menu, dialog, popover or a closed-state wrapper a component opens). */
   revealed?: true;
   /** A hidden viewport was not re-read (past REVEAL_CAP), so the reason is the snapshot's and unverified. */
@@ -279,8 +284,11 @@ export interface HiddenFix {
   shownIn: string[];
   /**
    * The fix, by case: `responsive` (shown on load at some viewports and hidden at others: a responsive twin, serve one file per
-   * viewport), `lazy` (a carousel slide, a tab copy or a closed details, or a hover swap: loading="lazy", or load on demand),
-   * `never-shown-on-load` (no viewport shows it on load: remove it, or load it on demand when the menu, modal or hover opens).
+   * viewport), `render-on-demand` (a clipped element that loading="lazy" does not defer: inside the vertical band, in an overflow:hidden
+   * box that is not a scroll container, or already loading="lazy" and still loaded: render it on demand, never add lazy), `lazy` (a
+   * clipped element lazy does defer, below the band or past the horizontal band of a scroll container; a tab copy or a closed details;
+   * or a hover swap: loading="lazy", or load on demand), `never-shown-on-load` (no viewport shows it on load: remove it, or load it on
+   * demand when the menu, modal or hover opens).
    */
   action: HiddenAction;
   /** The bytes per view the element downloads while it is not shown on load: the hidden viewports' bytes over all the viewports. */
@@ -308,6 +316,7 @@ export interface HiddenEntry {
   inBand?: boolean;
   /** The band was measured against an overflow:hidden box: the deferral is unverified, so the advice is hedged. */
   bandHedged?: boolean;
+  carousel?: boolean;
 }
 
 /** The hidden fix of an element from its entries (one per viewport it was measured at), or undefined when it is shown on load everywhere. */
@@ -322,22 +331,30 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   const shownIn = entries.filter((e) => e.hidden === undefined).map((e) => e.viewport.name);
   const alreadyLazy = hidden.some((e) => e.lazy === true);
   const onlyClipped = reasons.every((r) => r === "clipped");
-  // A clipped element inside the vertical lazy band is loaded by loading="lazy" at once: lazy does not defer it there, so the fix is to
-  // render it on demand, never lazy (rc5: a carousel slide or marquee item, mantine-docs 2, primevue 1, svelte-dev 4, react-dev 10).
-  const inLazyBand = hidden.length > 0 && hidden.every((e) => e.inBand === true) && onlyClipped && !inPanel && !hover && !revealed;
-  const bandHedged = inLazyBand && hidden.some((e) => e.bandHedged === true);
+  const lazyGroup = reasons.includes("clipped") || inPanel || hover || revealed;
+  // Every hidden viewport clips the element with an overflow:hidden box that is not a scroll container (a transform or marquee track):
+  // loading="lazy" does not defer it in practice, so it is rendered on demand (rc8: mantine-docs 1 and 2, primevue 1, vuetify-docs).
+  const clipBoxed = hidden.every((e) => e.bandHedged === true);
+  // A clipped element inside the vertical lazy band (on both axes, against its scroll container) is loaded by loading="lazy" at once.
+  const inLazyBand = hidden.every((e) => e.inBand === true);
+  const sideways = onlyClipped && !inPanel && !hover && !revealed;
+  // An element already loading="lazy" that still loaded is within the browser's lazy distance: its fix is to render it, not add lazy again.
+  const renderOnDemand = lazyGroup && (alreadyLazy || (sideways && (clipBoxed || inLazyBand)));
   // A responsive twin: shown on load somewhere, and hidden by a rule that is not a carousel's clipping.
   const action: HiddenAction =
     shownIn.length > 0 && !onlyClipped
       ? "responsive"
-      : inLazyBand
+      : renderOnDemand
         ? "render-on-demand"
-        : reasons.includes("clipped") || inPanel || hover || revealed
+        : lazyGroup
           ? "lazy"
           : "never-shown-on-load";
+  const bandHedged = action === "render-on-demand" && sideways && clipBoxed;
+  const carousel = hidden.some((e) => e.carousel === true);
   return {
     reasons,
     ...(bandHedged ? { bandHedged: true as const } : {}),
+    ...(carousel ? { carousel: true as const } : {}),
     inPanel,
     ...(hover ? { hover: true as const } : {}),
     ...(revealed ? { revealed: true as const } : {}),
@@ -369,6 +386,7 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
       unstable: m.img.unstable === "unknown",
       inBand: m.img.inBand === true,
       bandHedged: m.img.bandHedged === true,
+      carousel: m.img.carousel === true,
     })),
     viewportCount,
   );
