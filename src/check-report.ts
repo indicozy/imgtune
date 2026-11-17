@@ -67,6 +67,8 @@ interface PageTotals {
   exactPct: number;
   exactEstPct: number;
   sharpnessKB: number;
+  /** The sharpness figure includes an upscale estimate: printed with "est.". */
+  sharpnessApprox?: boolean;
 }
 
 const kb = (value: number): string => value.toFixed(1);
@@ -83,6 +85,7 @@ function totalsOf(page: NonNullable<PageResult["page"]>): PageTotals {
     exactPct: page.exactPct,
     exactEstPct: page.exactEstPct,
     sharpnessKB: page.sharpnessKB,
+    sharpnessApprox: page.sharpnessApprox === true,
   };
 }
 
@@ -127,6 +130,8 @@ export interface FixGroup {
   qualityKBPerPage: number;
   /** Sharpness bytes the fix adds per view (separate: never netted). */
   sharpnessKBPerPage: number;
+  /** Some of the group's sharpness bytes are an upscale estimate. */
+  sharpnessApprox?: boolean;
 }
 
 /**
@@ -195,6 +200,7 @@ export function fixGroupsOf(deep: PageResult[], qualities?: number[]): FixGroup[
       resizeKBPerPage: perPage(resize),
       qualityKBPerPage: perPage(saved - sizes - resize),
       sharpnessKBPerPage: perPage(sharp),
+      sharpnessApprox: group.hints.some((h) => h.sharpnessApprox === true),
     });
   }
   return out.sort((a, b) => b.savedKBSum - a.savedKBSum || a.key.localeCompare(b.key));
@@ -224,7 +230,7 @@ function fixLines(fix: FixGroup, rank: number): string[] {
   return [
     `${rank}. ${where}`,
     `   ${sizes}; ${quality}${fix.format ? `; format -> ${mdText(fix.format)}` : ""}`,
-    `   ${saving}; sharpness +${kb(fix.sharpnessKBPerPage)} KB (separate)`,
+    `   ${saving}; sharpness +${kb(fix.sharpnessKBPerPage)} KB${fix.sharpnessApprox === true ? " est." : ""} (separate)`,
     `   ${where2}: ${fix.pages.slice(0, 3).map((u) => mdCode(pathOf(u))).join(", ")}${fix.pages.length > 3 ? ` and ${fix.pages.length - 3} more` : ""}`,
   ];
 }
@@ -290,7 +296,7 @@ export function buildCheckReport(input: CheckReportInput): string {
       `- Deep (${deepOk.length} page(s), viewports ${input.options.deepViewports.map(mdText).join(", ")}): mean image ${kb(numbers.meanImageBytes / 1024)} KB/view.`,
       `  - exact: ${kb(exact)} KB/view (${pct(numbers.exactPct)})`,
       `  - exact + est.: ${APPROX_MARK.trim()} ${kb(exactEst)} KB/view (${pct(numbers.exactEstPct)})${approx ? " (some estimates are approximate)" : ""}`,
-      `  - sharpness: +${kb(mean(deepTotals.map((t) => t.sharpnessKB)))} KB/view, a separate number: it is never netted against the saving`,
+      `  - sharpness: +${kb(mean(deepTotals.map((t) => t.sharpnessKB)))} KB/view${deepTotals.some((t) => t.sharpnessApprox === true) ? " est." : ""}, a separate number: it is never netted against the saving`,
     );
     const hiddenLine = hiddenPagesLine(deepOk);
     if (hiddenLine !== undefined) out(`  - ${mdText(hiddenLine)}`);
@@ -367,7 +373,7 @@ export function buildCheckReport(input: CheckReportInput): string {
 
   // 5. Too small (adds bytes).
   out("## Too small (adds bytes)", "");
-  const sharp: { page: string; where: string; current: string; proposed: string; kb: number }[] = [];
+  const sharp: { page: string; where: string; current: string; proposed: string; kb: number; approx: boolean }[] = [];
   for (const result of deepOk) {
     for (const record of result.images ?? []) {
       if (record.fix.bytes.addedForSharpness <= 0) continue;
@@ -377,6 +383,7 @@ export function buildCheckReport(input: CheckReportInput): string {
         current: record.current.sizes ?? "none",
         proposed: record.fix.sizes?.value ?? "-",
         kb: record.fix.bytes.addedForSharpness / 1024,
+        approx: record.fix.sharpnessApprox === true,
       });
     }
   }
@@ -385,7 +392,7 @@ export function buildCheckReport(input: CheckReportInput): string {
     sharp.sort((a, b) => b.kb - a.kb || a.page.localeCompare(b.page));
     out(`${sharp.length} image(s) are shown smaller than their pixels need: a larger file adds bytes to keep the sharpness. Shown in full, largest first (top ${Math.min(REPORT_SHARPNESS, sharp.length)}).`, "");
     for (const row of sharp.slice(0, REPORT_SHARPNESS)) {
-      out(`- ${mdCode(row.where)} on ${mdCode(row.page)}: sizes ${mdCode(row.current)} -> ${mdCode(row.proposed)}, +${kb(row.kb)} KB/view (separate)`);
+      out(`- ${mdCode(row.where)} on ${mdCode(row.page)}: sizes ${mdCode(row.current)} -> ${mdCode(row.proposed)}, +${kb(row.kb)} KB${row.approx ? " est." : ""}/view (separate)`);
     }
     out("");
   }

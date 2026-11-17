@@ -122,6 +122,14 @@ export interface Hint {
   /** `saved` = sizes + resize + quality (see ImageFix.bytes). `resize` is set only for a plain image with no srcset. */
   /** `notShown`: the bytes a loaded-but-not-shown element spends per view. Not a saving (the lazy or removal fix is not measured). */
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
+  /** The largest device px any viewport needs, for a URL whose width parameter is the target (see makeFileLine). */
+  urlWidthPx?: number;
+  /** The source file's width, when known, with or without a srcset: the below-need line names the source as the limit from it. */
+  sourcePx?: number;
+  /** "approx": the sharpness bytes are an upscale estimate (the wider file was not measured). Printed as "est.". */
+  sharpnessApprox?: true;
+  /** For a text-search location: "sizes" when the sizes attribute found the line, "name" for a URL, asset or rendition (see textSearchLine). */
+  textVia?: "sizes" | "name";
   /** The element is the page's largest contentful paint at some viewport (`lcpViewports`): sorted first (see lcp.ts). */
   lcp?: true;
   lcpViewports?: string[];
@@ -265,6 +273,8 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
       rung: record.evidence.rung,
       notes: record.evidence.notes,
     };
+    if (record.fix.sharpnessApprox === true) hint.sharpnessApprox = true;
+    if (record.fix.sourcePx !== undefined) hint.sourcePx = record.fix.sourcePx;
     const lcpViewports = record.lcpViewports ?? [];
     if (lcpViewports.length > 0) {
       hint.lcp = true;
@@ -277,6 +287,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
       hint.sizesAuto = `auto, ${hint.sizes.proposed}`;
     }
     if (record.fix.formatHandled === true) hint.formatNote = `format handled by ${record.locator.loader} (f_auto)`;
+    if (record.locator.textVia !== undefined) hint.textVia = record.locator.textVia;
     if (record.locator.file !== undefined) {
       hint.file = record.locator.file;
       hint.line = record.locator.line;
@@ -310,7 +321,14 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     if ((record.locator.loader ?? "").startsWith("next")) hint.framework = "next";
     else if (hint.file?.endsWith(".astro")) hint.framework = "astro";
     const urlParams = urlParamsOf(record.locator.loader ?? "", record.current.src ?? "");
-    if (urlParams !== undefined) hint.urlParams = urlParams;
+    if (urlParams !== undefined) {
+      hint.urlParams = urlParams;
+      // The URL's own width parameter is the target's: the largest need over the viewports (not the reference viewport's), in device px.
+      // The URL's height, when it has one, scales with it (makeFileLine).
+      const needs = record.perViewport.map((p) => p.wantedPx ?? p.neededPx).filter((n) => n > 0);
+      if (needs.length > 0) hint.urlWidthPx = Math.max(...needs);
+      hint.src = record.current.src;
+    }
     const cdn = record.fix.cdnQuality;
     if (cdn !== undefined) {
       hint.qualityNote = cdn.handled
@@ -399,7 +417,10 @@ export function vectorLines(vector: VectorHint): string[] {
 export function hiddenSummaryLine(hidden: HiddenPage | undefined): string | undefined {
   if (hidden === undefined || hidden.images === 0) return undefined;
   const { responsive, lazy, "never-shown-on-load": never } = hidden.cases;
-  return `loaded but not shown: ${hidden.images} image(s), ${kb(hidden.bytesPerView)}/view (responsive ${responsive}, lazy ${lazy}, never shown on load ${never}); not in the savings`;
+  // The render-on-demand count is named only when there is one, so a run without a clipped carousel reads as before.
+  const demand = hidden.cases["render-on-demand"] ?? 0;
+  const demandPart = demand > 0 ? `, render on demand ${demand}` : "";
+  return `loaded but not shown: ${hidden.images} image(s), ${kb(hidden.bytesPerView)}/view (responsive ${responsive}, lazy ${lazy}${demandPart}, never shown on load ${never}); not in the savings`;
 }
 
 /** The hints an argument set asks for: filtered, sorted by bytes saved (largest first), then offset and limited. */
@@ -419,6 +440,11 @@ export function selectHints(hints: Hint[], args: Pick<HintsArgs, "page" | "compo
 
 const kb = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
 const kb1 = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
+/**
+ * A saving as the hint prints it: whole bytes under 1 KB, whole KB above. Rounding every figure to KB showed 154 B and 224 B as
+ * "saves 0 KB/view" (astro-docs-rc5 3).
+ */
+export const saveKb = (bytes: number): string => (Math.abs(bytes) < 1024 ? `${Math.round(bytes)} B` : kb(bytes));
 
 /** The mark after a hint's file:line: an owner call site, or an unverified source. */
 export function locationNote(hint: Hint): string {
@@ -506,12 +532,12 @@ export function groupSrcsetOf(group: { hints: Hint[] }): NonNullable<Hint["srcse
 export function savesText(hint: Hint): string {
   const { saved, sizes, quality, resize } = hint.bytes;
   if (resize !== undefined) {
-    const parts = [sizes !== undefined && sizes > 0 ? `sizes ${kb(sizes)}` : undefined, `resize ${kb(resize)}`, (quality ?? 0) > 0 ? `quality ${kb(quality ?? 0)}` : undefined];
-    return `saves ${kb(saved)}/view = ${parts.filter((p): p is string => p !== undefined).join(" + ")}`;
+    const parts = [sizes !== undefined && sizes > 0 ? `sizes ${saveKb(sizes)}` : undefined, `resize ${saveKb(resize)}`, (quality ?? 0) > 0 ? `quality ${saveKb(quality ?? 0)}` : undefined];
+    return `saves ${saveKb(saved)}/view = ${parts.filter((p): p is string => p !== undefined).join(" + ")}`;
   }
-  if (sizes === undefined) return `saves ${kb(saved)}/view`;
-  const qualityPart = hint.quality?.void === true ? "quality void after snap" : `quality ${kb(quality ?? 0)}`;
-  return `saves ${kb(saved)}/view = sizes ${kb(sizes)} + ${qualityPart}`;
+  if (sizes === undefined) return `saves ${saveKb(saved)}/view`;
+  const qualityPart = hint.quality?.void === true ? "quality void after snap" : `quality ${saveKb(quality ?? 0)}`;
+  return `saves ${saveKb(saved)}/view = sizes ${saveKb(sizes)} + ${qualityPart}`;
 }
 
 /** The media condition that splits a responsive twin's viewports: a min-width or max-width at the default widths. */
@@ -545,6 +571,15 @@ export function hiddenLines(hidden: HiddenFix): string[] {
   if (hidden.action === "responsive") {
     lines.push(
       `   responsive twin, shown on load at ${names(hidden.shownIn)}: serve one file per viewport. Replace the two elements with <picture><source media="${twinMediaOf(hidden)}" srcset="<the file shown there>"><img …></picture>, or delete the hidden copy if the design does not need it.`,
+    );
+  } else if (hidden.action === "render-on-demand") {
+    // Clipped inside the vertical lazy band: loading="lazy" loads it at once, so the only fix is to render it on demand. No lazy line.
+    // Inside the band on both axes, lazy loads the element at once. A box that clips with overflow:hidden is not verified to defer the same
+    // way (a transform-moved track), so that case is hedged and not categorical (Fable review 6).
+    lines.push(
+      hidden.bandHedged === true
+        ? `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the lazy band, in a box that clips with overflow: hidden, where loading="lazy" may not defer it; rendering it on demand does. Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`
+        : `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the lazy band, where loading="lazy" loads it at once. Render it on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add loading="lazy".`,
     );
   } else if (hidden.action === "lazy") {
     const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
@@ -655,9 +690,20 @@ export function renderHint(hint: Hint, rank: number): string[] {
   }
   if (hint.belowNeed !== undefined) {
     const b = hint.belowNeed;
-    // A plain or Next image keeps the resize target next to the larger-variant advice (review 8).
-    const target = hint.width !== undefined ? ` (resize target ${hint.width} px)` : "";
-    lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant (or raise the requested width)${target}`);
+    const source = hint.srcset?.source ?? hint.sourcePx;
+    // The variants stop at the source's own width (srcsetWidthsOf caps them there): when the largest file is that width, no larger
+    // variant can be made, and the make-it widths only save bytes. The line says so, so it does not ask for a larger variant (rc5
+    // astro-docs 1, bakerydemo 3).
+    if (source !== undefined && source <= b.largestPx) {
+      lines.push(
+        `   the largest variant is ${b.largestPx} px, the source's own width (the source is ${source} px): no larger variant can be made; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}. A larger source is the only fix for the need; a smaller variant saves bytes but does not sharpen.`,
+      );
+    } else {
+      // A plain or Next image keeps the resize target next to the larger-variant advice (review 8).
+      const target = hint.width !== undefined ? ` (resize target ${hint.width} px)` : "";
+      const cap = source !== undefined ? `, up to the source's ${source} px` : "";
+      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap} (or raise the requested width)${target}`);
+    }
   } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
     lines.push(`   width ${hint.width}px (device pixels needed)`);
   }
@@ -675,7 +721,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
   if (hint.via === "prod-sourcemap") {
     lines.push("   located via the production source map: the component's definition; the image is inside it");
   } else if (hint.via === "text-search") {
-    lines.push("   located by text search (no framework source data on the page): the project's source names this image's URL or asset on this line; check the line before you edit it");
+    lines.push(`   ${textSearchLine(hint.textVia)}`);
   }
   if (hint.background === true) {
     lines.push("   css background: no sizes in CSS; serve a file at that width, or image-set() with the density or width variants");
@@ -693,9 +739,16 @@ export function renderHint(hint: Hint, rank: number): string[] {
   if (hint.qualityNote !== undefined) lines.push(`   ${safeText(hint.qualityNote)}`);
   // An animated hint's saving is an estimate from the sample encodes, and its rung is that estimate, not the image measurement.
   const animated = hint.animated !== undefined;
-  lines.push(
-    `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness (separate)  rung ${animated ? "estimate" : hint.rung}`,
-  );
+  // A loaded-but-not-shown copy with no counted saving or sharpness: its bytes are the finding, not a saving, so the line says that
+  // instead of "saves 0 KB/view" (astro-docs-rc5 2, 3).
+  const noSaving = hint.bytes.saved <= 0 && hint.bytes.addedForSharpness <= 0;
+  if (hint.hidden !== undefined && noSaving && hint.bytes.notShown !== undefined) {
+    lines.push(`   no saving counted: ${saveKb(hint.bytes.notShown)}/view loaded but not shown (see above)  rung ${hint.rung}`);
+  } else {
+    lines.push(
+      `   ${savesText(hint)}${animated ? " est." : ""}, +${hint.bytes.addedForSharpness > 0 ? saveKb(hint.bytes.addedForSharpness) : kb(hint.bytes.addedForSharpness)} sharpness${hint.sharpnessApprox === true ? " est." : ""} (separate)  rung ${animated ? "estimate" : hint.rung}`,
+    );
+  }
   const make = makeFileLine(hint);
   if (make !== undefined) lines.push(`   ${make}`);
   if (hint.vector !== undefined && hint.vector.wins !== true) lines.push(...vector);
@@ -722,7 +775,10 @@ export function makeFileLine(hint: Hint): string | undefined {
   if (hint.vendor !== undefined) return undefined;
   const widths = hint.srcset?.widths ?? [];
   const best = hint.format?.best !== undefined && hint.format.best !== hint.format.current && hint.formatNote === undefined ? hint.format.best : undefined;
-  if (widths.length === 0 && best === undefined) return undefined;
+  // A URL that takes a width parameter: its make-it names the width (the resize target, in device px) beside the format, so the
+  // agent changes both (radix-website-rc5 1: the line named fm=avif and not w=).
+  const urlWidth = hint.urlParams === "params" && (hint.urlWidthPx ?? hint.width) !== undefined && widths.length === 0 ? (hint.urlWidthPx ?? hint.width) : undefined;
+  if (widths.length === 0 && best === undefined && urlWidth === undefined) return undefined;
   const ext = best ?? hint.format?.current ?? "webp";
   if (hint.framework === "next") {
     return `make it: next/image builds the variants from the width and sizes props (no file to make); the format comes from next.config images.formats (avif, webp)`;
@@ -733,8 +789,17 @@ export function makeFileLine(hint: Hint): string | undefined {
     return `make it: no file to make: request the image through its transformation URL with ${transforms ? `${transforms}, ` : ""}f_${ext} (Cloudinary's transformation syntax in the path)`;
   }
   if (hint.urlParams === "params") {
-    const params = widths.length > 0 ? widths.map((w) => `w=${w}&fm=${ext}`).join(" or ") : `fm=${ext}`;
-    return `make it: no file to make: change the image URL's parameters to ${params} (the host resizes or converts on request; check the host supports them)`;
+    const formatPart = best !== undefined ? `fm=${ext}` : undefined;
+    // A height parameter scales with the width, so the crop keeps its ratio: h = h x (new w) / (current w).
+    const heightPart = urlWidth !== undefined ? urlHeightFor(hint.src, urlWidth) : undefined;
+    const params =
+      widths.length > 0
+        ? widths.map((w) => `w=${w}&fm=${ext}`).join(" or ")
+        : urlWidth !== undefined
+          ? [`w=${urlWidth}`, heightPart, formatPart].filter((p): p is string => p !== undefined).join("&")
+          : `fm=${ext}`;
+    const devicePx = urlWidth !== undefined ? " (w is the device width the image needs; the URL's dpr is then dropped)" : "";
+    return `make it: no file to make: change the image URL's parameters to ${params}${devicePx} (the host resizes or converts on request; check the host supports them)`;
   }
   if (hint.framework === "astro") {
     const formats = ext === "avif" ? '["avif", "webp"]' : `["${ext}"]`;
@@ -748,6 +813,23 @@ export function makeFileLine(hint: Hint): string | undefined {
     return `make it (sharp, one file per width): ${steps}`;
   }
   return `make it (sharp): npx sharp-cli -i ${input} -o <name>.${ext}`;
+}
+
+/**
+ * The height parameter of a URL whose width becomes `width` (device px): h scales in proportion to the width the URL now asks for, so a
+ * crop keeps its ratio. Undefined when the URL has no height; the scaled value names both when the current width is not known.
+ */
+export function urlHeightFor(src: string | undefined, width: number): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(src ?? "");
+  } catch {
+    return undefined;
+  }
+  const h = Number(url.searchParams.get("h"));
+  if (!(h > 0)) return undefined;
+  const w = Number(url.searchParams.get("w"));
+  return w > 0 ? `h=${Math.round((h * width) / w)}` : `h=<${h} scaled to w=${width}>`;
 }
 
 /** The hints of one file:line across pages: the grouped view, one entry per call site. */
@@ -950,12 +1032,22 @@ export function renderTop(groups: HintGroup[]): string {
   return `${groups.map((group, i) => groupHeadLine(group, i + 1)).join("\n")}\n`;
 }
 
+/**
+ * The line that says how a text search found the image: by its URL, asset or rendition (the line names the image), or by its sizes
+ * attribute (the line writes the sizes this image renders with, so it is the element's own file).
+ */
+export function textSearchLine(textVia: Hint["textVia"]): string {
+  const head = "located by text search (no framework source data on the page): ";
+  if (textVia === "sizes") return `${head}the project's source writes this image's sizes attribute on this line; check the line before you edit it`;
+  return `${head}the project's source names this image's URL or asset on this line; check the line before you edit it`;
+}
+
 /** The text of a group: its call site, the combined sizes, each page's sizes and rendered widths, the ids, and the quality. */
 export function renderGroup(group: HintGroup, rank: number): string[] {
   const first = group.hints[0];
   const lines = [groupHeadLine(group, rank)];
   if (first.via === "text-search") {
-    lines.push("   located by text search (no framework source data on the page): the project's source names this image's URL or asset on this line; check the line before you edit it");
+    lines.push(`   ${textSearchLine(first.textVia)}`);
   }
   if (first.kind === "owner") {
     lines.push(
@@ -1307,7 +1399,7 @@ export function videoTotalsLine(videos: VideoRecord[]): string | undefined {
 function hiddenVideoTotalOf(videos: VideoRecord[]): { count: number; bytes: number; cases: Record<HiddenAction, number> } | undefined {
   const hidden = videos.flatMap((v, index) => (v.hidden !== undefined ? [{ key: v.src || `#${index}`, fix: v.hidden }] : []));
   if (hidden.length === 0) return undefined;
-  const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "never-shown-on-load": 0 };
+  const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 };
   const perFile = new Map<string, number>();
   for (const { key, fix } of hidden) {
     cases[fix.action]++;
@@ -1339,7 +1431,7 @@ export function hiddenVideoPagesLine(results: PageResult[]): string | undefined 
   const totals: { count: number; bytes: number; cases: Record<HiddenAction, number> } = {
     count: 0,
     bytes: 0,
-    cases: { responsive: 0, lazy: 0, "never-shown-on-load": 0 },
+    cases: { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 },
   };
   for (const page of results) {
     if (page.status !== "ok") continue;
@@ -1711,7 +1803,7 @@ export function commentHints(results: PageResult[], limit = COMMENT_HINTS, maxQu
 export function hiddenPagesLine(results: PageResult[]): string | undefined {
   const pages = results.filter((r) => r.status === "ok" && r.hidden !== undefined);
   if (pages.length === 0) return undefined;
-  const totals: HiddenPage = { images: 0, bytesPerView: 0, cases: { responsive: 0, lazy: 0, "never-shown-on-load": 0 } };
+  const totals: HiddenPage = { images: 0, bytesPerView: 0, cases: { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 } };
   for (const page of pages) {
     const hidden = page.hidden as HiddenPage;
     totals.images += hidden.images;
@@ -1748,7 +1840,7 @@ function commentLine(hint: Hint): string {
         : `sizes ${quoted(hint.sizes.current ?? "none")} -> ${quoted(hint.sizes.proposed ?? "-")}`;
   const parts: (string | undefined)[] = [
     hint.lcp === true ? `LCP image (${(hint.lcpViewports ?? []).map((v) => quoted(v)).join(", ")})` : undefined,
-    `${savesText(hint)}, +${kb(hint.bytes.addedForSharpness)} sharpness`,
+    `${savesText(hint)}, +${kb(hint.bytes.addedForSharpness)} sharpness${hint.sharpnessApprox === true ? " est." : ""}`,
     `${location}${component}`,
     hint.alt !== undefined ? `alt ${quoted(hint.alt)}` : undefined,
     `page ${quoted(pathOf(hint.page))}`,

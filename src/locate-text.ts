@@ -360,8 +360,35 @@ export interface TextFind {
   kind: "image" | "text";
   /** What matched (for the record's note). */
   basis: string;
-  /** The key that found it: url, asset or rendition. */
-  via: TextKey["kind"];
+  /** The key that found it: url, asset or rendition, or the sizes attribute's text (see sizesFindOf). */
+  via: TextKey["kind"] | "sizes";
+}
+
+/** The fewest characters a sizes value needs to be distinctive enough to name one line (`100vw` alone is not). */
+const MIN_SIZES_TEXT = 10;
+
+/** The sizes value as the search matches it: no whitespace, or undefined when the value is too short to name a line. */
+export function sizesNeedleOf(record: ImageRecord): string | undefined {
+  const sizes = record.current.sizes;
+  if (sizes === undefined) return undefined;
+  const needle = sizes.replace(/\s+/g, "");
+  return needle.length >= MIN_SIZES_TEXT ? needle : undefined;
+}
+
+/**
+ * The lines that write the sizes value (whitespace ignored), in any source file, data files included (they count toward ambiguity and
+ * are never returned, as for the URL search). Bounded by the deadline: the walk stops and says so.
+ */
+function sizesCandidatesOf(needle: string, lines: Map<string, string[]>, deadline: number): { candidates: Candidate[]; timedOut: boolean } {
+  const out: Candidate[] = [];
+  for (const [file, rows] of lines) {
+    if (Date.now() > deadline) return { candidates: out, timedOut: true };
+    if (TEST_PATH.test(file)) continue;
+    rows.forEach((row, index) => {
+      if (row.replace(/\s+/g, "").includes(needle)) out.push({ file, index, basis: "the sizes attribute is written on this line" });
+    });
+  }
+  return { candidates: out, timedOut: false };
 }
 
 /** The outcome of the text search over the flagged images that had no file:line. */
@@ -410,6 +437,7 @@ export async function locateByText(
   }
   const lines = corpus.lines;
   const memo = new Map<string, Candidate[]>();
+  const sizesMemo = new Map<string, Candidate[]>();
   let cut = false;
   for (const record of targets) {
     if (cut) {
@@ -422,6 +450,9 @@ export async function locateByText(
     const alt = record.locator.alt;
     let found: TextFind | undefined;
     let sawAmbiguous = false;
+    // The URL (or asset, or rendition) keys decide first. The first key with a non-empty match that narrows to several lines is kept
+    // for the sizes tie-break; a key with no match at all leaves the sizes value to find the line.
+    let tied: Candidate[] | undefined;
     for (const key of keys) {
       const memoKey = JSON.stringify(key);
       let all = memo.get(memoKey);
@@ -438,19 +469,41 @@ export async function locateByText(
       }
       const left = narrow(all, lines, ownerSet, alt);
       if (left.length === 1) {
-        const c = left[0];
-        // A data file is counted toward ambiguity but never returned: a lone data hit locates nothing.
-        if (isDataFile(c.file)) continue;
-        const rows = lines.get(c.file) ?? [];
-        // An image only when the matched line itself names an image element in a live source file, inside the owners when they are
-        // known. A URL in a data entry, a test or story, a comment, or a file outside the owners is a text match.
-        const outside = ownerSet !== undefined && ownerSet.size > 0 && !ownerSet.has(c.file);
-        const weak = outside || TEST_PATH.test(c.file) || COMMENT_LINE.test(rows[c.index] ?? "");
-        const kind = !weak && IMAGE_ON_LINE.test(rows[c.index] ?? "") ? "image" : "text";
-        found = { file: c.file, line: c.index + 1, kind, basis: c.basis, via: key.kind };
-        break;
+        found = textFindOf(left[0], key.kind, lines, ownerSet);
+        if (found !== undefined) break;
+        continue;
       }
-      if (left.length > 1) sawAmbiguous = true;
+      if (left.length > 1) {
+        sawAmbiguous = true;
+        tied ??= left;
+      }
+    }
+    if (!cut && found === undefined) {
+      // The sizes attribute: it breaks a URL tie among its lines, or finds the line when the URL finds nothing (astrowind-rc5 1).
+      const needle = sizesNeedleOf(record);
+      if (needle !== undefined) {
+        let sized = sizesMemo.get(needle);
+        if (sized === undefined) {
+          const matched = sizesCandidatesOf(needle, lines, deadline);
+          if (matched.timedOut) {
+            cut = true;
+            result.complete = false;
+            result.stopped = "the time limit";
+          } else {
+            sized = matched.candidates;
+            sizesMemo.set(needle, sized);
+          }
+        }
+        if (sized !== undefined) {
+          const pool = tied !== undefined ? tied.filter((c) => sized?.some((s) => s.file === c.file && s.index === c.index)) : sized;
+          const left = narrow(pool, lines, ownerSet, alt);
+          if (left.length === 1) found = textFindOf(left[0], "sizes", lines, ownerSet);
+        }
+      }
+    }
+    if (cut && found === undefined) {
+      result.none++;
+      continue;
     }
     if (found !== undefined) {
       result.finds.set(record.id, found);
@@ -462,6 +515,21 @@ export async function locateByText(
     }
   }
   return result;
+}
+
+/**
+ * The find of one candidate line: an image only when the line names an image element in a live source file, inside the owners when
+ * they are known. A data file is counted toward ambiguity but never returned (undefined), so a lone data hit locates nothing.
+ */
+function textFindOf(c: Candidate, via: TextKey["kind"] | "sizes", lines: Map<string, string[]>, ownerSet: Set<string> | undefined): TextFind | undefined {
+  if (isDataFile(c.file)) return undefined;
+  const rows = lines.get(c.file) ?? [];
+  // An image only when the matched line itself names an image element in a live source file, inside the owners when they are known. A
+  // URL in a data entry, a test or story, a comment, or a file outside the owners is a text match.
+  const outside = ownerSet !== undefined && ownerSet.size > 0 && !ownerSet.has(c.file);
+  const weak = outside || TEST_PATH.test(c.file) || COMMENT_LINE.test(rows[c.index] ?? "");
+  const kind = !weak && IMAGE_ON_LINE.test(rows[c.index] ?? "") ? "image" : "text";
+  return { file: c.file, line: c.index + 1, kind, basis: c.basis, via };
 }
 
 /** A project-relative path of an absolute one under `root`, with forward slashes; undefined when it is outside. */
@@ -480,7 +548,15 @@ export function applyTextFinds(records: ImageRecord[], finds: Map<string, TextFi
     const find = finds.get(record.id);
     if (find === undefined || record.locator.file !== undefined) return record;
     // A text search never verifies a line: the match is a name written there, so every text result is unverified.
-    const locator = { ...record.locator, file: find.file, line: find.line, kind: find.kind, verified: false, via: "text-search" as const };
+    const locator = {
+      ...record.locator,
+      file: find.file,
+      line: find.line,
+      kind: find.kind,
+      verified: false,
+      via: "text-search" as const,
+      textVia: find.via === "sizes" ? ("sizes" as const) : ("name" as const),
+    };
     const notes = record.evidence.notes.filter((note) => !/^(source|component): /.test(note));
     notes.push(`source: ${find.file}:${find.line} (found by text search: ${find.basis}; ${find.kind === "image" ? "the line renders an image" : "the line names the image; check it renders it"})`);
     return { ...record, locator, evidence: { ...record.evidence, notes } };

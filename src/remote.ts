@@ -261,7 +261,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, belowNeedOf, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, type PictureSource } from "./candidates.js";
+import { UNDERSIZED_RATIO, belowNeedOf, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, upscaledBytesOf, type PictureSource } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -386,6 +386,8 @@ export interface ImageFinding {
   /** The est. is an approximation (see Instance.estimate). */
   approx?: boolean;
   growth: number;
+  /** The growth is an upscale estimate (see Instance.growthApprox). */
+  growthApprox?: boolean;
 }
 
 export interface ViewportTotals {
@@ -400,6 +402,8 @@ export interface ViewportTotals {
   fixableBytes: number;
   /** An image's est. saving here is an approximation (see ImageFinding.approx). */
   estApprox?: true;
+  /** Some image's sharpness growth here is an upscale estimate (see ImageFinding.growthApprox). */
+  growthApprox?: true;
 }
 
 export function viewportTotals(images: ImageFinding[], imageBytes: number): ViewportTotals {
@@ -411,6 +415,7 @@ export function viewportTotals(images: ImageFinding[], imageBytes: number): View
     totals.growth += img.growth;
     if (img.exact + img.est > 0) totals.fixableBytes += img.bytes;
     if (img.approx === true && img.est > 0) totals.estApprox = true;
+    if (img.growthApprox === true && img.growth > 0) totals.growthApprox = true;
   }
   return totals;
 }
@@ -432,6 +437,7 @@ export function recordViewTotals(records: ImageRecord[], viewport: string, image
     if (saved > 0) totals.fixableBytes += r.perViewport.find((p) => p.viewport === viewport)?.servedBytes ?? 0;
   }
   if (approx) totals.estApprox = true;
+  if (records.some((r) => r.fix.sharpnessApprox === true && r.fix.bytes.addedForSharpness > 0)) totals.growthApprox = true;
   return totals;
 }
 
@@ -446,6 +452,8 @@ export interface PageNumbers {
   aggressiveExactEstPct?: number;
   /** Some of the est. saving is an approximation (above MATCH_MAX_PIXELS): the page's exact + est. is marked approx. */
   estApprox?: true;
+  /** Some of the sharpness growth is an upscale estimate: the sharpness figure is marked approx. */
+  sharpnessApprox?: true;
 }
 
 const mean = (values: number[]): number => (values.length === 0 ? 0 : values.reduce((sum, v) => sum + v, 0) / values.length);
@@ -461,6 +469,7 @@ export function pageNumbers(perViewport: ViewportTotals[]): PageNumbers {
     sharpnessKB: mean(perViewport.map((v) => v.growth / 1024)),
     aggressiveExactEstPct: mean(perViewport.map((v) => share(v.exact + v.estAggressive, v.imageBytes))),
     ...(perViewport.some((v) => v.estApprox === true) ? { estApprox: true as const } : {}),
+    ...(perViewport.some((v) => v.growthApprox === true) ? { sharpnessApprox: true as const } : {}),
   };
 }
 
@@ -470,7 +479,7 @@ export interface SiteNumbers extends PageNumbers {
 
 /** Site numbers: the mean of its pages. */
 export function siteNumbers(pages: PageNumbers[]): SiteNumbers {
-  const pick = (key: Exclude<keyof PageNumbers, "estApprox">) => mean(pages.map((p) => p[key] ?? 0));
+  const pick = (key: Exclude<keyof PageNumbers, "estApprox" | "sharpnessApprox">) => mean(pages.map((p) => p[key] ?? 0));
   return {
     pages: pages.length,
     meanImageBytes: pick("meanImageBytes"),
@@ -480,6 +489,7 @@ export function siteNumbers(pages: PageNumbers[]): SiteNumbers {
     sharpnessKB: pick("sharpnessKB"),
     aggressiveExactEstPct: pick("aggressiveExactEstPct"),
     ...(pages.some((p) => p.estApprox === true) ? { estApprox: true as const } : {}),
+    ...(pages.some((p) => p.sharpnessApprox === true) ? { sharpnessApprox: true as const } : {}),
   };
 }
 
@@ -1244,6 +1254,10 @@ export interface ObservedImage {
   hover?: true;
   /** The element is shown after an interaction (a tooltip, menu, dialog, popover, or a closed-state wrapper a component opens). */
   revealed?: true;
+  /** The element's box is inside the vertical lazy band at the snapshot (see LAZY_BAND_PX): loading="lazy" loads it at once there. */
+  inBand?: true;
+  /** The band was measured against an overflow:hidden box, where the deferral is unverified: the hint hedges its advice. */
+  bandHedged?: true;
   /**
    * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
    * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
@@ -1552,6 +1566,12 @@ export function addMediaResponse(
  */
 export const REVEAL_CAP = 60;
 
+/**
+ * The vertical distance from the viewport within which Chrome loads a loading="lazy" image at once (its fast-connection threshold).
+ * An image inside this band is loaded even when it is clipped: lazy does not defer it (see HiddenAction "render-on-demand").
+ */
+export const LAZY_BAND_PX = 1250;
+
 /** The wait between the snapshot and the second read of a hidden candidate (see readView): it must span a toggle period. */
 export const REVEAL_STABLE_MS = 1000;
 
@@ -1569,7 +1589,7 @@ function revealCappedOf(observations: ViewportObservation[]): number {
  */
 export async function readView(page: Page, light = false, withVideos = false, quick = false): Promise<PageView> {
   const seen = await page.evaluate(
-    async ({ depth, maxOwners, maxBackgrounds, maxValue, light, withVideos, revealCap, revealWait, revealSettle, reveal }) => {
+    async ({ depth, maxOwners, maxBackgrounds, maxValue, light, withVideos, revealCap, revealWait, revealSettle, reveal, lazyBand }) => {
       const num = (value: string): number => {
         const n = parseFloat(value);
         return Number.isFinite(n) ? n : 0;
@@ -1752,7 +1772,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           return false;
         }
       });
-      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined => {
+      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean; inBand: boolean; bandHedged: boolean } | undefined => {
         let displayNone = false;
         let opacityZero = false;
         let inPanel = false;
@@ -1772,7 +1792,10 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           }
           // The root's overflow is the viewport's (it propagates from html or body), so it clips nothing: only the ancestors between.
           const root = el === document.documentElement || el === document.body;
-          if (!root && el !== img && (s.overflowX === "hidden" || s.overflowY === "hidden" || s.overflowX === "clip" || s.overflowY === "clip")) {
+          // A scroll container (auto or scroll) hides what lies past its box until the user scrolls there, so an element outside it is not
+          // shown on load either (Fable review 6: a scroll-snap carousel's slides). Clip (hidden) boxes count the same way.
+          const clips = /^(hidden|clip|auto|scroll)$/.test(s.overflowX) || /^(hidden|clip|auto|scroll)$/.test(s.overflowY);
+          if (!root && el !== img && clips) {
             const box = el.getBoundingClientRect();
             if (rect.width > 0 && rect.height > 0 && (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom)) clipped = true;
           }
@@ -1793,7 +1816,26 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         // a component opens. Such an element is shown after the user acts, so it gets "load on demand", never "remove it" (radix-website 2).
         // A [data-state] wrapper counts only when its state is a closed one (an open accordion or tab keeps its content shown).
         const revealedByInteraction = img.closest('dialog, [role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state="closed"], [data-state="hidden"], [data-state="inactive"], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
-        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction };
+        // The lazy band is measured on both axes (Chrome 121+ applies it to horizontal scroll containers too). Vertically it is the
+        // viewport's; horizontally it is the nearest box that clips or scrolls the element (its own overflow box), or the viewport.
+        // An element within the band on both axes is loaded at once by loading="lazy", so lazy defers nothing there (rc5).
+        let box: { left: number; right: number } = { left: 0, right: window.innerWidth };
+        let boxKind: "scroll" | "clip" | undefined;
+        for (let el: Element | null = img.parentElement; el !== null && el !== document.documentElement && el !== document.body; el = el.parentElement) {
+          const ox = getComputedStyle(el).overflowX;
+          if (/^(auto|scroll|hidden|clip)$/.test(ox)) {
+            const b = el.getBoundingClientRect();
+            box = { left: b.left, right: b.right };
+            boxKind = ox === "auto" || ox === "scroll" ? "scroll" : "clip";
+            break;
+          }
+        }
+        const dy = Math.max(0, rect.top - window.innerHeight, -rect.bottom);
+        const dx = Math.max(0, box.left - rect.right, rect.left - box.right);
+        const inBand = dy <= lazyBand && dx <= lazyBand;
+        // A clip box (overflow hidden) with a transform-moved track is not verified to be deferred the same way: the hint hedges it.
+        const bandHedged = boxKind === "clip";
+        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction, inBand, bandHedged };
       };
       // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
       const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
@@ -1836,6 +1878,27 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         return out;
       };
       // The <source> children of the picture an image sits in (type and srcset), in order.
+      // The sizes the served file is chosen by: the img's own, else the <source> that holds the served file (not the first source with a
+      // sizes attribute: another source's sizes do not apply to the file the browser loaded, Fable review 8).
+      const pictureSizesOf = (el: HTMLImageElement): string | undefined => {
+        const own = el.getAttribute("sizes");
+        if (own !== null) return own;
+        const picture = el.closest("picture");
+        if (picture === null) return undefined;
+        const served = el.currentSrc;
+        const holds = (source: Element): boolean =>
+          (source.getAttribute("srcset") ?? "").split(",").some((part) => {
+            const url = part.trim().split(/\s+/)[0];
+            if (!url) return false;
+            try {
+              return new URL(url, document.baseURI).href === served;
+            } catch {
+              return false;
+            }
+          });
+        const source = Array.from(picture.querySelectorAll("source[sizes]")).find(holds);
+        return source?.getAttribute("sizes") ?? undefined;
+      };
       const pictureSourcesOf = (el: HTMLImageElement): { type: string; srcset: string; media: string }[] => {
         const picture = el.closest("picture");
         if (picture === null) return [];
@@ -1858,7 +1921,8 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           renderedHeight: rect.height,
           srcset: img.getAttribute("srcset") ?? "",
           ...(img.closest("picture") !== null ? { sources: pictureSourcesOf(img) } : {}),
-          sizes: img.getAttribute("sizes") ?? undefined,
+          // A <picture>'s sizes sit on its <source> elements when the img has none (shadcn-svelte-rc5 1, svelte-dev-rc5 1).
+          sizes: pictureSizesOf(img),
           classes: img.getAttribute("class") ?? "",
           nextImage: img.hasAttribute("data-nimg"),
           inFirstViewport: rect.bottom > 0 && rect.top < window.innerHeight,
@@ -1867,6 +1931,9 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           ...(hidden !== undefined
             ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}), ...(hidden.revealed ? { revealed: true as const } : {}) }
             : {}),
+          // Read at the snapshot (the position the page loads at), not after the scroll pass that centres each candidate.
+          ...(hidden?.inBand === true ? { inBand: true as const } : {}),
+          ...(hidden?.bandHedged === true ? { bandHedged: true as const } : {}),
           ...(hidden !== undefined ? { themeClasses: themeClassesOf(img) } : {}),
           layout: light ? undefined : layoutOf(img),
           ...(listGroup !== undefined ? { listGroup } : {}),
@@ -2114,7 +2181,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
       }
       return { nextjs, images, backgrounds, videos, revealCapped };
     },
-    { depth: LAYOUT_DEPTH, maxOwners: MAX_OWNERS, maxBackgrounds: MAX_BACKGROUND_ELEMENTS, maxValue: MAX_BACKGROUND_VALUE, light, withVideos, revealCap: REVEAL_CAP, revealWait: REVEAL_STABLE_MS, revealSettle: REVEAL_SETTLE_MS, reveal: !quick },
+    { depth: LAYOUT_DEPTH, maxOwners: MAX_OWNERS, maxBackgrounds: MAX_BACKGROUND_ELEMENTS, maxValue: MAX_BACKGROUND_VALUE, light, withVideos, revealCap: REVEAL_CAP, revealWait: REVEAL_STABLE_MS, revealSettle: REVEAL_SETTLE_MS, reveal: !quick, lazyBand: LAZY_BAND_PX },
   );
   const html = seen.images.length === 0 ? await page.content() : "";
   return { seen, html };
@@ -2942,6 +3009,8 @@ export interface Instance {
   /** "approx": the est. of this element is an approximation (see matchedQualityOf). Absent for an exact est. */
   estimate?: "approx";
   growth: number;
+  /** "approx": the growth is an upscale estimate (no measured file is wider than the one served). Absent for a measured growth. */
+  growthApprox?: true;
   group: string;
   /** Quality ratio per delta (projected / served bytes): the image's own, or its group's median. */
   qualityRatio?: Record<number, number>;
@@ -3350,13 +3419,19 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   const candidates = servedCandidatesOf(img, ctx.pageUrl);
   if (candidates.length > 0) {
     const largest = Math.max(...candidates.map((c) => c.width));
+    // The undersized flag keeps its meaning (a larger candidate exists and the browser picked one below 0.9 x its need: isUndersized).
+    // The largest file below the wanted width is a separate signal, belowNeed, and its growth is predicted from it (Fable review 4).
+    const wanted = Math.ceil(img.renderedWidth * dpr);
     const need = neededWidth(img.renderedWidth, dpr, largest);
     const right = rightCandidate(candidates, need);
     instance.kind = "srcset";
     instance.needed = need;
-    const belowNeed = belowNeedOf(largest, Math.ceil(img.renderedWidth * dpr));
+    const belowNeed = belowNeedOf(largest, wanted);
     if (belowNeed !== undefined) instance.belowNeed = belowNeed;
+    const undersized = isUndersized(served.width, need, largest);
+    if (undersized) instance.undersized = true;
     let rightBuffer: Buffer | undefined;
+    let measuredGrowth = false;
     if (right.url === img.currentSrc) {
       rightBuffer = response.buffer;
     } else {
@@ -3368,9 +3443,11 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     if (rightBuffer) {
       const rightPixels = right.url === img.currentSrc ? served : await measure("decode: pixel size", () => pixelSize(rightBuffer as Buffer));
       const rightBytes = rightBuffer.length;
-      if (isUndersized(served.width, need, largest)) {
-        instance.undersized = true;
+      // The bytes a fix adds to a too-small file: the wider candidate's own bytes when it is a real, wider file. A below-need file (belowNeed)
+      // is the largest the page offers, so there is no wider file to measure and the growth is an upscale estimate (approx).
+      if ((undersized || belowNeed !== undefined) && right.width > served.width) {
         instance.growth = Math.max(0, rightBytes - response.bytes);
+        measuredGrowth = true;
       }
       if (rightPixels?.format) {
         instance.right = {
@@ -3382,6 +3459,10 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
           buffer: rightBuffer,
         };
       }
+    }
+    if (!measuredGrowth && (belowNeed !== undefined || undersized)) {
+      instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, belowNeed !== undefined ? wanted : need) - response.bytes);
+      instance.growthApprox = true;
     }
     return instance;
   }
@@ -3405,6 +3486,12 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   if (ctx.estimates !== false && instance.animated === undefined && served.width > PLAIN_RESIZE_RATIO * variant && served.format) {
     const resized = await measure("plain resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, variant));
     if (resized) Object.assign(instance, approxEst(Math.max(0, response.bytes - resized.bytes), resized.approx));
+  }
+  // A variant wider than the file served adds bytes: the fix raises the width, so its bytes are sharpness growth, not a saving
+  // (starlight-rc5 1: six undersized avatars were booked as a resize saving on the one viewport that was not undersized).
+  if (instance.animated === undefined && variant > served.width) {
+    instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, variant, sourcePx) - response.bytes);
+    instance.growthApprox = true;
   }
   return instance;
 }
@@ -3614,7 +3701,8 @@ function sweepMark(member: Instance): { sweep: "skipped-small" } | undefined {
  * reported apart, and is never subtracted from another image's saving.
  */
 export function applyQuality(inst: Instance): void {
-  if (inst.undersized) {
+  // A below-need file is replaced by a larger one, so its own quality saving is not realised (as an undersized file's is not).
+  if (inst.undersized || inst.belowNeed !== undefined) {
     inst.exact = 0;
     inst.est = 0;
     inst.estAggressive = 0;
@@ -3648,6 +3736,10 @@ export interface ImageReport {
   /** "approx": the est. saving is an approximation (see Instance.estimate). */
   estimate?: "approx";
   sharpnessGrowth: number;
+  /** "approx": the sharpness growth is an upscale estimate (the wider file was not measured). Absent for a measured growth. */
+  sharpnessGrowthApprox?: true;
+  /** The served file is undersized: a larger candidate exists and the browser picked one below 0.9 x its need (see isUndersized). */
+  undersized?: true;
   group: string;
   quality?: QualityInfo;
   qualityNA: boolean;
@@ -3662,6 +3754,8 @@ export interface ViewportReport {
   estSaved: number;
   estAggressiveSaved?: number;
   sharpnessGrowth: number;
+  /** "approx": the sharpness growth of this viewport includes an upscale estimate. */
+  sharpnessGrowthApprox?: true;
   /** What the page's largest contentful paint is at this viewport: an image, another element, or none (absent: not read). */
   lcp?: "image" | "other" | "none";
   images: ImageReport[];
@@ -3952,6 +4046,8 @@ function toReport(inst: Instance): ImageReport {
     estAggressiveSaved: inst.kind === "skipped" ? undefined : inst.estAggressive,
     ...(inst.estimate !== undefined ? { estimate: inst.estimate } : {}),
     sharpnessGrowth: inst.growth,
+    ...(inst.growthApprox === true && inst.growth > 0 ? { sharpnessGrowthApprox: true as const } : {}),
+    ...(inst.undersized === true ? { undersized: true as const } : {}),
     group: inst.group,
     quality: quality ? { ...quality } : undefined,
     qualityNA: inst.kind !== "skipped" && inst.qualityRatio === undefined,
@@ -5488,7 +5584,7 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
     `  saving exact           ${pct(n.exactPct)}`,
     `  saving exact + est.    ${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`,
     `  of fixable images      ${pct(n.fixablePct)}`,
-    `  sharpness (separate)   +${n.sharpnessKB.toFixed(1)} KB`,
+    `  sharpness (separate)   +${n.sharpnessKB.toFixed(1)} KB${n.sharpnessApprox === true ? " est." : ""}`,
   ];
   if (aggressive) lines.push(`  exact + est. at delta ${SCAN_AGGRESSIVE_DELTA}  ${pct(n.aggressiveExactEstPct ?? 0)}`);
   const bg = result.backgrounds;
@@ -5654,7 +5750,7 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
       continue;
     }
     const n = result.page;
-    const cells = [label, "ok", kbNumber(n.meanImageBytes), pct(n.exactPct), `${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`, `+${n.sharpnessKB.toFixed(1)} KB`];
+    const cells = [label, "ok", kbNumber(n.meanImageBytes), pct(n.exactPct), `${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`, `+${n.sharpnessKB.toFixed(1)} KB${n.sharpnessApprox === true ? APPROX_MARK : ""}`];
     if (aggressive) cells.push(pct(n.aggressiveExactEstPct ?? 0));
     lines.push(mdRow(cells, width));
   }

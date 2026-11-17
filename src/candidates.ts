@@ -97,6 +97,44 @@ export function srcsetWidthsOf(needs: number[], sourcePx: number | undefined): n
   return widths;
 }
 
+/**
+ * The exponent that turns a width ratio into a byte ratio for a file re-served wider (an upscale no measured file shows). Bytes
+ * grow a little less than the pixel count (exponent 2): on rc5, the starlight avatars went x2.19 in bytes for x1.56 in width
+ * (exponent 1.76), and the astro-bloomfolio photo x2.36 for x1.98 (1.25). 1.5 is the midpoint: about 20% either way.
+ */
+export const UPSCALE_BYTES_EXPONENT = 1.5;
+
+/**
+ * Without a known source width, an estimated upscale is capped at this multiple of the served width (Fable review 3): a
+ * 3x-wider file is already far beyond what the exponent was calibrated on.
+ */
+export const UPSCALE_MAX_RATIO = 3;
+
+/**
+ * The bytes a file would have at a wider width, estimated from its own bytes (see UPSCALE_BYTES_EXPONENT). The target is capped at the
+ * source's width when it is known (no file is wider than its source), otherwise at UPSCALE_MAX_RATIO times the served width. Unchanged
+ * when the capped target is not wider than the file, or the inputs are not positive. The result is always an estimate.
+ */
+export function upscaledBytesOf(bytes: number, fromWidth: number, toWidth: number, sourceWidth?: number): number {
+  if (!(bytes > 0) || !(fromWidth > 0)) return bytes;
+  const cap = sourceWidth !== undefined && sourceWidth > 0 ? sourceWidth : UPSCALE_MAX_RATIO * fromWidth;
+  const target = Math.min(toWidth, cap);
+  if (!(target > fromWidth)) return bytes;
+  return Math.round(bytes * Math.pow(target / fromWidth, UPSCALE_BYTES_EXPONENT));
+}
+
+/**
+ * The sharpness growth of a plain image (no srcset today) under the variant widths the fix proposes: the file the browser would pick
+ * is the smallest proposed width at or above the wanted device pixels (the largest when none reaches it). A wider pick adds its
+ * estimated bytes over the file served; a narrower or equal pick adds nothing (its saving is a resize, est.).
+ */
+export function plainGrowthOf(bytes: number, servedWidth: number, wanted: number, widths: number[], sourceWidth?: number): number {
+  if (widths.length === 0) return 0;
+  const picked = widths.find((w) => w >= wanted) ?? widths[widths.length - 1];
+  if (!(picked > servedWidth)) return 0;
+  return Math.max(0, upscaledBytesOf(bytes, servedWidth, picked, sourceWidth) - bytes);
+}
+
 /** The served file is undersized: its pixels are below 0.9 x need, and a larger candidate exists. */
 export function isUndersized(servedWidth: number, needed: number, largest: number): boolean {
   return servedWidth < UNDERSIZED_RATIO * needed && servedWidth < largest;

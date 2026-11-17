@@ -14,7 +14,7 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { allSrcsetOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
@@ -54,6 +54,8 @@ export interface ImageLocator {
    * `prod-sourcemap` (a production build: the owner component's definition, through its chunk's source map).
    */
   via?: LocatorVia;
+  /** For a text search: the key that found the line, "sizes" for the sizes attribute, "name" for a URL, asset or rendition (see locate-text). */
+  textVia?: "sizes" | "name";
   line?: number;
   /**
    * The check of the resolved file:line (see LocatorKind). `image`: the line renders the image, so the source is verified.
@@ -205,6 +207,10 @@ export interface ImageFix {
    * format saving on top of it (est.). sizes + resize + quality = saved; resize is absent except for those plain images.
    */
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number };
+  /** "approx": addedForSharpness is an upscale estimate (no measured file is wider than the one served). Absent when measured. */
+  sharpnessApprox?: true;
+  /** The source file's width, when it is known (an Astro href's origWidth, or an original file's own width). See Instance.sourcePx. */
+  sourcePx?: number;
   /**
    * Set when the proposed sizes was dropped: its predicted outcome adds at least as many bytes as it saves (or saves none), so
    * it is not a saving. `sizes` is then absent (see sizes-outcome.ts).
@@ -239,7 +245,7 @@ export function losslessServed(format: string | undefined, animated: boolean): b
 }
 
 /** The fix of a loaded-but-not-shown element, by case (see HiddenFix.action). */
-export type HiddenAction = "responsive" | "lazy" | "never-shown-on-load";
+export type HiddenAction = "responsive" | "lazy" | "render-on-demand" | "never-shown-on-load";
 
 /**
  * An element (an image, or a CSS background layer) the browser loaded that is not shown on load at some viewports. Its bytes
@@ -252,6 +258,8 @@ export interface HiddenFix {
   inPanel: boolean;
   /** The element is shown by a :hover rule (a hover swap) at a hidden viewport. */
   hover?: true;
+  /** The render-on-demand case is measured against an overflow:hidden box (see HiddenEntry.bandHedged): the advice is hedged. */
+  bandHedged?: true;
   /** The element is shown after an interaction (a tooltip, menu, dialog, popover or a closed-state wrapper a component opens). */
   revealed?: true;
   /** A hidden viewport was not re-read (past REVEAL_CAP), so the reason is the snapshot's and unverified. */
@@ -291,6 +299,10 @@ export interface HiddenEntry {
   lazy?: boolean;
   /** The reading was not re-read (see HiddenFix.unstable). */
   unstable?: boolean;
+  /** Inside the lazy band (both axes) at the snapshot: lazy loads it at once there (see HiddenFix.action "render-on-demand"). */
+  inBand?: boolean;
+  /** The band was measured against an overflow:hidden box: the deferral is unverified, so the advice is hedged. */
+  bandHedged?: boolean;
 }
 
 /** The hidden fix of an element from its entries (one per viewport it was measured at), or undefined when it is shown on load everywhere. */
@@ -305,11 +317,22 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   const shownIn = entries.filter((e) => e.hidden === undefined).map((e) => e.viewport.name);
   const alreadyLazy = hidden.some((e) => e.lazy === true);
   const onlyClipped = reasons.every((r) => r === "clipped");
+  // A clipped element inside the vertical lazy band is loaded by loading="lazy" at once: lazy does not defer it there, so the fix is to
+  // render it on demand, never lazy (rc5: a carousel slide or marquee item, mantine-docs 2, primevue 1, svelte-dev 4, react-dev 10).
+  const inLazyBand = hidden.length > 0 && hidden.every((e) => e.inBand === true) && onlyClipped && !inPanel && !hover && !revealed;
+  const bandHedged = inLazyBand && hidden.some((e) => e.bandHedged === true);
   // A responsive twin: shown on load somewhere, and hidden by a rule that is not a carousel's clipping.
   const action: HiddenAction =
-    shownIn.length > 0 && !onlyClipped ? "responsive" : reasons.includes("clipped") || inPanel || hover || revealed ? "lazy" : "never-shown-on-load";
+    shownIn.length > 0 && !onlyClipped
+      ? "responsive"
+      : inLazyBand
+        ? "render-on-demand"
+        : reasons.includes("clipped") || inPanel || hover || revealed
+          ? "lazy"
+          : "never-shown-on-load";
   return {
     reasons,
+    ...(bandHedged ? { bandHedged: true as const } : {}),
     inPanel,
     ...(hover ? { hover: true as const } : {}),
     ...(revealed ? { revealed: true as const } : {}),
@@ -339,6 +362,8 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
       revealed: m.img.revealed === true,
       lazy: m.img.lazy === true,
       unstable: m.img.unstable === "unknown",
+      inBand: m.img.inBand === true,
+      bandHedged: m.img.bandHedged === true,
     })),
     viewportCount,
   );
@@ -351,7 +376,7 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
 export function hiddenTotalsOf(records: ImageRecord[], viewportCount: number): HiddenPage | undefined {
   const hidden = records.flatMap((r) => (r.hidden !== undefined ? [r] : []));
   if (hidden.length === 0) return undefined;
-  const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "never-shown-on-load": 0 };
+  const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 };
   for (const r of hidden) cases[r.hidden!.action]++;
   // A file several records share (background layers of one image, or a repeated element) is one file: its bytes count once,
   // at the largest of its records. A record with no URL is its own file.
@@ -522,6 +547,13 @@ function sizesOf(measured: { viewportWidth: number; renderedWidth: number; chain
     slot: m.chain ? slotAt(m.chain, m.viewportWidth) : undefined,
   }));
   return deriveSizesFromLayout(points);
+}
+
+/** Whether two sizes values are the same attribute text, ignoring the spaces (a missing value is never the same). */
+export function sameSizes(current: string | undefined, proposed: string | undefined): boolean {
+  if (current === undefined || proposed === undefined) return false;
+  const norm = (text: string): string => text.replace(/\s+/g, "").toLowerCase();
+  return norm(current) === norm(proposed);
 }
 
 /** An image record that has something to fix: bytes saved, or a sizes value that differs from the current one. */
@@ -701,11 +733,11 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const scoped = members.filter((m) => inProposalScope(m, pageUrl, widths));
     const saved = scoped.reduce((sum, m) => sum + m.exact + m.est, 0) / viewportCount;
     const savedSizes = scoped.reduce((sum, m) => sum + m.exact, 0) / viewportCount;
-    const addedForSharpness = scoped.reduce((sum, m) => sum + m.growth, 0) / viewportCount;
     // The proposal is checked at every measured viewport. One undersized there is not a saving: no sizes value, and its
     // bytes are left out (the quality part stays).
     const left = sizes === undefined ? undefined : undersizedProposal(sizes.value, measuredPoints(members), (srcset) => parseSrcset(srcset, pageUrl));
-    const keepSizes = sizes !== undefined && left === undefined;
+    // A proposal the page already has is applied: its saving is realised in the served bytes, so it is not a pending saving either.
+    const keepSizes = sizes !== undefined && left === undefined && !sameSizes(member.img.sizes, sizes.value);
     const savedEff = keepSizes ? saved : saved - savedSizes;
     const savedSizesEff = keepSizes ? savedSizes : 0;
     // A plain image with no srcset: the sizes attribute does nothing without one, so no sizes proposal; its saving is the
@@ -728,11 +760,28 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
 
     // A hidden fix first: an element never shown on load gets no animated encode either (its bytes are not a saving).
     const hiddenFix = hiddenFixOf(members, viewportCount);
+    // The sharpness bytes: a plain image's growth is the proposed variant the browser picks at each viewport (the same widths the
+    // srcset line prints), not the variant of its own need; a srcset image's growth is measured or estimated per viewport (remote.ts).
+    // The plain members' growth is written back here, so the per-image rows of the report carry the same bytes as the record (they sum
+    // to the viewport's figure). A plain image's growth is always an upscale estimate; a srcset image's is measured unless marked approx.
+    if (plainNoSrcset) {
+      const variantWidths = srcsetWidthsOf(members.map((m) => m.needed), member.sourcePx);
+      for (const m of members) {
+        if (m.kind !== "plain") continue;
+        m.growth = plainGrowthOf(m.bytes, m.pixelWidth, wantedOf(m), variantWidths, m.sourcePx);
+        m.growthApprox = true;
+      }
+    }
+    const addedForSharpness = scoped.reduce((sum, m) => sum + m.growth, 0) / viewportCount;
+    const sharpnessApprox = scoped.some((m) => m.growth > 0 && m.growthApprox === true);
     const fix: ImageFix = {
       bytes: plainNoSrcset || resizeOnly
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }
         : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
+    if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
+    // The source's width, when it is known, on every record: a below-need hint says the source is the limit from it, with or without a srcset (astrowind-rc5 4).
+    if (member.sourcePx !== undefined) fix.sourcePx = member.sourcePx;
     if (member.cdnQuality !== undefined) fix.cdnQuality = { ...member.cdnQuality };
     if (member.formatAuto === true && lossless) fix.formatHandled = true;
     if (animatedMember?.animated !== undefined && hiddenFix?.shownIn.length !== 0) {
@@ -767,9 +816,10 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         };
         notes.push(`srcset: no srcset today; variants at ${widths.join("w, ")}w (the saving is a resize)`);
       }
-    } else if (keepSizes && allSrcsetOf(member.img).trim() !== "") {
+    } else if (keepSizes && allSrcsetOf(member.img).trim() !== "" && !sameSizes(member.img.sizes, sizes?.value)) {
       // A sizes proposal needs a srcset to act on: without one the browser ignores sizes, so the proposal is never offered (a
-      // no-srcset image gets the variant advice above, or nothing).
+      // no-srcset image gets the variant advice above, or nothing). A proposal the page already has is applied, not a change: no
+      // sizes line, and no "X -> X" in the after scan (astrowind-rc5 2, bakerydemo-rc5 5, astro-bloomfolio-rc5 3).
       fix.sizes = { value: sizes.value, basis: sizes.basis, rung, branches: sizes.branches };
       const sized = sizes.branches.map((b) => b.basis);
       const formulas = sized.filter((b) => b === "layout-formula").length;

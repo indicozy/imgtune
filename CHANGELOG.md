@@ -58,6 +58,76 @@
   +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
   transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
   strip share, so no new file is reported.
+- A sizes hint's file:line is the file that writes the sizes attribute. The text search matched the image's URL first, which on
+  astrowind is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
+  `index.astro`. When the sizes value occurs on exactly one source line, that line is the location (astrowind-rc5 1). A value
+  written on more than one line, or too short to name one (`100vw`), falls back to the URL as before.
+- The width a URL-parameter make-it names (`w=`) is the largest need over the viewports, not the reference viewport's. A URL with a
+  height (`h=`, for a crop) gets its height scaled in proportion, so the crop keeps its ratio.
+
+- The lazy band is measured on both axes. A clipped element is inside it only when it is within the band of the viewport
+  vertically and of its nearest scroll or clip box horizontally (Chrome 121+ applies the lazy threshold to horizontal scroll
+  containers). A scroll container (overflow auto or scroll) now clips what lies past its box, as overflow hidden does, so a
+  scroll-snap carousel's slides are hidden copies. Inside an overflow hidden box the advice is hedged ("lazy may not defer it there;
+  rendering it on demand does"); inside a scroll container it is categorical.
+
+- A below-need image says the source is the limit whether or not it has a srcset: the record carries the source's width (`sourcePx`).
+  Before, only a srcset record had it, so an original whose 144 px file was needed at 432 px still got "add a larger variant".
+
+- The sharpness growth of an estimated upscale is capped at the source's width when it is known, and at three times the served width
+  when it is not. Every growth that was not measured is marked "est." in the hints, the check report, the summary table, the
+  comment and the JSON (`sharpnessGrowthApprox`). The per-image rows of a plain image without a srcset carry the same growth as its
+  record, so the rows add up to the viewport figure.
+
+- A sizes hint's file:line can be the file that writes the sizes attribute. The text search tries the image's URL, asset or
+  rendition first. The sizes value breaks a tie among those lines (narrowed by the owner files and the alt text, data files never
+  returned), or finds the line when the URL finds nothing. A URL with one line keeps that line, so the astrowind page case is not
+  changed when the URL is unique. The hint names the sizes attribute as the match.
+
+- A URL that takes a width parameter gets a make-it line that names the width too. An Unsplash avatar served at `w=64&dpr=2` for a
+  75 device px need got "change the URL's parameters to fm=avif" and no w, and with the format already avif no line at all
+  (radix-website-rc5 1). The line now names `w=<device width>` (and `fm=` when the format changes). The format row's estimate
+  (3 to 5 times the measured saving) is a resize the applied change did not make: the saving is booked as resize plus format,
+  and the measured change was the format alone. The line now asks for both, so the next validation can measure both.
+
+- A saving under 1 KB is printed in bytes: "saves 154 B/view", not "saves 0 KB/view" (astro-docs-rc5 3). Whole KB above 1 KB, as before.
+- A loaded-but-not-shown copy with no counted saving or sharpness says "no saving counted: N KB/view loaded but not shown", not
+  "saves 0 KB/view, +0 KB sharpness" (astro-docs-rc5 2: the clipped avatars were listed with a zero saving). The copy stays in the list:
+  its bytes are a finding, and the owner decides whether the copy is needed.
+
+- A below-need image whose source is its largest file is not told to "add a larger variant". The variants stop at the source's own
+  width, so such a hint now says the source is the limit (no larger variant can be made, a larger source is the only fix). Before,
+  the astro-docs avatars (84 px source, 168 px needed at DPR 3) said "add a larger variant" while their make-it lines resized to
+  60 and 84 px, and the bakerydemo hero said the same of a 1080 px original. Where the source is larger than the largest file,
+  the advice keeps the larger variant, now capped "up to the source's N px".
+
+- An applied sizes change is not listed as a pending change. The page's own sizes (on the `<img>`, or on the `<picture>`'s `<source>`
+  that holds the served file when the img has none) are read as the current sizes, so a proposal the page already has gives no "sizes X -> X" line and no
+  saving. Before, the after scan listed the applied sizes again on astrowind, bakerydemo, shadcn-svelte (a `<picture>` source) and
+  svelte-dev (a `<picture>` source), and astro-bloomfolio kept a no-op sizes line.
+
+- A clipped image inside the vertical lazy band is "render on demand", never "add loading=lazy". A carousel slide or marquee item
+  clipped sideways (mantine-docs, primevue, svelte-dev, react-dev carousels) gave the action "lazy" with the sideways text beside
+  it, so the agent got both. loading="lazy" loads an element within about 1250 px of the viewport at once, so it defers nothing
+  there. The scan now records whether a hidden element's box is inside that band at the snapshot (`inBand`, LAZY_BAND_PX); an
+  element clipped inside the band is "render on demand" (a new hidden action, counted as "render on demand N" in the summary line).
+  An element outside the band keeps "lazy". Before, an already-lazy clipped image inside the band got the "add lazy again" advice
+  (react-dev-rc5 2 and 4).
+
+- A theme logo is not "remove it". A colour-scheme copy whose display class is any `hidden` variant (`light:sl-hidden` on Starlight's
+  dark logo, `dark:tw-hidden`) is a pair, and so is a `-visible` switch whose mode is known (react-dev's `uwu-visible` logo, shown
+  only while <html> carries the `uwu` mode class; a `theme-*` class or a class on <html>/<body>). `overflow-visible`, `is-visible` and
+  the breakpoint twins are not switches, and `dark:overflow-hidden` is not a display variant. Before, the scan ran in light mode and could not flip those classes, so the logo got the
+  "never shown on load: remove it" advice (starlight-rc5 5, react-dev-rc5 7). The pair check is unchanged for breakpoint twins
+  (`mobile-hidden`), which still get the responsive-twin advice.
+
+- A fix that makes an image wider adds bytes, and its prediction now says so. An undersized image (a larger candidate exists and the
+  browser picked one below 0.9 x its need), a below-need image (the largest file the page offers is below 0.9 x the wanted width),
+  or a plain image whose proposed variant is wider than its file is booked as sharpness
+  growth, not as a saving. The growth of a file that was not measured wider is an estimate (marked "est."). Before, an undersized
+  plain image was booked as a saving on the viewports that were not undersized (starlight-rc5: +0.9 KB predicted, +21.4 KB measured),
+  and a below-need srcset image was booked as a saving (astro-bloomfolio-rc5: +0.6 to +1.4 KB predicted, 5 to 13 KB added).
+
 - `scan --locate-only` finds the source of an image the dev build cannot name, by a search of the project text. Before, an Astro,
   Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the
   flagged images on the validation apps: vuetify-docs, astrowind, bakerydemo, tldraw). A flagged image with no file after the join is

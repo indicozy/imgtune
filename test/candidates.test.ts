@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { belowNeedOf, evalSizesSlot, isDerivativeUrl, origWidthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "../src/candidates.js";
+import { belowNeedOf, evalSizesSlot, isDerivativeUrl, origWidthOf, plainGrowthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, upscaledBytesOf, type ProposalPoint } from "../src/candidates.js";
 import { isPlainNoSrcset } from "../src/images.js";
 import { parseSrcset } from "../src/srcset-parse.js";
 
@@ -146,5 +146,27 @@ describe("belowNeedOf: the largest file below the uncapped need (val4 react-dev 
     expect(belowNeedOf(96, 96)).toBeUndefined();
     expect(belowNeedOf(90, 96)).toBeUndefined();
     expect(belowNeedOf(0, 96)).toBeUndefined();
+  });
+});
+
+describe("plainGrowthOf (bug 1: a wider proposed variant adds bytes)", () => {
+  it("is zero when the picked variant is not wider than the file served", () => {
+    expect(plainGrowthOf(2904, 96, 64, [70, 150, 170])).toBe(0);
+    expect(plainGrowthOf(2904, 96, 60, [70])).toBe(0);
+  });
+
+  it("books the estimated bytes of the variant the browser picks, from the proposed widths", () => {
+    // Need 112 px: the proposal's 150 px file is picked, so the growth is 150 px over the 96 px served.
+    expect(plainGrowthOf(2904, 96, 112, [70, 150, 170])).toBe(upscaledBytesOf(2904, 96, 150) - 2904);
+    // Need 168 px: the 170 px file.
+    expect(plainGrowthOf(2904, 96, 168, [70, 150, 170])).toBe(upscaledBytesOf(2904, 96, 170) - 2904);
+  });
+
+  it("takes the largest proposed width when none reaches the need", () => {
+    expect(plainGrowthOf(2904, 96, 400, [70, 150, 170])).toBe(upscaledBytesOf(2904, 96, 170) - 2904);
+  });
+
+  it("is zero with no proposed widths", () => {
+    expect(plainGrowthOf(2904, 96, 168, [])).toBe(0);
   });
 });

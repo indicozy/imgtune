@@ -36,6 +36,8 @@ import {
   isServedShortSrcset,
   makeFileLine,
   urlParamsOf,
+  saveKb,
+  urlHeightFor,
 } from "../src/hints.js";
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
@@ -1578,6 +1580,29 @@ describe("makeFileLine: a URL that resizes on request names the parameter, not a
     expect(line).not.toMatch(/sharp/);
   });
 
+  it("names the width as well as the format for a width-only URL (radix-website-rc5 1: the line named fm=avif and not w=)", () => {
+    const line = makeFileLine({ ...base, srcset: undefined, width: 75, urlParams: "params", format: { current: "avif", best: "avif" } }) as string;
+    expect(line).toContain("change the image URL's parameters to w=75 (w is the device width");
+    expect(line).not.toContain("fm=avif");
+    const both = makeFileLine({ ...base, srcset: undefined, width: 75, urlParams: "params", format: { current: "jpeg", best: "avif" } }) as string;
+    expect(both).toContain("parameters to w=75&fm=avif");
+  });
+
+  it("names the largest need over the viewports as w, not the reference viewport's (Fable review 7)", () => {
+    const line = makeFileLine({ ...base, srcset: undefined, width: 75, urlWidthPx: 120, urlParams: "params", format: { current: "avif", best: "avif" } }) as string;
+    expect(line).toContain("parameters to w=120 (w is the device width");
+    expect(line).not.toContain("w=75");
+  });
+
+  it("scales h in proportion when the URL has a height (a crop keeps its ratio)", () => {
+    const src = "https://images.unsplash.com/photo-1?w=720&h=400&fit=crop&q=80";
+    const line = makeFileLine({ ...base, src, srcset: undefined, width: 120, urlWidthPx: 120, urlParams: "params", format: { current: "avif", best: "avif" } }) as string;
+    // 400 x 120 / 720 = 66.7, so h=67.
+    expect(line).toContain("parameters to w=120&h=67 (w is the device width");
+    expect(urlHeightFor("https://example.test/a.jpg", 120)).toBeUndefined();
+    expect(urlHeightFor("https://example.test/a.jpg?h=300", 120)).toBe("h=<300 scaled to w=120>");
+  });
+
   it("names Cloudinary's transformation syntax for a Cloudinary image", () => {
     expect(urlParamsOf("cloudinary", "https://res.cloudinary.com/demo/image/upload/hero.jpg")).toBe("cloudinary");
     const line = makeFileLine({ ...base, urlParams: "cloudinary" }) as string;
@@ -1649,5 +1674,63 @@ describe("below-need wording: one line, the resize target, and a hint of its own
     const r = record("only-below", { saved: 0 });
     r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 56, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } }] as ImageRecord["perViewport"];
     expect(hasFix(r)).toBe(true);
+  });
+});
+
+describe("below-need wording when the source is the limit (rc5 astro-docs 1, bakerydemo 3)", () => {
+  it("names the source as the limit and does not ask for a larger variant when the largest file is the source", () => {
+    const r = record("avatar-84", { saved: 0 });
+    r.fix.srcset = { widths: [60, 84], largest: 168, source: 84, served: 84, display: 168, displayDpr: 3 };
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 56, neededPx: 84, wantedPx: 168, servedBytes: 3000, undersized: true, loaded: true, servedPx: 84, belowNeed: { largestPx: 84, wantedPx: 168 } }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("the source's own width (the source is 84 px): no larger variant can be made");
+    expect(text).not.toContain("add a larger variant");
+  });
+
+  it("keeps the larger-variant advice, capped at the source, when the largest file is below the source", () => {
+    const r = record("avatar-400", { saved: 0 });
+    r.fix.srcset = { widths: [96, 200], largest: 200, source: 400, served: 96, display: 168, displayDpr: 3 };
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 56, neededPx: 168, wantedPx: 168, servedBytes: 3000, undersized: true, loaded: true, servedPx: 96, belowNeed: { largestPx: 96, wantedPx: 168 } }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("add a larger variant, up to the source's 400 px (or raise the requested width)");
+  });
+});
+
+describe("small savings and hidden-only rows (rc5 astro-docs 2, 3)", () => {
+  it("prints a saving under 1 KB in bytes, not as 0 KB", () => {
+    expect(saveKb(154)).toBe("154 B");
+    expect(saveKb(224.3)).toBe("224 B");
+    expect(saveKb(0)).toBe("0 B");
+    expect(saveKb(2048)).toBe("2 KB");
+    expect(saveKb(15 * 1024)).toBe("15 KB");
+  });
+
+  it("says 'saves 154 B/view' for an image that saves 154 B", () => {
+    const r = record("tiny-save", { saved: 154 });
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("saves 154 B/view");
+    expect(text).not.toContain("saves 0 KB");
+  });
+
+  it("names a loaded-but-not-shown copy with no counted saving by its bytes, not as 'saves 0 KB'", () => {
+    const r = record("clipped-avatar", { saved: 0 });
+    r.hidden = { reasons: ["clipped"], inPanel: false, viewports: ["iphone-15"], of: 2, widths: { "iphone-15": 390 }, shownIn: ["desktop"], action: "lazy", perViewBytes: 1778.7 };
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("no saving counted: 2 KB/view loaded but not shown");
+    expect(text).not.toContain("saves 0 KB/view");
+  });
+});
+
+describe("the source is the limit without a srcset (Fable review 5, astrowind-rc5 4)", () => {
+  it("says the source is the limit from the record's own source width, when there is no srcset", () => {
+    const r = record("avatar-144", { saved: 0 });
+    r.fix.sourcePx = 144;
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 144, neededPx: 144, wantedPx: 432, servedBytes: 9000, undersized: true, loaded: true, servedPx: 144, belowNeed: { largestPx: 144, wantedPx: 432 } }] as ImageRecord["perViewport"];
+    const hint = hintsOf(page([r]))[0];
+    expect(hint.srcset).toBeUndefined();
+    expect(hint.sourcePx).toBe(144);
+    const text = renderHint(hint, 1).join("\n");
+    expect(text).toContain("the source's own width (the source is 144 px): no larger variant can be made");
+    expect(text).not.toContain("add a larger variant");
   });
 });
