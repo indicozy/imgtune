@@ -1589,6 +1589,14 @@ describe("makeFileLine: a URL that resizes on request names the parameter, not a
     expect(both).toContain("parameters to w=75&fm=avif");
   });
 
+  it("says the dpr is dropped only when the URL has a dpr to drop (mantine-docs-rc8 3)", () => {
+    const withDpr = makeFileLine({ ...base, src: "https://images.unsplash.com/photo-1?w=720&dpr=2&q=80", srcset: undefined, width: 75, urlParams: "params", format: { current: "avif", best: "avif" } }) as string;
+    expect(withDpr).toContain("the URL's dpr is then dropped");
+    const noDpr = makeFileLine({ ...base, src: "https://images.unsplash.com/photo-1?w=720&q=80", srcset: undefined, width: 75, urlParams: "params", format: { current: "avif", best: "avif" } }) as string;
+    expect(noDpr).toContain("parameters to w=75 (w is the device width the image needs) (the host");
+    expect(noDpr).not.toContain("dpr");
+  });
+
   it("names the largest need over the viewports as w, not the reference viewport's (Fable review 7)", () => {
     const line = makeFileLine({ ...base, srcset: undefined, width: 75, urlWidthPx: 120, urlParams: "params", format: { current: "avif", best: "avif" } }) as string;
     expect(line).toContain("parameters to w=120 (w is the device width");

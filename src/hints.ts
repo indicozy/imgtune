@@ -815,7 +815,8 @@ export function makeFileLine(hint: Hint): string | undefined {
         : urlWidth !== undefined
           ? [`w=${urlWidth}`, heightPart, formatPart].filter((p): p is string => p !== undefined).join("&")
           : `fm=${ext}`;
-    const devicePx = urlWidth !== undefined ? " (w is the device width the image needs; the URL's dpr is then dropped)" : "";
+    // The dpr note only when the URL has a dpr to drop (radix/mantine: a URL with only w and q has none, so the note would name nothing).
+    const devicePx = urlWidth !== undefined ? (urlHasParam(hint.src, "dpr") ? " (w is the device width the image needs; the URL's dpr is then dropped)" : " (w is the device width the image needs)") : "";
     return `make it: no file to make: change the image URL's parameters to ${params}${devicePx} (the host resizes or converts on request; check the host supports them)`;
   }
   if (hint.framework === "astro") {
@@ -830,6 +831,15 @@ export function makeFileLine(hint: Hint): string | undefined {
     return `make it (sharp, one file per width): ${steps}`;
   }
   return `make it (sharp): npx sharp-cli -i ${input} -o <name>.${ext}`;
+}
+
+/** Whether a URL carries the query parameter (an unparsable URL has none). */
+export function urlHasParam(src: string | undefined, name: string): boolean {
+  try {
+    return new URL(src ?? "").searchParams.has(name);
+  } catch {
+    return false;
+  }
 }
 
 /**
