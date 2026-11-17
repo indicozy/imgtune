@@ -718,7 +718,9 @@ export function renderHint(hint: Hint, rank: number): string[] {
     // A limited srcset says the same as the below-need line (the largest variant is below the need): one line for that fact.
     if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
   }
-  else if (hint.width === undefined && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
+  // A sizes proposal is printed whatever the resize width: a listing card with a width target and a layout-formula sizes is one change
+  // (bakerydemo-rc6 2: the width suppressed the sizes line that hints.json carried).
+  else if ((hint.width === undefined || hint.sizes.proposed !== undefined) && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
     lines.push(`   sizes ${safeText(hint.sizes.current ?? "none")} -> ${safeText(hint.sizes.proposed ?? "-")} (${hint.sizes.basis ?? "-"})`);
     if (hint.sizesSlot !== undefined) lines.push(sizesSlotLine(hint.sizesSlot));
   }

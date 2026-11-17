@@ -2,6 +2,9 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A sizes proposal is printed for a listing card that also has a resize width. Before, the width suppressed the "sizes X -> Y" line, so the
+  readable hints dropped a change that hints.json carried (bakerydemo-rc6 2).
+
 - Growth of a below-need image is the bytes of a wider real file the page offers, and nothing else. The growth candidate is the smallest
   candidate covering the wanted width, or the largest when none does; its measured bytes are counted when it is wider than the file
   served. Below need with no wider real file, a larger variant is an estimate: it is shown in the hint ("would add about X, est., not
