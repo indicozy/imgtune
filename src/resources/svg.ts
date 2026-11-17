@@ -104,7 +104,7 @@ async function measureSvg(body: Buffer, text: string): Promise<{ before: { bytes
   const saved = before.bytes - after.bytes;
   // A saving under the bar is not worth the render: the fidelity is not computed (quality 0 reads as no claim).
   const quality = saved < before.bytes * MIN_SAVING_SHARE ? 0 : await fidelity(body, Buffer.from(optimised));
-  return { before, after, quality, optimisedBytes: optimised.length, saved };
+  return { before, after, quality, optimisedBytes: Buffer.byteLength(optimised), saved };
 }
 
 async function analyzeOne(record: ResourceRecord, body: Buffer): Promise<ResourceFinding[]> {
@@ -138,8 +138,14 @@ async function analyzeOne(record: ResourceRecord, body: Buffer): Promise<Resourc
   const measured = await heavyValue(`svg:measure:${digestOf(body)}`, () => measureSvg(body, text));
   if (measured === undefined) return findings;
   const { before, after, quality, optimisedBytes } = measured;
-  const saved = before.bytes - after.bytes;
-  if (saved < before.bytes * MIN_SAVING_SHARE || !(quality >= FIDELITY_BAR)) return findings;
+  // The basis is what the server sends (val5 radix-website 2): brotli when the response is compressed, else the raw bytes. A
+  // file sent uncompressed saves its raw bytes now; brotli on top of the optimised file is the compression finding's saving.
+  const compressed = record.contentEncoding !== undefined;
+  const basisBefore = compressed ? before.bytes : body.length;
+  const basisAfter = compressed ? after.bytes : optimisedBytes;
+  const saved = basisBefore - basisAfter;
+  if (saved < basisBefore * MIN_SAVING_SHARE || !(quality >= FIDELITY_BAR)) return findings;
+  const sent = compressed ? `${record.contentEncoding} ${kb(basisBefore)} → ${kb(basisAfter)}` : `sent uncompressed ${kb(basisBefore)} → ${kb(basisAfter)}`;
 
   findings.unshift({
     id,
@@ -148,16 +154,19 @@ async function analyzeOne(record: ResourceRecord, body: Buffer): Promise<Resourc
     bytes: body.length,
     savedBytes: saved,
     estimate: false,
-    title: `svg ${name}: SVGO (floatPrecision 2) ${kb(body.length)} → ${kb(optimisedBytes)}, brotli ${kb(before.bytes)} → ${kb(after.bytes)}, render SSIMULACRA2 ${quality.toFixed(1)}`,
+    title: `svg ${name}: SVGO (floatPrecision 2) ${kb(body.length)} → ${kb(optimisedBytes)}, ${sent}, render SSIMULACRA2 ${quality.toFixed(1)}`,
     fix: [
       `npx svgo --precision=2 <file>.svg -o <file>.min.svg  (default preset; check the render at display size)`,
-      `expected brotli ${kb(after.bytes)} (now ${kb(before.bytes)}); serve the optimised file, keep the original under version control`,
+      compressed
+        ? `expected ${record.contentEncoding} ${kb(basisAfter)} (now ${kb(basisBefore)}); serve the optimised file, keep the original under version control`
+        : `expected ${kb(optimisedBytes)} raw (now ${kb(body.length)}); serve the optimised file, keep the original under version control`,
     ],
     details: {
       rawBefore: body.length,
       rawAfter: optimisedBytes,
       brotliBefore: before.bytes,
       brotliAfter: after.bytes,
+      basis: compressed ? "served" : "raw",
       ssimulacra2: quality,
       ...(before.estimate || after.estimate ? { brotliEstimate: true } : {}),
     },

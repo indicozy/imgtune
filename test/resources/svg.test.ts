@@ -89,6 +89,26 @@ describe("svg analyzer", () => {
     expect(f!.details?.ssimulacra2).toBeGreaterThanOrEqual(FIDELITY_BAR);
   });
 
+  it("saves the raw bytes when the response is sent uncompressed (val5 radix-website 2)", async () => {
+    const body = Buffer.from(verboseSvg());
+    const out = await analyzer.analyze([record(PAGE + "grid.svg", body)], CTX);
+    const f = out.find((x) => x.id.startsWith("svg:") && !x.id.includes(":raster"));
+    expect(f).toBeDefined();
+    expect(f!.details?.basis).toBe("raw");
+    expect(f!.savedBytes).toBe(body.length - (f!.details?.rawAfter as number));
+    expect(f!.fix.join("\n")).toContain("raw");
+  });
+
+  it("saves the brotli bytes when the response is compressed", async () => {
+    const body = Buffer.from(verboseSvg());
+    const compressed = { ...record(PAGE + "grid.svg", body), contentEncoding: "br" };
+    const out = await analyzer.analyze([compressed], CTX);
+    const f = out.find((x) => x.id.startsWith("svg:") && !x.id.includes(":raster"));
+    expect(f).toBeDefined();
+    expect(f!.details?.basis).toBe("served");
+    expect(f!.savedBytes).toBe((f!.details?.brotliBefore as number) - (f!.details?.brotliAfter as number));
+  });
+
   it("does not report an SVG that is already minimal", async () => {
     const tiny = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#000"/></svg>`.padEnd(2100, " ");
     const out = await analyzer.analyze([record(PAGE + "tiny.svg", Buffer.from(tiny))], CTX);
