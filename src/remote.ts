@@ -1214,6 +1214,8 @@ export interface ObservedImage {
   currentSrc: string;
   renderedWidth: number;
   renderedHeight: number;
+  /** The element's width attribute (absolute px), when it has one: Astro's densities are relative to it (astro-docs-rc8 1). */
+  attrWidth?: number;
   srcset: string;
   sizes?: string;
   classes: string;
@@ -1934,6 +1936,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           nextImage: img.hasAttribute("data-nimg"),
           inFirstViewport: rect.bottom > 0 && rect.top < window.innerHeight,
           lazy: img.loading === "lazy",
+          ...(Number.parseInt(img.getAttribute("width") ?? "", 10) > 0 ? { attrWidth: Number.parseInt(img.getAttribute("width") ?? "", 10) } : {}),
           ...(img.getAttribute("fetchpriority") ? { fetchpriority: (img.getAttribute("fetchpriority") as string).toLowerCase() } : {}),
           ...(hidden !== undefined
             ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}), ...(hidden.revealed ? { revealed: true as const } : {}) }

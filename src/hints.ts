@@ -94,6 +94,8 @@ export interface Hint {
   ownerChain?: OwnerSource[];
   /** The rendered width range over the viewports the image was measured at, in CSS px. */
   rendered?: { min: number; max: number };
+  /** The element's width attribute (absolute px) when it has one: the base of Astro's densities (astro-docs-rc8 1). */
+  attrWidth?: number;
   /** Each measured viewport's width and the rendered width of the image there (the points a group's sizes is fitted to). */
   measured?: SizePoint[];
   selector: string;
@@ -316,6 +318,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     });
     if (measured.length > 0) hint.measured = measured;
     if (record.fix.width !== undefined) hint.width = record.fix.width;
+    if (record.current.attrWidth !== undefined) hint.attrWidth = record.current.attrWidth;
     const slot = sizesSlotOf(record);
     if (slot !== undefined) hint.sizesSlot = slot;
     const below = belowNeedOfRecord(record);
@@ -482,7 +485,7 @@ export function isServedShortSrcset(srcset: Hint["srcset"] | undefined): boolean
 }
 
 /** The srcset advice of a plain image with no srcset: the variants to serve, and the srcset and sizes to add. */
-export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>, framework?: Hint["framework"]): string {
+export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>, framework?: Hint["framework"], base?: { width: number; rendered: number }): string {
   const candidates = srcset.widths.map((w) => `… ${w}w`).join(", ");
   const sizes = srcset.sizes !== undefined ? safeText(srcset.sizes) : "the rendered CSS width per viewport";
   const head = `srcset: no srcset today; serve variants at ${srcsetWidthLabel(srcset.widths)}`;
@@ -499,7 +502,7 @@ export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>, framework?: Hi
     // No known source: the served file is all there is to say, and the variants may need a larger request or more densities.
     return (
       `${head} and add srcset="${candidates}" sizes="${sizes}"; ` +
-      `served at ${srcset.served} px, the display needs up to ${srcset.display} px${dpr}: ${morePixelsAdvice(framework)}`
+      `served at ${srcset.served} px, the display needs up to ${srcset.display} px${dpr}: ${morePixelsAdvice(framework, base)}`
     );
   }
   return `${head} (largest needed ${srcset.largest} px) and add srcset="${candidates}" sizes="${sizes}"`;
@@ -724,7 +727,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
       const cap = source !== undefined ? `, up to the source's ${source} px` : "";
       // The larger variant's bytes are an estimate the page does not realise yet: shown, not counted in the saving or the sharpness.
       const adds = hint.belowNeedAdds !== undefined && hint.belowNeedAdds > 0 ? `; a larger variant would add about ${saveKb(hint.belowNeedAdds)} (est., not counted)` : "";
-      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap}; for more pixels without a larger rendered size, ${morePixelsAdvice(hint.framework)}${target}${adds}`);
+      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap}; for more pixels without a larger rendered size, ${morePixelsAdvice(hint.framework, densityBaseOf(hint))}${target}${adds}`);
     }
   } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
     lines.push(`   width ${hint.width}px (device pixels needed)`);
@@ -733,7 +736,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
     // No srcset or sizes line: the host's variants are the fix (see above).
   } else if (hint.srcset !== undefined) {
     // A limited srcset says the same as the below-need line (the largest variant is below the need): one line for that fact.
-    if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset, hint.framework)}`);
+    if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset, hint.framework, densityBaseOf(hint))}`);
   }
   // A sizes proposal is printed whatever the resize width: a listing card with a width target and a layout-formula sizes is one change
   // (bakerydemo-rc6 2: the width suppressed the sizes line that hints.json carried).
@@ -789,8 +792,23 @@ export function renderHint(hint: Hint, rank: number): string[] {
  * props keep the layout: Astro's width sets the rendered size in layout="fixed" and "constrained", and next/image's width and height
  * set the layout. A plain img keeps its width attribute. The framework is the one the make-it line uses (hint.framework).
  */
-export function morePixelsAdvice(framework: Hint["framework"]): string {
+/**
+ * The Astro densities base: densities multiply the `width` attribute, so a width that differs from the rendered CSS size makes 1x, 2x and 3x
+ * the wrong files (astro-docs-rc8 1: width 72 rendered at 48 px gave 216 px where 144 was needed). Undefined when the two agree, or the
+ * rendered size is not one value.
+ */
+export function densityBaseOf(hint: Pick<Hint, "attrWidth" | "rendered">): { width: number; rendered: number } | undefined {
+  if (hint.attrWidth === undefined || hint.rendered === undefined) return undefined;
+  if (hint.rendered.min !== hint.rendered.max) return undefined;
+  const rendered = Math.round(hint.rendered.max);
+  return hint.attrWidth !== rendered ? { width: hint.attrWidth, rendered } : undefined;
+}
+
+export function morePixelsAdvice(framework: Hint["framework"], base?: { width: number; rendered: number }): string {
   if (framework === "astro") {
+    if (base !== undefined) {
+      return `Astro <Image>/<Picture>: densities are relative to width=${base.width}, but the image renders at ${base.rendered} px: set width to ${base.rendered} and add densities={[1, 2, 3]} (or widths with sizes); the 1x, 2x and 3x files are then ${base.rendered}, ${base.rendered * 2} and ${base.rendered * 3} px`;
+    }
     return `Astro <Image>/<Picture>: add densities={[1, 2, 3]} (or widths with sizes) and keep width, which sets the rendered size in layout="fixed" and "constrained"`;
   }
   if (framework === "next") {

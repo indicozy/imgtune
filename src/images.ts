@@ -440,6 +440,8 @@ export interface ImageRecord {
     qualityAssumed?: boolean;
     format?: string;
     naturalWidth?: number;
+    /** The element's width attribute, when it has one (Astro's densities are relative to it). */
+    attrWidth?: number;
   };
   lazy?: boolean;
   /** The element's fetchpriority attribute, lower-cased, when it has one (see loading.ts). */
@@ -886,6 +888,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         qualityAssumed: current?.assumed,
         format: served,
         naturalWidth: member.pixelWidth > 0 ? member.pixelWidth : undefined,
+        ...(member.img.attrWidth !== undefined ? { attrWidth: member.img.attrWidth } : {}),
       },
       lazy: member.img.lazy,
       ...(member.img.fetchpriority !== undefined ? { fetchpriority: member.img.fetchpriority } : {}),

@@ -34,7 +34,9 @@ import {
   srcsetLineOf,
   isLimitedSrcset,
   isServedShortSrcset,
+  densityBaseOf,
   makeFileLine,
+  morePixelsAdvice,
   urlParamsOf,
   saveKb,
   urlHeightFor,
@@ -1800,5 +1802,30 @@ describe("more pixels without a larger rendered size, by framework (astrowind-rc
     expect(srcsetLineOf({ widths: [70, 112, 168], largest: 168, served: 96, display: 168, displayDpr: 3 }, "astro")).toContain(
       'served at 96 px, the display needs up to 168 px at DPR 3: Astro <Image>/<Picture>: add densities={[1, 2, 3]}',
     );
+  });
+});
+
+// astro-docs-rc8 1: Astro's densities multiply the width attribute. With width=72 rendered at 48 CSS px, densities={[1, 2, 3]} gave 72, 144,
+// 216 px (the 3x capped at 200) where 96 to 144 px is needed. The advice names the base when it differs from the rendered size.
+describe("Astro densities: the base is the width attribute, so the advice says when it differs from the rendered size (astro-docs-rc8 1)", () => {
+  const astro: Hint = {
+    id: "d1", page: "https://docs.example/", component: [], selector: "img", sizes: { current: "48px", proposed: "48px", basis: "layout-formula" },
+    bytes: { saved: 1084, addedForSharpness: 0 }, rung: "measured-page", notes: [], framework: "astro",
+    srcset: { widths: [144], largest: 144, display: 144, served: 72 }, width: 144, rendered: { min: 48, max: 48 }, attrWidth: 72,
+  } as Hint;
+
+  it("names the width attribute as the base, and the rendered size to set it to", () => {
+    expect(densityBaseOf(astro)).toEqual({ width: 72, rendered: 48 });
+    const line = srcsetLineOf(astro.srcset!, "astro", densityBaseOf(astro));
+    expect(line).toContain("densities are relative to width=72, but the image renders at 48 px: set width to 48 and add densities={[1, 2, 3]}");
+    expect(line).toContain("the 1x, 2x and 3x files are then 48, 96 and 144 px");
+    expect(line).not.toContain("keep width");
+  });
+
+  it("keeps the existing advice when the width attribute matches the rendered size, or the rendered size is not one value", () => {
+    expect(densityBaseOf({ ...astro, attrWidth: 48 })).toBeUndefined();
+    expect(densityBaseOf({ ...astro, attrWidth: undefined })).toBeUndefined();
+    expect(densityBaseOf({ ...astro, rendered: { min: 40, max: 48 } })).toBeUndefined();
+    expect(morePixelsAdvice("astro")).toBe('Astro <Image>/<Picture>: add densities={[1, 2, 3]} (or widths with sizes) and keep width, which sets the rendered size in layout="fixed" and "constrained"');
   });
 });
