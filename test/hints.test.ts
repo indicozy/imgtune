@@ -1097,6 +1097,19 @@ describe("page output with media (the image output is unchanged)", () => {
   });
 });
 
+describe("the summary's resource lines carry their saving (react-router-rc8 1)", () => {
+  it("prints the saving with its basis and the estimate label, not a cut-off KB figure", () => {
+    const finding = {
+      id: "js:1", kind: "js", url: "https://shop.example/root-abc.js", bytes: 2970, savedBytes: 3072, estimate: true,
+      title: "root-abc.js: 68% unused on this page (2.9 KB of transfer)", fix: ["split or lazy-load"], details: {},
+    };
+    const result = { ...okPage("https://shop.example/", 200, 25), resources: [finding] } as unknown as PageResult;
+    const md = renderMarkdown([result], false);
+    expect(md).toContain("- `js: root-abc.js: 68% unused on this page (2.9 KB of transfer)` saves 3 KB/view (est.)");
+    expect(md).not.toMatch(/saves 3 KB ≈/);
+  });
+});
+
 describe("markdown and the hints command with media", () => {
   it("renders the Markdown scan of a page without media exactly as before the media sections existed", () => {
     const pages = [

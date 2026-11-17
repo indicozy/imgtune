@@ -5803,9 +5803,9 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
     lines.push("", resourceTotals);
     const largest = [...resourceRows].sort(compareByRank).slice(0, RESOURCE_MARKDOWN_ROWS);
     for (const finding of largest) {
-      // A favicon's saving is per first visit (see resources/report.ts), not a number of KB like the per-view ones.
-      const saving = isOncePerSite(finding) ? savingOf(finding) : `saves ${kbNumber(finding.savedBytes)} KB`;
-      const saved = finding.savedBytes > 0 ? ` ${saving}${finding.estimate ? APPROX_MARK : ""}` : "";
+      // The same saving text as the hints and the text report: "saves 3 KB/view" (a favicon's is per first visit, see resources/report.ts),
+      // with the estimate labelled. The line used to stop at "saves 3 KB" and a bare mark (react-router-rc8 1).
+      const saved = finding.savedBytes > 0 ? ` ${savingOf(finding)}${finding.estimate ? " (est.)" : ""}` : "";
       lines.push(`- ${mdCode(`${finding.kind}: ${safeText(finding.title)}`)}${saved}`);
     }
   }
