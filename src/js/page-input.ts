@@ -9,7 +9,7 @@ import type { ResourceRecord } from "../resources/types.js";
 import { attributeUnused, type ModuleUnused } from "./attribute.js";
 import type { CoverageRead } from "./capture.js";
 import { coverageByFile } from "./coverage.js";
-import { DEV_SERVER_URL, type ChunkInput, type PageJsCss } from "./findings.js";
+import { DEV_SERVER_URL, inlineStyleKey, type ChunkInput, type PageJsCss } from "./findings.js";
 import { minifyCacheKey, minifyVerdict } from "./minify.js";
 import { vendorOf } from "./vendors.js";
 
@@ -73,6 +73,9 @@ export async function pageJsCssInput(
     for (const r of v.resources ?? []) decoded.set(r.url, Math.max(decoded.get(r.url) ?? 0, r.bytes));
   }
   const chunks: ChunkInput[] = [];
+  // Inline <style> blocks share the page's URL in coverage. Each gets its ordinal key here, in the merged coverage order (after the
+  // per-viewport merge, so one block is one key on every viewport).
+  let inlineStyles = 0;
   for (const [kind, files] of [["js", js], ["css", css]] as const) {
     for (const file of files) {
       const text = texts.get(`${file.url}\n${file.totalBytes}`);
@@ -95,8 +98,9 @@ export async function pageJsCssInput(
         }
       }
       const minify = await budgeted(minifyCacheKey(kind, digestOf(text)), () => minifyVerdict(text, kind));
+      const inlineStyle = kind === "css" && file.url === pageUrl;
       chunks.push({
-        url: file.url,
+        url: inlineStyle ? inlineStyleKey(pageUrl, inlineStyles++) : file.url,
         kind,
         totalBytes: file.totalBytes,
         usedBytes: file.usedBytes,
