@@ -565,8 +565,12 @@ export function hiddenLines(hidden: HiddenFix): string[] {
     );
   } else if (hidden.action === "render-on-demand") {
     // Clipped inside the vertical lazy band: loading="lazy" loads it at once, so the only fix is to render it on demand. No lazy line.
+    // Inside the band on both axes, lazy loads the element at once. A box that clips with overflow:hidden is not verified to defer the same
+    // way (a transform-moved track), so that case is hedged and not categorical (Fable review 6).
     lines.push(
-      `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the vertical lazy band, where loading="lazy" loads it at once. Render it on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add loading="lazy".`,
+      hidden.bandHedged === true
+        ? `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the lazy band, in a box that clips with overflow: hidden, where loading="lazy" may not defer it; rendering it on demand does. Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`
+        : `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the lazy band, where loading="lazy" loads it at once. Render it on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add loading="lazy".`,
     );
   } else if (hidden.action === "lazy") {
     const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";

@@ -258,6 +258,8 @@ export interface HiddenFix {
   inPanel: boolean;
   /** The element is shown by a :hover rule (a hover swap) at a hidden viewport. */
   hover?: true;
+  /** The render-on-demand case is measured against an overflow:hidden box (see HiddenEntry.bandHedged): the advice is hedged. */
+  bandHedged?: true;
   /** The element is shown after an interaction (a tooltip, menu, dialog, popover or a closed-state wrapper a component opens). */
   revealed?: true;
   /** A hidden viewport was not re-read (past REVEAL_CAP), so the reason is the snapshot's and unverified. */
@@ -297,8 +299,10 @@ export interface HiddenEntry {
   lazy?: boolean;
   /** The reading was not re-read (see HiddenFix.unstable). */
   unstable?: boolean;
-  /** Inside the vertical lazy band at the snapshot: lazy loads it at once there (see HiddenFix.action "render-on-demand"). */
+  /** Inside the lazy band (both axes) at the snapshot: lazy loads it at once there (see HiddenFix.action "render-on-demand"). */
   inBand?: boolean;
+  /** The band was measured against an overflow:hidden box: the deferral is unverified, so the advice is hedged. */
+  bandHedged?: boolean;
 }
 
 /** The hidden fix of an element from its entries (one per viewport it was measured at), or undefined when it is shown on load everywhere. */
@@ -316,6 +320,7 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   // A clipped element inside the vertical lazy band is loaded by loading="lazy" at once: lazy does not defer it there, so the fix is to
   // render it on demand, never lazy (rc5: a carousel slide or marquee item, mantine-docs 2, primevue 1, svelte-dev 4, react-dev 10).
   const inLazyBand = hidden.length > 0 && hidden.every((e) => e.inBand === true) && onlyClipped && !inPanel && !hover && !revealed;
+  const bandHedged = inLazyBand && hidden.some((e) => e.bandHedged === true);
   // A responsive twin: shown on load somewhere, and hidden by a rule that is not a carousel's clipping.
   const action: HiddenAction =
     shownIn.length > 0 && !onlyClipped
@@ -327,6 +332,7 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
           : "never-shown-on-load";
   return {
     reasons,
+    ...(bandHedged ? { bandHedged: true as const } : {}),
     inPanel,
     ...(hover ? { hover: true as const } : {}),
     ...(revealed ? { revealed: true as const } : {}),
@@ -357,6 +363,7 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
       lazy: m.img.lazy === true,
       unstable: m.img.unstable === "unknown",
       inBand: m.img.inBand === true,
+      bandHedged: m.img.bandHedged === true,
     })),
     viewportCount,
   );

@@ -62,6 +62,12 @@
   astrowind is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
   `index.astro`. When the sizes value occurs on exactly one source line, that line is the location (astrowind-rc5 1). A value
   written on more than one line, or too short to name one (`100vw`), falls back to the URL as before.
+- The lazy band is measured on both axes. A clipped element is inside it only when it is within the band of the viewport
+  vertically and of its nearest scroll or clip box horizontally (Chrome 121+ applies the lazy threshold to horizontal scroll
+  containers). A scroll container (overflow auto or scroll) now clips what lies past its box, as overflow hidden does, so a
+  scroll-snap carousel's slides are hidden copies. Inside an overflow hidden box the advice is hedged ("lazy may not defer it there;
+  rendering it on demand does"); inside a scroll container it is categorical.
+
 - A below-need image says the source is the limit whether or not it has a srcset: the record carries the source's width (`sourcePx`).
   Before, only a srcset record had it, so an original whose 144 px file was needed at 432 px still got "add a larger variant".
 

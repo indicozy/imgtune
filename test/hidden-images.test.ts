@@ -484,7 +484,7 @@ describe("hiddenFixCore: a clipped element inside the vertical lazy band (rc5)",
     const fix = hiddenFixCore([entry("phone", 390, true), entry("desk", 1280, true), { ...entry("tablet", 768, true), hidden: undefined }], 3);
     expect(fix?.action).toBe("render-on-demand");
     const lines = hiddenLines(fix!).join("\n");
-    expect(lines).toContain("inside the vertical lazy band, where loading=\"lazy\" loads it at once");
+    expect(lines).toContain("inside the lazy band, where loading=\"lazy\" loads it at once");
     // No instruction to add lazy (the "Do not add" sentence is the only mention).
     expect(lines).not.toMatch(/add loading="lazy" only if|add loading="lazy", or/);
     expect(lines).toContain('Do not add loading="lazy".');
@@ -504,5 +504,33 @@ describe("hiddenFixCore: a clipped element inside the vertical lazy band (rc5)",
     expect(hiddenSummaryLine({ images: 2, bytesPerView: 10240, cases })).toBe(
       "loaded but not shown: 2 image(s), 10 KB/view (responsive 0, lazy 0, render on demand 2, never shown on load 0); not in the savings",
     );
+  });
+});
+
+describe("the render-on-demand wording when the band is measured against an overflow:hidden box (Fable review 6)", () => {
+  const entry = (name: string, bandHedged?: boolean) => ({
+    viewport: { name, width: 390 },
+    bytes: 5000,
+    hidden: "clipped" as const,
+    inPanel: false,
+    hover: false,
+    lazy: false,
+    inBand: true,
+    ...(bandHedged === undefined ? {} : { bandHedged }),
+  });
+
+  it("hedges the lazy advice for an overflow:hidden box (a transform track is not verified to defer)", () => {
+    const fix = hiddenFixCore([entry("phone", true), entry("desk", true)], 2);
+    expect(fix?.action).toBe("render-on-demand");
+    expect(fix?.bandHedged).toBe(true);
+    const text = hiddenLines(fix!).join("\n");
+    expect(text).toContain("where loading=\"lazy\" may not defer it; rendering it on demand does.");
+    expect(text).not.toContain("Do not add");
+  });
+
+  it("keeps the categorical advice for a real scroll container inside the band", () => {
+    const fix = hiddenFixCore([entry("phone"), entry("desk")], 2);
+    expect(fix?.bandHedged).toBeUndefined();
+    expect(hiddenLines(fix!).join("\n")).toContain("Do not add loading=\"lazy\".");
   });
 });
