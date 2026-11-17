@@ -1,12 +1,13 @@
 // The dev-server index's writer (6.3): the index file of a run's pages, written by `imgtune index` and by a full check or audit with
 // a bare --index. Each page's assets are joined with the repository's digests (asset-join.ts) and the file is written under the
 // working directory (or --out-index). Shared by the commands, so check and audit do not import the index command.
-import { dirname, relative, resolve, sep } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { PageResult } from "../remote.js";
 import { safeText } from "../text.js";
 import { IMGTUNE_VERSION } from "../version.js";
 import { repoDigestsOf } from "./asset-join.js";
 import { buildIndex, indexFileOf, writeIndex, type IndexPage, type PageReads } from "./index-file.js";
+import { appDirOfCwd, inferAppDir } from "./paths.js";
 import { trackedFiles } from "./run.js";
 
 /**
@@ -27,8 +28,12 @@ export async function writeIndexOfPages(input: {
   const pages = new Map<string, PageReads>();
   for (const page of input.pages) if (page.status === "ok" && page.indexed !== undefined) pages.set(page.url, page.indexed);
   if (pages.size === 0) return undefined;
-  const repo = await repoDigestsOf(input.root, await trackedFiles(input.root), input.assetDigestsFile);
-  const appDir = relative(input.root, input.cwd).split(sep).join("/");
+  const tracked = await trackedFiles(input.root);
+  const repo = await repoDigestsOf(input.root, tracked, input.assetDigestsFile);
+  // The app folder the owner and chunk names are relative to: the cwd below the top, else the folder the names fit (a run from the
+  // top level of a monorepo). The index records it, so a diff can map the names to the repository.
+  let appDir = appDirOfCwd(input.root, input.cwd);
+  if (appDir === "") appDir = inferAppDir([...pages.values()].flatMap((p) => [...p.owners, ...p.chunks]), new Set(tracked));
   const index = buildIndex({ commit: input.commit, imgtune: IMGTUNE_VERSION, createdAt: new Date().toISOString(), pages, repo, appDir });
   const file = input.outIndex !== undefined ? resolve(input.cwd, input.outIndex) : resolve(input.cwd, indexFileOf(".", input.commit));
   await writeIndex(file, index, dirname(file));

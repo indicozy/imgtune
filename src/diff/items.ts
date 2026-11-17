@@ -3,12 +3,14 @@
 // locate step (joinKeyOfRecord); videos use their URL; resources use their kind and URL, with the finding's id suffix when a URL
 // has several. An image or resource whose URL is a file under public/ names that file, so a change to the file marks it
 // touched. The rendered lines (the hint or the resource text) travel with the item for the report. Pure functions.
+import { posix } from "node:path";
 import { joinKeyOfRecord } from "../locate-join.js";
 import { hintsOf, renderHint, videoLines, videoSavingOf } from "../hints.js";
 import type { ImageRecord } from "../images.js";
 import type { PageResult } from "../remote.js";
 import type { ResourceFinding } from "../resources/types.js";
 import type { DiffItem } from "./classify.js";
+import { repoPathOf } from "./paths.js";
 
 /** The mean bytes per view of an image or video: the measured viewports' served bytes, averaged (0 when none). */
 function meanOf(values: number[]): number {
@@ -16,8 +18,11 @@ function meanOf(values: number[]): number {
   return kept.length === 0 ? 0 : kept.reduce((sum, v) => sum + v, 0) / kept.length;
 }
 
-/** The public/ file a URL names, when the repo has it (the URL's path under the site root, as the file under public/). */
-function assetPathOf(url: string | undefined, pageUrl: string, repoFiles: ReadonlySet<string>): string | undefined {
+/**
+ * The public/ file a URL names, in the repo base, when the repo has it (the URL's path under the site root, as the file under public/
+ * of the app folder).
+ */
+function assetPathOf(url: string | undefined, pageUrl: string, repoFiles: ReadonlySet<string>, appDir: string): string | undefined {
   if (url === undefined || url === "") return undefined;
   let path: string;
   try {
@@ -25,8 +30,13 @@ function assetPathOf(url: string | undefined, pageUrl: string, repoFiles: Readon
   } catch {
     return undefined;
   }
-  const candidate = `public${decodeURI(path)}`;
+  const candidate = appDir === "" ? `public${decodeURI(path)}` : posix.join(appDir, `public${decodeURI(path)}`);
   return repoFiles.has(candidate) ? candidate : undefined;
+}
+
+/** A source file a dev server names (app-relative) in the repo base, or undefined. */
+function repoFileOf(file: string | undefined, appDir: string, repoFiles: ReadonlySet<string>): string | undefined {
+  return file === undefined ? undefined : (repoPathOf(file, appDir, repoFiles, "app") ?? undefined);
 }
 
 /**
@@ -82,11 +92,14 @@ export interface ItemContext {
   page: string;
   /** The repo's files (repo-relative), to name a public/ asset. */
   repoFiles: ReadonlySet<string>;
+  /** The app folder the sources are named under (repo-relative, "" for the repository): the locator's files are app-relative. */
+  appDir?: string;
 }
 
 /** The diff items of one measured page. Pages that did not measure (broken, failed) have none. */
 export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
   if (result.status !== "ok") return [];
+  const appDir = ctx.appDir ?? "";
   const items: DiffItem[] = [];
   const hints = new Map(hintsOf(result).map((h) => [h.id, h] as const));
 
@@ -101,9 +114,9 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
       page: ctx.page,
       bytesPerView: meanOf(served),
       saving: record.fix.bytes.saved,
-      file: record.locator.file,
+      file: repoFileOf(record.locator.file, appDir, ctx.repoFiles),
       line: record.locator.line,
-      assetPath: assetPathOf(record.current.src, result.url, ctx.repoFiles),
+      assetPath: assetPathOf(record.current.src, result.url, ctx.repoFiles, appDir),
       detail: hint === undefined ? undefined : renderHint(hint, 1),
     });
   }
@@ -115,9 +128,9 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
       page: ctx.page,
       bytesPerView: video.bytes.perView,
       saving: videoSavingOf(video).view,
-      file: video.locator.file,
+      file: repoFileOf(video.locator.file, appDir, ctx.repoFiles),
       line: video.locator.line,
-      assetPath: assetPathOf(video.src, result.url, ctx.repoFiles),
+      assetPath: assetPathOf(video.src, result.url, ctx.repoFiles, appDir),
       detail: videoLines(video, 1),
     });
   }
@@ -129,9 +142,9 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
       bytesPerView: finding.bytes,
       saving: finding.savedBytes,
       noClaim: finding.savedBytes <= 0,
-      file: finding.locator?.file,
+      file: repoFileOf(finding.locator?.file, appDir, ctx.repoFiles),
       line: finding.locator?.line,
-      assetPath: assetPathOf(finding.url, result.url, ctx.repoFiles),
+      assetPath: assetPathOf(finding.url, result.url, ctx.repoFiles, appDir),
       detail: [finding.title, ...finding.fix],
       alt: resourceAltOf(finding),
       ...(isRunLevel(finding) ? { runLevel: true } : {}),

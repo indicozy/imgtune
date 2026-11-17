@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { routesFromFiles, type AppRoute } from "../app-routes.js";
 import { changedFromGit, parseChangedInput, type ChangedFile } from "./git-diff.js";
+import { appPathOf, indexInRepoBase, repoPathOf, resolveAppDir } from "./paths.js";
 import { buildReverseGraph, isScannable, type ReverseGraph } from "./imports.js";
 import { pickPages, type PickResult } from "./pick.js";
 import { AUTO_MAX_COMMITS, filesChangedBetween, filesMapOf, findAutoIndex, mergeBaseOf, readIndex, type ProjectIndex } from "./index-file.js";
@@ -65,7 +66,8 @@ async function readStdin(): Promise<string> {
 
 /**
  * The change of the run: --since (git, with the working tree's edits unless CI is set), or --changed-files (a file, or "-" for
- * standard input, read as a unified diff or a path list). Paths are repo-relative.
+ * standard input, read as a unified diff or a path list). Paths are as the file gives them: repo-relative from git, and a list may
+ * name the app's own files relative to its folder (planDiff maps them).
  */
 export async function readChange(options: DiffOptions, root: string, cwd: string, env: NodeJS.ProcessEnv = process.env): Promise<{ changed: ChangedFile[]; since: string | null }> {
   if (options.since !== undefined) {
@@ -101,8 +103,8 @@ export function baseAssetsOf(pages: PageResult[]): Map<string, Set<string>> {
 }
 
 /** The bytes per view of each base page: the sum of its diff items' bytes per view (images, videos and resources). */
-export function baseBytesOf(pages: PageResult[], repoFiles: ReadonlySet<string>): Map<string, number> {
-  return new Map(pages.map((p) => [p.url, diffItemsOf(p, { page: p.url, repoFiles }).reduce((sum, i) => sum + i.bytesPerView, 0)] as const));
+export function baseBytesOf(pages: PageResult[], repoFiles: ReadonlySet<string>, appDir = ""): Map<string, number> {
+  return new Map(pages.map((p) => [p.url, diffItemsOf(p, { page: p.url, repoFiles, appDir }).reduce((sum, i) => sum + i.bytesPerView, 0)] as const));
 }
 
 /** What the run planned before any page is scanned. */
@@ -125,6 +127,8 @@ export interface DiffPlan {
   agent: AgentUrl[];
   /** The repo's files as a set (for the public/ asset check). */
   repoFiles: Set<string>;
+  /** The app folder the diff maps names through, repo-relative ("" when the app is the repository). See paths.ts. */
+  appDir: string;
   /** The dev-server index the pick read (6.3), when one was found: its file and commit, and how many commits before the base. */
   index?: { file: string; commit: string; distance: number };
 }
@@ -147,31 +151,37 @@ export async function planDiff(input: {
   // A local run includes the untracked files (new, not ignored); a CI checkout has none to add.
   const includeUntracked = (input.env ?? process.env).CI !== "true";
   const files = git ? await trackedFiles(root, includeUntracked) : [];
-  const repoFiles = new Set(files);
+  const tracked = new Set(files);
   const { changed: changedInput, since } = await readChange(options, root, cwd, input.env);
   const read = (path: string) => readFile(join(root, path), "utf8");
   const graph = await buildReverseGraph(root, files, read);
-  const routes = routesFromFiles(files);
   const baseScan = options.baseScan !== undefined ? await readBaseScan(options.baseScan, cwd) : undefined;
   const baseList = baseScan !== undefined ? [...baseScan.pages.values()].filter((p) => p.status === "ok") : [];
   const dev = await diffIndexOf({ root, cwd, option: options.index, since, log });
+  // The app folder: every name of the change, the index and the routes is mapped from the app's own names to the repo base here.
+  const appDir = resolveAppDir({ root, cwd, index: dev.index, tracked });
+  const index = dev.index !== undefined ? indexInRepoBase(dev.index, appDir, tracked) : undefined;
   // The files changed between the index's commit and the base are part of the change (their lines count as all changed).
-  const changed = [...changedInput, ...dev.extra.filter((extra) => !changedInput.some((c) => c.path === extra.path))];
+  const extra = dev.extra.filter((e) => !changedInput.some((c) => c.path === e.path));
+  const changed = [...changedInput, ...extra].map((c) => toRepoChange(c, appDir, tracked));
+  const routes = routesOfApp(files, appDir);
   const pick = await pickPages({
     changed,
     ignore: options.diffIgnore,
     graph,
     routes,
     urls,
+    appDir,
     baseAssets: baseScan !== undefined ? baseAssetsOf(baseList) : undefined,
-    baseBytes: baseScan !== undefined ? baseBytesOf(baseList, repoFiles) : undefined,
-    index: dev.index !== undefined ? filesMapOf(dev.index) : undefined,
+    baseBytes: baseScan !== undefined ? baseBytesOf(baseList, tracked, appDir) : undefined,
+    index: index !== undefined ? filesMapOf(index) : undefined,
     readFile: read,
     maxPages: options.maxPages ?? DEFAULT_MAX_PAGES,
     samplePerPattern: input.samplePerPattern,
   });
   const siteWide = pick.siteWide.length > 0;
   log(`diff: ${changed.length} changed file(s)${since !== null ? ` since ${safeText(since, 100)}` : ""}, ${pick.pages.length} page(s) picked`);
+  if (appDir !== "") log(`app folder: ${safeText(appDir, 200)}`);
   for (const s of pick.siteWide) log(`site-wide: ${safeText(s.file, 200)} (${safeText(s.reason, 200)})`);
   if (siteWide) log("site-wide change: the sampled check runs over the whole list; no per-page diff");
   const pages = siteWide ? [] : mergePages(pick.pages, agent);
@@ -191,9 +201,29 @@ export async function planDiff(input: {
     siteWide,
     baseScan,
     agent,
-    repoFiles,
+    repoFiles: tracked,
+    appDir,
     index: dev.found,
   };
+}
+
+/** A changed file with its path (and an old path) in the repo base (paths.ts repoPathOf: a list may name the app's own files). */
+function toRepoChange(change: ChangedFile, appDir: string, tracked: ReadonlySet<string>): ChangedFile {
+  const path = repoPathOf(change.path, appDir, tracked, "keep") ?? change.path;
+  if (change.oldPath === undefined) return { ...change, path };
+  return { ...change, path, oldPath: repoPathOf(change.oldPath, appDir, tracked, "keep") ?? change.oldPath };
+}
+
+/**
+ * The app's routes, read from its own files (routesFromFiles takes paths relative to the app folder), with each route file named in
+ * the repo base.
+ */
+function routesOfApp(files: string[], appDir: string): AppRoute[] {
+  const appFiles = files.flatMap((f) => {
+    const app = appPathOf(f, appDir);
+    return app === undefined ? [] : [app];
+  });
+  return routesFromFiles(appFiles).map((route) => ({ ...route, file: appDir === "" ? route.file : `${appDir}/${route.file}` }));
 }
 
 /**
@@ -305,10 +335,10 @@ export function diffRunOf(input: {
   for (const url of plan.scanUrls) {
     const headPage = headByUrl.get(url);
     if (headPage === undefined) continue;
-    const headItems = diffItemsOf(headPage, { page: url, repoFiles: plan.repoFiles });
+    const headItems = diffItemsOf(headPage, { page: url, repoFiles: plan.repoFiles, appDir: plan.appDir });
     const basePage = input.base?.get(url);
     if (basePage !== undefined && basePage.status === "ok") {
-      withBase.push(...diffItemsOf(basePage, { page: url, repoFiles: plan.repoFiles }));
+      withBase.push(...diffItemsOf(basePage, { page: url, repoFiles: plan.repoFiles, appDir: plan.appDir }));
       headWithBase.push(...headItems);
     } else {
       withoutBase.push(...headItems);

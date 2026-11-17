@@ -30,12 +30,17 @@ export interface IndexPage {
   sources: { owners: boolean; chunkMaps: boolean };
 }
 
-/** The whole index file. `files` is the inverted map: a project or repository file to the page URLs that load it. */
+/**
+ * The whole index file. `files` is the inverted map: a project or repository file to the page URLs that load it. The keys are
+ * repository paths. `root` is the app folder the keys were named under (repo-relative, "" for the repository); an index without it
+ * was written before the root was recorded, and its keys are project-relative (see paths.ts indexInRepoBase).
+ */
 export interface ProjectIndex {
   version: typeof INDEX_VERSION;
   imgtune: string;
   commit: string;
   createdAt: string;
+  root?: string;
   pages: Record<string, IndexPage>;
   files: Record<string, string[]>;
 }
@@ -87,7 +92,7 @@ export function buildIndex(input: {
   }
   const inverted: Record<string, string[]> = {};
   for (const file of [...files.keys()].sort()) inverted[file] = [...(files.get(file) ?? [])].sort();
-  return { version: INDEX_VERSION, imgtune: input.imgtune, commit: input.commit, createdAt: input.createdAt, pages, files: inverted };
+  return { version: INDEX_VERSION, imgtune: input.imgtune, commit: input.commit, createdAt: input.createdAt, root: input.appDir ?? "", pages, files: inverted };
 }
 
 /** Writes an index file (atomically), creating its folder. */
@@ -152,14 +157,17 @@ export interface AutoIndex {
 }
 
 /**
- * The index of the base commit, or of its nearest ancestor (in history order) that has one, at most AUTO_MAX_COMMITS back. The
- * index files are looked for under cwd's INDEX_DIR. Undefined when none is found.
+ * The index of the base commit, or of its nearest ancestor (in history order) that has one, at most AUTO_MAX_COMMITS back. Each
+ * commit's file is looked for under cwd's INDEX_DIR first, then under the repository top's (an index written from the top level
+ * is found from an app folder, and the other way round). Undefined when none is found.
  */
 export async function findAutoIndex(root: string, cwd: string, base: string): Promise<AutoIndex | undefined> {
   const commits = await historyOf(root, base);
   for (let distance = 0; distance < commits.length; distance++) {
-    const file = indexFileOf(cwd, commits[distance]);
-    if (existsSync(file)) return { file, commit: commits[distance], distance };
+    for (const dir of cwd === root ? [root] : [cwd, root]) {
+      const file = indexFileOf(dir, commits[distance]);
+      if (existsSync(file)) return { file, commit: commits[distance], distance };
+    }
   }
   return undefined;
 }

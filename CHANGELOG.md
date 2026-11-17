@@ -11,6 +11,13 @@
   larger file: the source is larger than the file served, or the source is unknown and the URL takes a width on request. When the source
   is the limit, or the URL cannot be resized, the estimate is shown in the hint ("would add about X, est., not counted") and not summed. Before, that estimate was counted: bakerydemo's 15 rows predicted 527 KB against
   43 KB measured, and the page sharpness read 347 and 233 KiB where the real figures were 12 and 30 KiB (bakerydemo-rc6 1).
+- A diff check of an app in a monorepo sub-folder (docs/, apps/web) picks its pages. The dev-server index names the app's
+  files relative to the app, while git names changed files relative to the repository, so every changed file was "unmapped (no
+  page)" and 0 pages were picked (shadcn-svelte PR 2958: 0 pages, now 9). The index records its app folder (`root`), an index
+  written before that is mapped by the folder its names fit, and the changed files, routes, import graph and public/ assets are
+  compared in the repository's paths. `--changed-files` takes a list or a diff with repository paths or app-relative paths. A
+  changed file outside the app folder that reaches no page is listed as "outside the app folder". `--index auto` also looks at the
+  repository top when run from the app folder, and the other way round.
 
 - A response with no Content-Encoding whose wire size is unknown (zero or cached) is "unknown", so an SVG from it is saved on the brotli basis, not the raw one.
 
