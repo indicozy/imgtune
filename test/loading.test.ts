@@ -400,15 +400,24 @@ const interFace = { family: "inter", weight: "400", style: "normal", status: "lo
 describe("preloadFindings: a preload that nothing uses", () => {
   it("reports a font preload whose face no rendered text uses, at each view, with the preloaded bytes", () => {
     const links = [{ rel: "preload", href: FONT, as: "font", type: "font/woff2" }];
+    // The face is unloaded: a preload nothing renders leaves its face unloaded (a loaded face is used, see usedAt).
+    const unloaded = { ...interFace, status: "unloaded" };
     const views = [
-      viewWith("mobile", 390, { preloads: links, fontFaces: [interFace], usedFonts: [{ family: "georgia", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] }),
-      viewWith("desktop", 1280, { preloads: links, fontFaces: [interFace], usedFonts: [{ family: "georgia", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] }),
+      viewWith("mobile", 390, { preloads: links, fontFaces: [unloaded], usedFonts: [{ family: "georgia", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] }),
+      viewWith("desktop", 1280, { preloads: links, fontFaces: [unloaded], usedFonts: [{ family: "georgia", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] }),
     ];
     const [f] = preloadFindings(input([], views));
     expect(f.kind).toBe("loading");
     expect(f.details).toMatchObject({ check: "unused-preload", viewports: ["mobile", "desktop"], as: "font" });
     expect(f.savedBytes).toBe(64 * 1024);
     expect(f.fix).toEqual([`move the preload of inter.woff2 into the views that use it, or remove it`]);
+  });
+
+  it("a face the browser loaded at a view uses the file there, so no media condition is named (val5 excalidraw 1)", () => {
+    const links = [{ rel: "preload", href: FONT, as: "font" }];
+    const phone = viewWith("mobile", 390, { preloads: links, fontFaces: [interFace], usedFonts: [] }, { resources: [fontResource(FONT)] });
+    const desktop = viewWith("desktop", 1280, { preloads: links, fontFaces: [interFace], usedFonts: [{ family: "inter", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] });
+    expect(preloadFindings(input([], [phone, desktop]))).toEqual([]);
   });
 
   it("says nothing for a font preload whose face is used", () => {
@@ -446,7 +455,8 @@ describe("preloadFindings: a preload that nothing uses", () => {
   it("names the media condition when the preload is used only at some views (not the current one)", () => {
     const links = [{ rel: "preload", href: FONT, as: "font" }];
     const used = viewWith("desktop", 1280, { preloads: links, fontFaces: [interFace], usedFonts: [{ family: "inter", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] });
-    const unused = viewWith("mobile", 390, { preloads: links, fontFaces: [interFace], usedFonts: [{ family: "georgia", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] });
+    const unloaded = { ...interFace, status: "unloaded" };
+    const unused = viewWith("mobile", 390, { preloads: links, fontFaces: [unloaded], usedFonts: [{ family: "georgia", weight: 400, style: "normal" }] }, { resources: [fontResource(FONT)] });
     const [f] = preloadFindings(input([], [unused, used]));
     expect(f.details).toMatchObject({ check: "media-preload", viewports: ["mobile"] });
     expect(f.fix[0]).toBe('preload only at (min-width: 1280px): add media="(min-width: 1280px)" to the link');
