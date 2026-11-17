@@ -122,6 +122,8 @@ export interface Hint {
   /** `saved` = sizes + resize + quality (see ImageFix.bytes). `resize` is set only for a plain image with no srcset. */
   /** `notShown`: the bytes a loaded-but-not-shown element spends per view. Not a saving (the lazy or removal fix is not measured). */
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
+  /** The largest device px any viewport needs, for a URL whose width parameter is the target (see makeFileLine). */
+  urlWidthPx?: number;
   /** The source file's width, when known, with or without a srcset: the below-need line names the source as the limit from it. */
   sourcePx?: number;
   /** "approx": the sharpness bytes are an upscale estimate (the wider file was not measured). Printed as "est.". */
@@ -319,7 +321,14 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     if ((record.locator.loader ?? "").startsWith("next")) hint.framework = "next";
     else if (hint.file?.endsWith(".astro")) hint.framework = "astro";
     const urlParams = urlParamsOf(record.locator.loader ?? "", record.current.src ?? "");
-    if (urlParams !== undefined) hint.urlParams = urlParams;
+    if (urlParams !== undefined) {
+      hint.urlParams = urlParams;
+      // The URL's own width parameter is the target's: the largest need over the viewports (not the reference viewport's), in device px.
+      // The URL's height, when it has one, scales with it (makeFileLine).
+      const needs = record.perViewport.map((p) => p.wantedPx ?? p.neededPx).filter((n) => n > 0);
+      if (needs.length > 0) hint.urlWidthPx = Math.max(...needs);
+      hint.src = record.current.src;
+    }
     const cdn = record.fix.cdnQuality;
     if (cdn !== undefined) {
       hint.qualityNote = cdn.handled
@@ -768,7 +777,7 @@ export function makeFileLine(hint: Hint): string | undefined {
   const best = hint.format?.best !== undefined && hint.format.best !== hint.format.current && hint.formatNote === undefined ? hint.format.best : undefined;
   // A URL that takes a width parameter: its make-it names the width (the resize target, in device px) beside the format, so the
   // agent changes both (radix-website-rc5 1: the line named fm=avif and not w=).
-  const urlWidth = hint.urlParams === "params" && hint.width !== undefined && widths.length === 0 ? hint.width : undefined;
+  const urlWidth = hint.urlParams === "params" && (hint.urlWidthPx ?? hint.width) !== undefined && widths.length === 0 ? (hint.urlWidthPx ?? hint.width) : undefined;
   if (widths.length === 0 && best === undefined && urlWidth === undefined) return undefined;
   const ext = best ?? hint.format?.current ?? "webp";
   if (hint.framework === "next") {
@@ -781,11 +790,13 @@ export function makeFileLine(hint: Hint): string | undefined {
   }
   if (hint.urlParams === "params") {
     const formatPart = best !== undefined ? `fm=${ext}` : undefined;
+    // A height parameter scales with the width, so the crop keeps its ratio: h = h x (new w) / (current w).
+    const heightPart = urlWidth !== undefined ? urlHeightFor(hint.src, urlWidth) : undefined;
     const params =
       widths.length > 0
         ? widths.map((w) => `w=${w}&fm=${ext}`).join(" or ")
         : urlWidth !== undefined
-          ? [`w=${urlWidth}`, formatPart].filter((p): p is string => p !== undefined).join("&")
+          ? [`w=${urlWidth}`, heightPart, formatPart].filter((p): p is string => p !== undefined).join("&")
           : `fm=${ext}`;
     const devicePx = urlWidth !== undefined ? " (w is the device width the image needs; the URL's dpr is then dropped)" : "";
     return `make it: no file to make: change the image URL's parameters to ${params}${devicePx} (the host resizes or converts on request; check the host supports them)`;
@@ -802,6 +813,23 @@ export function makeFileLine(hint: Hint): string | undefined {
     return `make it (sharp, one file per width): ${steps}`;
   }
   return `make it (sharp): npx sharp-cli -i ${input} -o <name>.${ext}`;
+}
+
+/**
+ * The height parameter of a URL whose width becomes `width` (device px): h scales in proportion to the width the URL now asks for, so a
+ * crop keeps its ratio. Undefined when the URL has no height; the scaled value names both when the current width is not known.
+ */
+export function urlHeightFor(src: string | undefined, width: number): string | undefined {
+  let url: URL;
+  try {
+    url = new URL(src ?? "");
+  } catch {
+    return undefined;
+  }
+  const h = Number(url.searchParams.get("h"));
+  if (!(h > 0)) return undefined;
+  const w = Number(url.searchParams.get("w"));
+  return w > 0 ? `h=${Math.round((h * width) / w)}` : `h=<${h} scaled to w=${width}>`;
 }
 
 /** The hints of one file:line across pages: the grouped view, one entry per call site. */

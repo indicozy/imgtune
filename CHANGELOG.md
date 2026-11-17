@@ -62,6 +62,9 @@
   astrowind is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
   `index.astro`. When the sizes value occurs on exactly one source line, that line is the location (astrowind-rc5 1). A value
   written on more than one line, or too short to name one (`100vw`), falls back to the URL as before.
+- The width a URL-parameter make-it names (`w=`) is the largest need over the viewports, not the reference viewport's. A URL with a
+  height (`h=`, for a crop) gets its height scaled in proportion, so the crop keeps its ratio.
+
 - The lazy band is measured on both axes. A clipped element is inside it only when it is within the band of the viewport
   vertically and of its nearest scroll or clip box horizontally (Chrome 121+ applies the lazy threshold to horizontal scroll
   containers). A scroll container (overflow auto or scroll) now clips what lies past its box, as overflow hidden does, so a

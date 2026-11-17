@@ -37,6 +37,7 @@ import {
   makeFileLine,
   urlParamsOf,
   saveKb,
+  urlHeightFor,
 } from "../src/hints.js";
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
@@ -1585,6 +1586,21 @@ describe("makeFileLine: a URL that resizes on request names the parameter, not a
     expect(line).not.toContain("fm=avif");
     const both = makeFileLine({ ...base, srcset: undefined, width: 75, urlParams: "params", format: { current: "jpeg", best: "avif" } }) as string;
     expect(both).toContain("parameters to w=75&fm=avif");
+  });
+
+  it("names the largest need over the viewports as w, not the reference viewport's (Fable review 7)", () => {
+    const line = makeFileLine({ ...base, srcset: undefined, width: 75, urlWidthPx: 120, urlParams: "params", format: { current: "avif", best: "avif" } }) as string;
+    expect(line).toContain("parameters to w=120 (w is the device width");
+    expect(line).not.toContain("w=75");
+  });
+
+  it("scales h in proportion when the URL has a height (a crop keeps its ratio)", () => {
+    const src = "https://images.unsplash.com/photo-1?w=720&h=400&fit=crop&q=80";
+    const line = makeFileLine({ ...base, src, srcset: undefined, width: 120, urlWidthPx: 120, urlParams: "params", format: { current: "avif", best: "avif" } }) as string;
+    // 400 x 120 / 720 = 66.7, so h=67.
+    expect(line).toContain("parameters to w=120&h=67 (w is the device width");
+    expect(urlHeightFor("https://example.test/a.jpg", 120)).toBeUndefined();
+    expect(urlHeightFor("https://example.test/a.jpg?h=300", 120)).toBe("h=<300 scaled to w=120>");
   });
 
   it("names Cloudinary's transformation syntax for a Cloudinary image", () => {
