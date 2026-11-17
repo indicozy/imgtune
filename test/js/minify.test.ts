@@ -118,3 +118,22 @@ describe("minify thresholds", () => {
     expect(await minifyVerdict(minified, "js")).toBeUndefined();
   });
 });
+
+describe("looksUnminified: an already-minified bundle is not a minify finding (val4 react-dev 3)", () => {
+  // A bundle as the build writes it: a few very long lines, almost no whitespace, and `//` in strings and code that the
+  // comment pattern would read as a comment running to the end of the line.
+  const bundle = (() => {
+    const chunk = 'var a=function(e){return e.x//y}("https://cdn.example.test/a.js")&&b(c,"d//e")||f;';
+    return Array.from({ length: 14 }, () => chunk.repeat(4000)).join("\n");
+  })();
+
+  it("reads a minified bundle (long lines, little whitespace) as minified, whatever its comment-like text", () => {
+    expect(looksUnminified(bundle)).toBe(false);
+    expect(looksUnminified("x".repeat(500) + "\n" + "y".repeat(500))).toBe(false);
+  });
+
+  it("reads a source file (short lines, indented) as unminified", () => {
+    const source = Array.from({ length: 200 }, (_, i) => `  const value${i} = compute(${i}); // step ${i}`).join("\n");
+    expect(looksUnminified(source)).toBe(true);
+  });
+});

@@ -291,6 +291,9 @@
 - A duplicate image (its file is another element's) takes the shared file's served pixels and the undersize check of its own need, so
   an undersized avatar shared by two elements is flagged (astro-docs 3).
 
+- A minified bundle is not reported as unminified: the comment share counts block comments only. A `//` pattern read the rest of a
+  minified line as comment (react-dev 3: a 577 KB bundle read as 13% comment; its block comments are 0.005%).
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an
