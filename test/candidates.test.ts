@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { belowNeedOf, evalSizesSlot, isDerivativeUrl, origWidthOf, plainGrowthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, upscaledBytesOf, type ProposalPoint } from "../src/candidates.js";
+import { belowNeedOf, evalSizesSlot, isDerivativeUrl, origWidthOf, plainGrowthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, upscaledBytesOf, type ProposalPoint, urlCarriesProposal } from "../src/candidates.js";
 import { isPlainNoSrcset } from "../src/images.js";
 import { parseSrcset } from "../src/srcset-parse.js";
 
@@ -168,5 +168,23 @@ describe("plainGrowthOf (bug 1: a wider proposed variant adds bytes)", () => {
 
   it("is zero with no proposed widths", () => {
     expect(plainGrowthOf(2904, 96, 168, [])).toBe(0);
+  });
+});
+
+// radix-website-rc8 1: a URL that already carries the proposed width and format is applied, so its resize is not a saving left to make.
+describe("urlCarriesProposal: the URL already has the proposed width and format (radix-website-rc8 1)", () => {
+  const SRC = "https://images.unsplash.com/photo-1541823709867-1b206113eafd?&w=75&h=75&q=70&crop=focalpoint&fp-x=0.5&fp-y=0.3&fp-z=1.5&fit=crop&fm=avif";
+  it("is applied when w equals the largest need and fm is the best format", () => {
+    expect(urlCarriesProposal(SRC, "cdn:images.unsplash.com", 75, "avif")).toBe(true);
+    expect(urlCarriesProposal(SRC, "cdn:images.unsplash.com", 74.6, "avif")).toBe(true);
+  });
+  it("is not applied when the need is larger or smaller than w, or the format differs", () => {
+    expect(urlCarriesProposal(SRC, "cdn:images.unsplash.com", 120, "avif")).toBe(false);
+    expect(urlCarriesProposal(SRC, "cdn:images.unsplash.com", 50, "avif")).toBe(false);
+    expect(urlCarriesProposal(SRC.replace("fm=avif", "fm=jpg"), "cdn:images.unsplash.com", 75, "avif")).toBe(false);
+  });
+  it("is not applied to a plain file (no width parameter to carry), nor without a need", () => {
+    expect(urlCarriesProposal("https://example.test/a.avif", "plain-img", 75, "avif")).toBe(false);
+    expect(urlCarriesProposal(SRC, "cdn:images.unsplash.com", undefined, "avif")).toBe(false);
   });
 });

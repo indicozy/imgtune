@@ -14,7 +14,7 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, urlParamsOf, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, urlCarriesProposal, urlParamsOf, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
@@ -851,6 +851,11 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }
         : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
+    // A URL that already carries the proposed width and format is applied: its resize is not a saving left to make (radix-website-rc8 1).
+    const proposedWidth = members.length > 0 ? Math.max(...members.map((m) => Math.max(0, wantedOf(m)))) : undefined;
+    if (urlCarriesProposal(member.img.currentSrc, locator.loader, proposedWidth, served)) {
+      fix.bytes = { saved: 0, addedForSharpness: 0, sizes: 0, quality: 0, resize: 0 };
+    }
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
     if (belowNeedAdds > 0) fix.belowNeedAdds = Math.round(belowNeedAdds);
     // The source's width, when it is known, on every record: a below-need hint says the source is the limit from it, with or without a srcset (astrowind-rc5 4).

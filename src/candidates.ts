@@ -325,6 +325,25 @@ export function sizeCheckSrcsetOf(img: { srcset: string; sources?: PictureSource
 }
 
 /**
+ * Whether a URL already carries the change a hint would ask for: its width parameter is the width the layout needs (the largest over the
+ * viewports) and its format parameter is the best format. Then there is nothing left to resize or convert: the hint is applied, not a saving
+ * (radix-website-rc8 1: w=75&fm=avif was still listed as "change to w=75", with "saves 1 KB").
+ */
+export function urlCarriesProposal(src: string, loader: string, width: number | undefined, best: string | undefined): boolean {
+  if (width === undefined || !(width > 0) || urlParamsOf(loader, src) !== "params") return false;
+  let url: URL;
+  try {
+    url = new URL(src);
+  } catch {
+    return false;
+  }
+  const w = Number(url.searchParams.get("w"));
+  if (!(w > 0) || Math.round(width) !== w) return false;
+  const format = url.searchParams.get("fm") ?? url.searchParams.get("format");
+  return best === undefined || format === best;
+}
+
+/**
  * How a URL takes a width on request: a named adapter (Cloudinary, imgix, Unsplash and the like) or a width/format parameter in the URL
  * ("params"), or Cloudinary's path syntax ("cloudinary"). Undefined for a plain file on a host, which can only be re-made, not re-requested.
  */
