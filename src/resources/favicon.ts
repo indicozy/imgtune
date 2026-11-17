@@ -9,6 +9,21 @@ import { cachedValue, digestOf } from "./cache.js";
 import { shellWord } from "../text.js";
 import { embeddedRasterData } from "./svg.js";
 
+/** The elements that draw: an SVG with one of them is a drawing, even when it also embeds a bitmap (val6 review 6). */
+const DRAWING_ELEMENT = /<(path|rect|circle|ellipse|polygon|polyline|line|text|use)\b/i;
+
+/**
+ * The bitmap an SVG only wraps: exactly one embedded raster and no drawing element. A vector logo with a small embedded texture
+ * is a drawing, not a wrapper, so it is not re-encoded as its texture (val6 review 6).
+ */
+export function bitmapWrapperOf(text: string): { format: string; data: Buffer } | undefined {
+  const rasters = embeddedRasterData(text);
+  if (rasters.length !== 1) return undefined;
+  const images = (text.match(/<image\b/gi) ?? []).length;
+  if (images !== 1 || DRAWING_ELEMENT.test(text)) return undefined;
+  return rasters[0];
+}
+
 export const FAVICON_BYTES = 10 * 1024;
 export const APPLE_BYTES = 30 * 1024;
 /** The largest icon response read at all (an icon this size is already the problem). */
@@ -283,7 +298,7 @@ export const analyzer: ResourceAnalyzer = {
         const path = new URL(r.url).pathname;
         const isSvg = r.contentType === "image/svg+xml";
         // An SVG that only wraps a bitmap is re-encoded as that bitmap: svgo cannot shrink the bitmap (val5 astro-bloomfolio 2).
-        const wrapped = isSvg ? embeddedRasterData(r.body.toString("utf8"))[0] : undefined;
+        const wrapped = isSvg ? bitmapWrapperOf(r.body.toString("utf8")) : undefined;
         const decoded = wrapped !== undefined || isSvg ? undefined : decodableOf(r, r.body);
         const frame: Frame | undefined = wrapped !== undefined ? { encoded: wrapped.data } : decoded?.frame;
         let measured: Reencode | undefined;

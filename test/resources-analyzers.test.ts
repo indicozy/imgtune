@@ -322,6 +322,18 @@ describe("favicon analyzer", () => {
     expect(finding.fix).toEqual([]);
   });
 
+  it("does not treat a vector logo with a small embedded texture as a bitmap wrapper (val6 review 6)", async () => {
+    const texture = await noisyPng(32, 5);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="500" height="500"><path d="M0 0h500v500H0z" fill="#336699"/><circle cx="250" cy="250" r="120" fill="#fff"/><image width="64" height="64" href="data:image/png;base64,${texture.toString("base64")}"/></svg>`;
+    const body = Buffer.from(svg.padEnd(12 * 1024, " "));
+    const url = `${page}logo.svg`;
+    const ctx = contextOf({ icons: [{ rel: "icon", href: url, type: "image/svg+xml" }] });
+    const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/svg+xml", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(finding).toBeDefined();
+    expect(finding.details?.wrapped).toBeUndefined();
+    expect(finding.fix.join("\n")).not.toMatch(/only wraps/);
+  });
+
   it("re-encodes an SVG that only wraps a bitmap as that bitmap, not an SVGO hint (val5 astro-bloomfolio 2)", async () => {
     const png = await noisyPng(512);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512"><image width="512" height="512" href="data:image/png;base64,${png.toString("base64")}"/></svg>`;

@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- An SVG favicon is a bitmap wrapper only when it has one embedded image and no drawing element. A vector logo with a small texture is not re-encoded as the texture.
+
 - An SVG's render is checked when either basis (raw or brotli) passes the saving bar, so an uncompressed SVG with a large raw saving is no longer dropped silently.
 
 - The minify and SVG-measure caches are keyed by a formula version, so a verdict stored under an older formula is not read back.
