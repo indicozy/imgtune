@@ -293,3 +293,38 @@ describe("buildImageRecords: an art-directed picture saves only where its propos
     expect(inProposalScope(pictured(PHONE_A, MOBILE, 88, 300), PAGE)).toBe(true);
   });
 });
+
+describe("buildImageRecords: the batch-4 agreement rules (val4 astro-docs 2, 4; react-dev 4)", () => {
+  it("a lazy image that was not fetched is recorded as lazy and not fetched, not as untunable (astro-docs 2)", () => {
+    const base = plain(PHONE_A, 88, "https://example.test/avatar.jpg", 0);
+    // Not fetched and no served src (the loader is unknown): the lazy image of the after scan.
+    const lazy = { ...base, url: "", bytes: 0, pixelWidth: 0, img: { ...base.img, currentSrc: "", lazy: true } as unknown as ObservedImage } as Instance;
+    const observations = [{ viewport: PHONE_A, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }];
+    const record = buildImageRecords({ pageUrl: PAGE, observations: observations as never[], instances: [lazy], refName: "phone-a", resolved: new Map(), currentQuality: () => ({ quality: 75, assumed: true }), nextjs: false })[0];
+    expect(record).toBeDefined();
+    expect(record.tunable.reason).toMatch(/^lazy: not fetched/);
+    expect(record.tunable.width).toBe(true);
+    expect(record.lazy).toBe(true);
+  });
+
+  it("the per-viewport need keeps the batch-2 rule: neededPx capped at the source, wantedPx the layout's whole need (astro-docs 4)", () => {
+    const base = plain(PHONE_A, 49, "https://example.test/avatar.jpg", 0);
+    const inst = { ...base, needed: 84, wanted: 98, pixelWidth: 84, undersized: true } as Instance;
+    const observations = [{ viewport: PHONE_A, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }];
+    const record = buildImageRecords({ pageUrl: PAGE, observations: observations as never[], instances: [inst], refName: "phone-a", resolved: new Map(), currentQuality: () => ({ quality: 75, assumed: true }), nextjs: false })[0];
+    expect(record.perViewport[0].neededPx).toBe(84);
+    expect(record.perViewport[0].wantedPx).toBe(98);
+    expect(record.perViewport[0].undersized).toBe(true);
+  });
+
+  it("a quality saving with no scored quality target is not claimed: the image keeps only its sizes saving (react-dev 4)", () => {
+    const base = plain(PHONE_A, 88, "https://example.test/diagram.png", 5000);
+    const srcset = { ...base, kind: "srcset", img: { ...base.img, srcset: "https://example.test/diagram.png 400w" } as unknown as ObservedImage } as Instance;
+    const observations = [{ viewport: PHONE_A, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }];
+    const record = buildImageRecords({ pageUrl: PAGE, observations: observations as never[], instances: [srcset], refName: "phone-a", resolved: new Map(), currentQuality: () => ({ quality: 75, assumed: true }), nextjs: false })[0];
+    expect(record.fix.quality).toBeUndefined();
+    expect(record.fix.bytes.quality).toBe(0);
+    expect(record.fix.bytes.saved).toBe(record.fix.bytes.sizes ?? 0);
+    expect(record.evidence.notes.join("\n")).toMatch(/quality saving is not claimed/);
+  });
+});

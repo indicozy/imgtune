@@ -488,6 +488,9 @@ function locatorOf(member: Instance, pageUrl: string, source: ResolvedSource | u
 /** What the element can be tuned by. A loader that ignores w (or q) is not tunable there: the fix is in the loader. */
 function tunableOf(member: Instance, pageUrl: string, loader: string): { width: boolean; quality: boolean; reason?: string } {
   if (loader === "plain-img") return { width: true, quality: true };
+  // A lazy image that was not fetched on this load has no served file to tune: it is recorded as lazy and not fetched, not as
+  // untunable (val4 astro-docs 2).
+  if (member.url === "" && member.img.lazy === true) return { width: true, quality: true, reason: "lazy: not fetched on this page load" };
   const img = member.img;
   const candidates = parseSrcset(img.srcset, pageUrl);
   const distinct = new Set(candidates.map((c) => c.url)).size;
@@ -849,6 +852,15 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       };
       record.evidence.notes.push(`quality: max of ${entry.samples} scored image(s) in ${group}`);
     }
+  }
+  // A quality saving needs a quality target: an image whose group has none keeps only its sizes saving (val4 react-dev 4). Its
+  // other bytes are not claimed as a re-encode the hint does not name.
+  for (const record of records) {
+    const quality = record.fix.bytes.quality ?? 0;
+    if (quality <= 0 || record.fix.quality !== undefined || record.kind === "css-background") continue;
+    record.fix.bytes.saved = Math.max(0, record.fix.bytes.saved - quality);
+    record.fix.bytes.quality = 0;
+    record.evidence.notes.push("quality: no scored target for this image's group, so its quality saving is not claimed");
   }
   return records;
 }

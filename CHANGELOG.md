@@ -284,6 +284,10 @@
 - The loaded-but-not-shown total of a CSS background file counts its bytes once per viewport (not once per layer that draws it), so the
   hidden total is at most the page's image bytes again (val4, with the sprite fix above).
 
+- A lazy image that was not fetched on the load says so ("lazy: not fetched on this page load"); it is no longer recorded as untunable
+  (astro-docs 2). A quality saving needs a scored quality target: an image whose group has none keeps only its sizes saving, and its
+  note says so (react-dev 4).
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an
