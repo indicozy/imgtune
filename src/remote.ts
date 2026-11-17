@@ -1878,6 +1878,27 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         return out;
       };
       // The <source> children of the picture an image sits in (type and srcset), in order.
+      // The sizes the served file is chosen by: the img's own, else the <source> that holds the served file (not the first source with a
+      // sizes attribute: another source's sizes do not apply to the file the browser loaded, Fable review 8).
+      const pictureSizesOf = (el: HTMLImageElement): string | undefined => {
+        const own = el.getAttribute("sizes");
+        if (own !== null) return own;
+        const picture = el.closest("picture");
+        if (picture === null) return undefined;
+        const served = el.currentSrc;
+        const holds = (source: Element): boolean =>
+          (source.getAttribute("srcset") ?? "").split(",").some((part) => {
+            const url = part.trim().split(/\s+/)[0];
+            if (!url) return false;
+            try {
+              return new URL(url, document.baseURI).href === served;
+            } catch {
+              return false;
+            }
+          });
+        const source = Array.from(picture.querySelectorAll("source[sizes]")).find(holds);
+        return source?.getAttribute("sizes") ?? undefined;
+      };
       const pictureSourcesOf = (el: HTMLImageElement): { type: string; srcset: string; media: string }[] => {
         const picture = el.closest("picture");
         if (picture === null) return [];
@@ -1901,7 +1922,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           srcset: img.getAttribute("srcset") ?? "",
           ...(img.closest("picture") !== null ? { sources: pictureSourcesOf(img) } : {}),
           // A <picture>'s sizes sit on its <source> elements when the img has none (shadcn-svelte-rc5 1, svelte-dev-rc5 1).
-          sizes: img.getAttribute("sizes") ?? img.closest("picture")?.querySelector("source[sizes]")?.getAttribute("sizes") ?? undefined,
+          sizes: pictureSizesOf(img),
           classes: img.getAttribute("class") ?? "",
           nextImage: img.hasAttribute("data-nimg"),
           inFirstViewport: rect.bottom > 0 && rect.top < window.innerHeight,

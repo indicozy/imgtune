@@ -101,8 +101,8 @@
   60 and 84 px, and the bakerydemo hero said the same of a 1080 px original. Where the source is larger than the largest file,
   the advice keeps the larger variant, now capped "up to the source's N px".
 
-- An applied sizes change is not listed as a pending change. The page's own sizes (on the `<img>`, or on a `<picture>`'s `<source>`
-  when the img has none) are read as the current sizes, so a proposal the page already has gives no "sizes X -> X" line and no
+- An applied sizes change is not listed as a pending change. The page's own sizes (on the `<img>`, or on the `<picture>`'s `<source>`
+  that holds the served file when the img has none) are read as the current sizes, so a proposal the page already has gives no "sizes X -> X" line and no
   saving. Before, the after scan listed the applied sizes again on astrowind, bakerydemo, shadcn-svelte (a `<picture>` source) and
   svelte-dev (a `<picture>` source), and astro-bloomfolio kept a no-op sizes line.
 
