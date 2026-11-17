@@ -2,6 +2,11 @@
 
 ## 0.4.0 (2026-11-16)
 
+- Resource totals are site-wide on the image totals' basis (validation 5, react-router 1, radix-website 2). The site line was the
+  sum of every page's rows, so a file that each page loads was counted once per page ("saves ~6 KB/view" for a 3 KB chunk on two
+  pages). It is now the mean over the pages of each page's per-view total, a page with no finding counting 0, as the image
+  totals are the mean over pages. A favicon stays once per site, and each listed finding appears once.
+
 - Minify estimate calibrated (validation 5, tldraw 1). The saving was the share that comments and whitespace take, about a fifth of
   what a minifier saved on the tldraw bundles (23% and 29% strip, 43% and 53% measured). The saved share is now the strip share
   times 1.85 (fitted on those two files, capped at 70%), labelled an estimate calibrated on measured minifier output. The report

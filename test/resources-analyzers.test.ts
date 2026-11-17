@@ -7,7 +7,7 @@ import { analyzer as compression, MIN_BYTES, SAMPLE_BYTES, TYPICAL_BROTLI_RATIO 
 import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, icoExportStep, largestPngFrame } from "../src/resources/favicon.js";
 import { analyzeResources, labelFinding, REFETCH_MAX_BYTES, runPhaseWith } from "../src/resources/phase.js";
 import { completeFontFaces, fontFaceRulesOf } from "../src/resources/capture.js";
-import { dedupeOncePerSite, findingTier, resourceLinesOf, resourceTotalsLine } from "../src/resources/report.js";
+import { dedupeOncePerSite, distinctById, findingTier, resourceLinesOf, resourceTotalsLine, siteResourceTotalsLine } from "../src/resources/report.js";
 import { ANALYZERS } from "../src/resources/index.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceRecord } from "../src/resources/types.js";
 import type { Viewport } from "../src/types.js";
@@ -481,6 +481,21 @@ describe("resource report lines", () => {
     expect(resourceTotalsLine([])).toBeUndefined();
     expect(resourceTotalsLine([finding])).toMatch(/^resources: 1 finding\(s\), saves ~49 KB\/view, not in the image totals$/);
     expect(resourceTotalsLine([{ ...finding, estimate: true }])).toMatch(/est\. in part/);
+  });
+
+  it("counts a file several pages share once per view: the site total is the mean over the pages (val5 react-router 1)", () => {
+    // The same 49 KB finding on two pages is 49 KB per view, not 98. A page with no finding counts 0 in the mean, as an image page does.
+    expect(siteResourceTotalsLine([[finding], [finding]])).toMatch(/^resources: 1 finding\(s\), saves ~49 KB\/view,/);
+    expect(siteResourceTotalsLine([[finding], []])).toMatch(/^resources: 1 finding\(s\), saves ~24 KB\/view,/);
+    expect(siteResourceTotalsLine([[], []])).toBeUndefined();
+    // Single-page totals are unchanged.
+    expect(siteResourceTotalsLine([[finding]])).toBe(resourceTotalsLine([finding]));
+  });
+
+  it("lists a file several pages share once in the site totals and once in the rows (val5 radix-website 2)", () => {
+    const svg: ResourceFinding = { id: "svg:abc", kind: "svg", url: `${page}marketing/dropdown.svg`, bytes: 54_000, savedBytes: 34_000, estimate: false, title: "svg", fix: [] };
+    expect(siteResourceTotalsLine([[svg], [svg]])).toMatch(/^resources: 1 finding\(s\), saves ~33 KB\/view,/);
+    expect(distinctById([svg, { ...svg }, finding])).toHaveLength(2);
   });
 
   it("renders one row and its first fix line per finding", () => {

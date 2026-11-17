@@ -46,33 +46,61 @@ export function findingTier(f: ResourceFinding): 0 | 1 | 2 | 3 {
   return f.details?.thirdParty === true ? 1 : 0;
 }
 
+/** The findings with each id once, the first one listed: a file's finding that several pages share is one finding. */
+export function distinctById(findings: ResourceFinding[]): ResourceFinding[] {
+  const seen = new Set<string>();
+  return findings.filter((f) => {
+    if (seen.has(f.id)) return false;
+    seen.add(f.id);
+    return true;
+  });
+}
+
 /**
- * The totals of a page's findings: first-party savings (their count and bytes per view, marked when part of it is an
- * estimate), third-party savings apart, leads and informational findings counted apart. None of the rest adds to the
- * headline saving.
+ * The site-wide totals of resource findings over the pages measured, on the image totals' basis (siteNumbers in remote.ts): the
+ * mean over the pages of each page's own per-view total, a page with no finding counting 0. So a file that every page loads is
+ * counted once per view, not once per page (val5 react-router 1, radix-website 2). A count is the number of distinct findings.
+ * A favicon is once per site, whatever the number of pages. Undefined when no page has a finding.
  */
-export function resourceTotalsLine(findings: ResourceFinding[]): string | undefined {
-  if (findings.length === 0) return undefined;
-  const of = (tier: number): ResourceFinding[] => findings.filter((f) => findingTier(f) === tier);
-  const first = of(0);
-  const third = of(1);
-  const leads = of(2);
-  const informational = of(3).length;
+export function siteResourceTotalsLine(pages: ResourceFinding[][]): string | undefined {
+  const all = pages.flat();
+  if (all.length === 0) return undefined;
+  const pageCount = Math.max(1, pages.length);
+  const tierOf = (tier: number): ResourceFinding[] => all.filter((f) => findingTier(f) === tier);
+  const first = distinctById(tierOf(0));
+  const third = distinctById(tierOf(1));
+  const leads = distinctById(tierOf(2));
+  const informational = distinctById(tierOf(3)).length;
+  // Mean over the pages of one tier's per-view bytes. A first-party favicon is per first visit (see isOncePerSite), so it is kept
+  // out of the first-party per-view mean; a third-party or lead line keeps its bytes as before.
+  const meanPerView = (tier: number): number =>
+    pages.reduce(
+      (sum, page) => sum + page.filter((f) => findingTier(f) === tier && !(tier === 0 && isOncePerSite(f))).reduce((s, f) => s + f.savedBytes, 0),
+      0,
+    ) / pageCount;
   const sumOf = (list: ResourceFinding[]): number => list.reduce((sum, f) => sum + f.savedBytes, 0);
   const estimated = first.some((f) => f.estimate);
-  // Favicons are per first visit (see isOncePerSite): summed apart, so no per-view total carries their bytes.
-  const perView = first.filter((f) => !isOncePerSite(f));
+  const viewFirst = first.filter((f) => !isOncePerSite(f));
   const perSite = dedupeOncePerSite(first.filter(isOncePerSite));
   let head: string;
   if (first.length > 0) {
-    const viewPart = perView.length > 0 ? `saves ~${kb(sumOf(perView))}/view${estimated ? " (est. in part)" : ""}` : "";
+    const viewPart = viewFirst.length > 0 ? `saves ~${kb(meanPerView(0))}/view${estimated ? " (est. in part)" : ""}` : "";
     const sitePart = perSite.length > 0 ? `${viewPart ? ", " : ""}~${kb1(sumOf(perSite))} once per first visit (favicon)` : "";
     head = `resources: ${first.length} finding(s), ${viewPart}${sitePart}`;
   } else head = third.length > 0 || leads.length > 0 ? "resources: no first-party saving" : "resources: no saving";
-  const thirdPart = third.length > 0 ? `; third-party ${third.length} finding(s) ~${kb(sumOf(third))}/view (ask the vendor)` : "";
-  const leadPart = leads.length > 0 ? `; ${leads.length} lead(s) ~${kb(sumOf(leads))}/view (small)` : "";
+  const thirdPart = third.length > 0 ? `; third-party ${third.length} finding(s) ~${kb(meanPerView(1))}/view (ask the vendor)` : "";
+  const leadPart = leads.length > 0 ? `; ${leads.length} lead(s) ~${kb(meanPerView(2))}/view (small)` : "";
   const info = informational > 0 ? `, ${informational} informational` : "";
   return `${head}${thirdPart}${leadPart}${info}, not in the image totals`;
+}
+
+/**
+ * The totals of one page's findings: first-party savings (their count and bytes per view, marked when part of it is an
+ * estimate), third-party savings apart, leads and informational findings counted apart. None of the rest adds to the
+ * headline saving. A single page of siteResourceTotalsLine.
+ */
+export function resourceTotalsLine(findings: ResourceFinding[]): string | undefined {
+  return siteResourceTotalsLine([findings]);
 }
 
 /** The one line the Loading group links the no-srcset hints with (see resourceLinesOf). */

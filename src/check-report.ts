@@ -10,7 +10,7 @@ import { APPROX_MARK, siteNumbers, type PageResult } from "./remote.js";
 import type { RouteGrouping } from "./routes.js";
 import type { DeepRetry, DeepSelection, LeftOutType } from "./deep.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
-import { compareByRank, isOncePerSite, resourceTotalsLine, savingOf } from "./resources/report.js";
+import { compareByRank, isOncePerSite, savingOf, siteResourceTotalsLine } from "./resources/report.js";
 import { diffLines, type DiffRun } from "./diff/result.js";
 
 /** How many fixes, heavy pages, sharpness images and survey route types the report lists in full. */
@@ -333,7 +333,7 @@ export function buildCheckReport(input: CheckReportInput): string {
   if (resourceRows.length > 0) {
     out("## Resources", "");
     // The totals line is written by imgtune (no page text in it), so it is not escaped: an escaped colon or tilde is shown raw.
-    out(resourceTotalsLine(resourceRows.map((r) => r.finding)) ?? "", "");
+    out(siteResourceTotalsLine(deepOk.map((p) => p.resources ?? [])) ?? "", "");
     // A favicon is one finding for the site (the same URL on other pages is not listed again).
     const listedIcons = new Set<string>();
     const ranked = resourceRows
