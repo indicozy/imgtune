@@ -285,12 +285,28 @@ describe("buildImageRecords: an art-directed picture saves only where its propos
     expect(record.fix.bytes.saved).toBe(150);
   });
 
-  it("a picture with no plain source keeps every viewport in scope (nothing to split against)", () => {
+  it("a media condition that holds at every scanned viewport is not art direction (review 4)", () => {
     const allMedia = [{ type: "image/avif", srcset: `${DESKTOP} 3795w`, media: "(min-width: 800px)" }];
     const inst = { ...pictured(DESK, DESKTOP, 190, 9000), img: { ...pictured(DESK, DESKTOP, 190, 9000).img, sources: allMedia } as unknown as ObservedImage };
-    expect(inProposalScope(inst, PAGE)).toBe(true);
-    expect(inProposalScope(pictured(DESK, DESKTOP, 190, 9000), PAGE)).toBe(false);
+    // Without the scanned widths, the media source is art direction: the desktop file is out of scope.
+    expect(inProposalScope(inst, PAGE)).toBe(false);
+    // With only widths the media source holds at, it covers every viewport: nothing is art direction.
+    expect(inProposalScope(inst, PAGE, [1280, 1440])).toBe(true);
+    // A media of `all`, `screen` or (min-width: 0px) covers every width.
+    for (const media of ["all", "screen", "(min-width: 0px)"]) {
+      const every = [{ type: "image/avif", srcset: `${DESKTOP} 3795w`, media }];
+      const one = { ...pictured(DESK, DESKTOP, 190, 9000), img: { ...pictured(DESK, DESKTOP, 190, 9000).img, sources: every } as unknown as ObservedImage };
+      expect(inProposalScope(one, PAGE, [375, 1280])).toBe(true);
+    }
     expect(inProposalScope(pictured(PHONE_A, MOBILE, 88, 300), PAGE)).toBe(true);
+  });
+
+  it("an <img src> with no srcset beside a media source: the img's own file is in scope, the media file is not (svelte-dev 4 markup, review 4)", () => {
+    const mediaOnly = [{ type: "image/avif", srcset: `${DESKTOP} 3795w`, media: "(min-width: 800px)" }];
+    const withSrc = (viewport: Viewport, url: string) => ({ ...pictured(viewport, url, 190, 0), img: { ...pictured(viewport, url, 190, 0).img, sources: mediaOnly, srcset: "", currentSrc: url } as unknown as ObservedImage }) as Instance;
+    const phoneSrc = withSrc(PHONE_A, "https://example.test/mobile.png");
+    expect(inProposalScope(phoneSrc, PAGE, [375, 1280])).toBe(true);
+    expect(inProposalScope(withSrc(DESK, DESKTOP), PAGE, [375, 1280])).toBe(false);
   });
 });
 

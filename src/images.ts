@@ -561,17 +561,34 @@ export function isPlainNoSrcset(kind: string | undefined, srcset: string, loader
 
 /** Builds the image records of one page from its analysed instances. */
 /**
- * Whether a measured viewport's served file is in the scope of the record's proposal. A picture whose sources split into
- * art-directed ones (with a media condition) and plain ones (without) is proposed for the plain ones only, so a viewport
- * served from a media source is outside the proposal. A record with only one kind of source, or a viewport whose file is
- * the img's own (no source), is in scope.
+ * Whether a media condition holds at a viewport width. Only the width conditions are read (a condition with none, such as `all`,
+ * `screen` or `(min-width: 0px)`, holds at every width), the same reading as loading.ts mediaMatchesWidth.
  */
-export function inProposalScope(m: Pick<Instance, "img" | "url">, pageUrl: string): boolean {
+function mediaHoldsAt(media: string, width: number): boolean {
+  for (const match of media.toLowerCase().matchAll(/\((min|max)-width:\s*(\d+(?:\.\d+)?)px\)/g)) {
+    const limit = Number(match[2]);
+    if (match[1] === "min" && width < limit) return false;
+    if (match[1] === "max" && width > limit) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether a measured viewport's served file is in the scope of the record's proposal. The proposal changes the img's own file and
+ * the sources without a media condition. A picture whose sources are art-directed (a media condition that does not hold at every
+ * scanned viewport) shows another picture at the viewports that a media source serves, so those viewports are out of scope. When the
+ * media sources together cover every scanned viewport (`all`, `screen`, `(min-width: 0)`, or a set that splits the widths), no
+ * viewport is art direction. A file that is no media source's is the img's own src, so it is in scope (val4 review 4).
+ */
+export function inProposalScope(m: Pick<Instance, "img" | "url">, pageUrl: string, widths?: number[]): boolean {
   const sources = m.img.sources ?? [];
   const media = sources.filter((s) => (s.media ?? "").trim() !== "");
   if (media.length === 0 || m.url === "") return true;
-  const plainUrls = new Set([m.img.srcset, ...sources.filter((s) => (s.media ?? "").trim() === "").map((s) => s.srcset)].flatMap((t) => parseSrcset(t, pageUrl).map((c) => c.url)));
-  if (plainUrls.size === 0) return true;
+  const covered = widths !== undefined && widths.every((w) => media.some((s) => mediaHoldsAt(s.media ?? "", w)));
+  if (covered) return true;
+  const plainUrls = new Set(
+    [m.img.srcset, ...sources.filter((s) => (s.media ?? "").trim() === "").map((s) => s.srcset)].flatMap((t) => parseSrcset(t, pageUrl).map((c) => c.url)),
+  );
   const mediaUrls = new Set(media.flatMap((s) => parseSrcset(s.srcset, pageUrl).map((c) => c.url)));
   return plainUrls.has(m.url) || !mediaUrls.has(m.url);
 }
@@ -579,6 +596,7 @@ export function inProposalScope(m: Pick<Instance, "img" | "url">, pageUrl: strin
 export function buildImageRecords(input: BuildInput): ImageRecord[] {
   const { pageUrl, observations, instances, refName, resolved } = input;
   const viewportCount = observations.length;
+  const widths = observations.map((o) => o.viewport.width);
   const rung = rungOfPage(pageUrl, input.harness);
 
   // One key per element and viewport: the source key plus the ordinal among elements sharing it, in document order.
@@ -674,7 +692,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
 
     // Art direction (svelte-dev 4): the proposal changes the img and the sources without a media condition, so only the viewports
     // served from those count toward the saving and the sharpness. A viewport served from a `<source media>` file is another picture.
-    const scoped = members.filter((m) => inProposalScope(m, pageUrl));
+    const scoped = members.filter((m) => inProposalScope(m, pageUrl, widths));
     const saved = scoped.reduce((sum, m) => sum + m.exact + m.est, 0) / viewportCount;
     const savedSizes = scoped.reduce((sum, m) => sum + m.exact, 0) / viewportCount;
     const addedForSharpness = scoped.reduce((sum, m) => sum + m.growth, 0) / viewportCount;
