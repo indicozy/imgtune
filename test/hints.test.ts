@@ -1480,6 +1480,23 @@ describe("plain images with no srcset: resized variants, booked as resize", () =
     expect(text).not.toContain("a larger source");
   });
 
+  it("marks a resize estimate est. wherever the saving is printed (Fable review 8)", () => {
+    const [base] = hintsOf(page([plain("p1")]));
+    const estimated = { ...base, resizeEst: true as const, bytes: { ...base.bytes, saved: 2000, sizes: 0, quality: 0, resize: 2000 } };
+    expect(savesText(estimated as never)).toMatch(/resize [\d.,]+ KB est\./);
+    const exact = { ...base, bytes: { ...base.bytes, saved: 2000, sizes: 0, quality: 0, resize: 2000 } };
+    expect(savesText(exact as never)).not.toContain("est.");
+  });
+
+  it("names the resize in a mixed call site instead of booking it as quality (Fable review 2)", () => {
+    const [base] = hintsOf(page([plain("p1")]));
+    const withResize = { ...base, bytes: { ...base.bytes, saved: 1000, sizes: 0, quality: 0, resize: 1000 } };
+    const quality = { ...base, bytes: { ...base.bytes, saved: 500, sizes: 0, quality: 500, resize: undefined } };
+    const group = { key: "mixed", hints: [withResize, quality], pages: ["p1"], saved: 1500 };
+    const head = groupHeadLine(group as never, 1);
+    expect(head).toMatch(/= resize [\d.,]+ KB \+ quality [\d.,]+ KB/);
+  });
+
   it("writes the group's head and its srcset line the same way", () => {
     const hints = hintsOf(page([plain("p1"), plain("p2")]));
     const [group] = groupHints(hints);

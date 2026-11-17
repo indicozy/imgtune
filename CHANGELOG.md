@@ -2,6 +2,22 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A colour-scheme copy (an image hidden in the light scheme and shown in the dark one by the system setting) is loaded and kept as a record with
+  its bytes, not skipped. Its hint says it is shown only in the other colour scheme and, for a system-setting copy, how to serve both through
+  `<picture media="(prefers-color-scheme: dark)">`; the hint never says "remove". A system copy counts in the hidden totals; a class-toggle copy
+  (dark:/light: classes) is kept as informational and left out of the totals.
+
+- The colour-scheme check needs a second light read: a hidden element shown in the dark read and hidden again in the light read is a copy. An
+  element shown in the second light read too was a timing state (a crossfade or carousel slide that moved between reads): it is flagged
+  unstable ("not verified") rather than read as a colour-scheme copy (aspect.inc, the hero poster copies, 0.4 rc9 regression).
+
+- A srcset image whose candidate file cannot be read (not fetched, or a replay miss) keeps a local resize estimate to the candidate's width, marked
+  approx and booked as a resize, not a quality claim. Before, its saving was a silent zero with no note (mercury, <picture> sources: afd20ffe0609
+  and 15 others). The record notes why.
+
+- A vector (SVG) background layer keeps its file: the record names the file's src and its bytes, skipped as a vector. It had an empty src and no
+  bytes (princesspolly). The record id now follows the URL, so the layer's id changes with it.
+
 - A clipped element that loading="lazy" does not defer is "render on demand", not "lazy" (mantine-docs-rc8 1 and 2, primevue-rc8 1,
   astro-docs-rc8 4). A slide or marquee logo in a transform track inside an overflow:hidden box (not a scroll container) saved 0 bytes with
   loading="lazy". The scan now records the box that clips the element; an element already loading="lazy" that still loaded is render on demand

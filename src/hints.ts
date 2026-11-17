@@ -57,6 +57,8 @@ export interface VectorHint extends VectorFix {
 export interface Hint {
   id: string;
   page: string;
+  /** The resize bytes are a local estimate (an unreadable srcset candidate): printed est. (see ImageFix.resizeEst). */
+  resizeEst?: true;
   /** Component names, nearest first, and the source file and line when they resolved. */
   component: string[];
   file?: string;
@@ -373,6 +375,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     }
     if (record.fix.format !== undefined || served !== undefined) hint.format = { current: served, best: record.fix.format };
     if (record.fix.vector !== undefined) hint.vector = { ...record.fix.vector, servedPerView: Math.round(perViewBytesOf(record)) };
+    if (record.fix.resizeEst === true) hint.resizeEst = true;
     if (record.hidden !== undefined) {
       hint.hidden = record.hidden;
       // The loaded-but-not-shown bytes, kept out of `saved` and printed as "not in the saving": the JSON carries them too.
@@ -539,7 +542,9 @@ export function groupSrcsetOf(group: { hints: Hint[] }): NonNullable<Hint["srcse
 export function savesText(hint: Hint): string {
   const { saved, sizes, quality, resize } = hint.bytes;
   if (resize !== undefined) {
-    const parts = [sizes !== undefined && sizes > 0 ? `sizes ${saveKb(sizes)}` : undefined, `resize ${saveKb(resize)}`, (quality ?? 0) > 0 ? `quality ${saveKb(quality ?? 0)}` : undefined];
+    // A resize estimate (an unreadable srcset candidate) is marked est. wherever it is printed.
+    const resizePart = `resize ${saveKb(resize)}${hint.resizeEst === true ? " est." : ""}`;
+    const parts = [sizes !== undefined && sizes > 0 ? `sizes ${saveKb(sizes)}` : undefined, resizePart, (quality ?? 0) > 0 ? `quality ${saveKb(quality ?? 0)}` : undefined];
     return `saves ${saveKb(saved)}/view = ${parts.filter((p): p is string => p !== undefined).join(" + ")}`;
   }
   if (sizes === undefined) return `saves ${saveKb(saved)}/view`;
@@ -563,7 +568,20 @@ function twinMediaOf(hidden: HiddenFix): string {
  * The lines of a loaded-but-not-shown image: where it is hidden, its bytes per view (kept apart from the saving), and the fix
  * for its case (see HiddenFix.action). Page-derived viewport names are printed as JSON strings.
  */
+/** The hint of a colour-scheme copy (HiddenFix.themeCopy): the copy is loaded and shown only in the other scheme. Never "remove". */
+export const THEME_COPY_HINT =
+  'loaded but shown only in the other colour scheme. If the theme follows the system setting, serve both through `<picture>` with `media="(prefers-color-scheme: dark)"` so only one loads. If the theme is a class toggle, keep it.';
+export const THEME_CLASS_COPY_HINT = "loaded but shown only in the other colour scheme (a class toggle): keep it; informational, not in the totals.";
+
+export function themeCopyLines(hidden: HiddenFix): string[] {
+  const text = hidden.themeCopy === "system" ? THEME_COPY_HINT : THEME_CLASS_COPY_HINT;
+  const lines = [`   ${text} (${hidden.viewports.join(", ") || "no viewport"}): ${kb(hidden.perViewBytes)}/view`];
+  if (hidden.unstable === "unknown") lines.push("   unstable: unknown (not verified: a name on the page did not resolve, or the candidate cap was reached): the reason is the first read's; check it in a browser");
+  return lines;
+}
+
 export function hiddenLines(hidden: HiddenFix): string[] {
+  if (hidden.themeCopy !== undefined) return themeCopyLines(hidden);
   const names = (list: string[]): string => list.map((v) => JSON.stringify(safeText(v))).join(", ");
   const reasons = [
     ...hidden.reasons,
@@ -628,6 +646,12 @@ export function hiddenLines(hidden: HiddenFix): string[] {
     } else {
       lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy", or load it on demand (when the tab, details or hover opens).`);
     }
+  } else if (hidden.unstable === "unknown") {
+    // Not verified (a dark read failed, or a name did not resolve): the element may show in another state, so the advice is to check it,
+    // never to remove it (Fable review 9).
+    lines.push(
+      `   not shown on the first read at any of ${hidden.of} viewport(s), and not verified: check it in a browser before changing it; load it on demand if it is shown.`,
+    );
   } else {
     lines.push(
       `   never shown on load at any of ${hidden.of} viewport(s): remove it, or load it on demand (when the menu, modal or hover opens).`,
@@ -1084,7 +1108,8 @@ export function groupHeadLine(group: HintGroup, rank: number): string {
       : JSON.stringify(first.component[0] ?? first.selector);
   const name = first.file !== undefined && first.component[0] !== undefined ? ` (${JSON.stringify(first.component[0])})` : "";
   const sizes = group.hints.every((h) => h.bytes.sizes !== undefined) ? group.hints.reduce((sum, h) => sum + (h.bytes.sizes ?? 0), 0) : undefined;
-  const resize = group.hints.every((h) => h.bytes.resize !== undefined) ? group.hints.reduce((sum, h) => sum + (h.bytes.resize ?? 0), 0) : undefined;
+  // A mixed group (some hints carry a resize, others a quality saving) still names the resize: the sum over the hints that have it.
+  const resize = group.hints.some((h) => h.bytes.resize !== undefined) ? group.hints.reduce((sum, h) => sum + (h.bytes.resize ?? 0), 0) : undefined;
   let split = sizes !== undefined ? ` = sizes ${kb(sizes)} + quality ${kb(group.saved - sizes)}` : "";
   if (resize !== undefined) {
     const sized = sizes ?? 0;

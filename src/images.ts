@@ -162,6 +162,8 @@ export interface ImagePerViewport {
 
 export interface ImageFix {
   sizes?: { value: string; basis: SizesBasis; rung: MeasuredRung; branches: SizesBranch[] };
+  /** The resize bytes are a local estimate for an unreadable srcset candidate (approx), booked only with the kept sizes change. */
+  resizeEst?: true;
   /** Plain images: the device pixel width the file needs at the reference viewport. */
   width?: number;
   /**
@@ -281,6 +283,12 @@ export interface HiddenFix {
    * see HiddenEntry.bandHedged): the render-on-demand advice is hedged (lazy is not verified to defer it there).
    */
   bandHedged?: true;
+  /**
+   * The loaded file is a colour-scheme copy: shown only in the other scheme. "system": the system setting flips the copy, so
+   * serving both through <picture media="(prefers-color-scheme: dark)"> loads one; counted in the totals. "class": a class toggles
+   * it, informational only (kept in the record, not in the totals).
+   */
+  themeCopy?: "system" | "class";
   /** The clipping box is a carousel or marquee (by its class names): the advice may name one. */
   carousel?: true;
   /** The clipping box is collapsed (zero height, or a max-height under overflow hidden): hidden until it is opened. */
@@ -325,6 +333,8 @@ export interface HiddenEntry {
   viewport: { name: string; width: number };
   bytes: number;
   hidden?: HiddenReason;
+  /** A colour-scheme copy: "system" (the system setting shows the other copy) or "class" (a class toggle). See Instance.themeCopy. */
+  themeCopy?: "system" | "class";
   inPanel: boolean;
   hover: boolean;
   revealed?: boolean;
@@ -351,6 +361,9 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   const unstable = hidden.some((e) => e.unstable === true);
   const shownIn = entries.filter((e) => e.hidden === undefined).map((e) => e.viewport.name);
   const alreadyLazy = hidden.some((e) => e.lazy === true);
+  // A theme copy is a fix of its own only when every hidden viewport carries one; a system copy wins over a class copy.
+  const copies = hidden.map((e) => e.themeCopy);
+  const themeCopy = copies.every((c) => c !== undefined) ? (copies.includes("system") ? "system" : "class") : undefined;
   const onlyClipped = reasons.every((r) => r === "clipped");
   const lazyGroup = reasons.includes("clipped") || inPanel || hover || revealed;
   // Every hidden viewport clips the element with an overflow:hidden box that is not a scroll container (a transform or marquee track):
@@ -362,8 +375,9 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   // An element already loading="lazy" that still loaded is within the browser's lazy distance: its fix is to render it, not add lazy again.
   const renderOnDemand = lazyGroup && (alreadyLazy || (sideways && (clipBoxed || inLazyBand)));
   // A responsive twin: shown on load somewhere, and hidden by a rule that is not a carousel's clipping.
+  // A colour-scheme copy is a twin: the other scheme shows the same picture, so its action is responsive (its advice is themeCopyLines).
   const action: HiddenAction =
-    shownIn.length > 0 && !onlyClipped
+    themeCopy !== undefined || (shownIn.length > 0 && !onlyClipped)
       ? "responsive"
       : renderOnDemand
         ? "render-on-demand"
@@ -373,7 +387,9 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   const bandHedged = action === "render-on-demand" && sideways && clipBoxed;
   const carousel = hidden.some((e) => e.carousel === true);
   const collapsed = hidden.some((e) => e.collapsed === true);
+  // A theme copy is a fix of its own only when every hidden viewport carries one; a system copy wins over a class copy.
   return {
+    ...(themeCopy !== undefined ? { themeCopy } : {}),
     reasons,
     ...(bandHedged ? { bandHedged: true as const } : {}),
     ...(carousel ? { carousel: true as const } : {}),
@@ -402,6 +418,7 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
       viewport: { name: m.viewport.name, width: m.viewport.width },
       bytes: m.bytes,
       hidden: m.kind === "hidden" ? m.img.hidden : undefined,
+      themeCopy: m.kind === "hidden" ? m.themeCopy : undefined,
       inPanel: m.img.inPanel === true,
       hover: m.img.hover === true,
       revealed: m.img.revealed === true,
@@ -425,7 +442,9 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
  */
 export function attributeHiddenBytes(records: ImageRecord[], viewportCount: number): void {
   const first = new Map<string, ImageRecord>();
-  for (const r of records) {
+  // A class copy (informational, not in the totals) never owns a shared file: the other records claim their files first (Fable review 7).
+  const ordered = [...records].sort((a, b) => Number(a.hidden?.themeCopy === "class") - Number(b.hidden?.themeCopy === "class"));
+  for (const r of ordered) {
     if (r.hidden === undefined) continue;
     const src = r.current.src ?? `#${r.id}`;
     let share = 0;
@@ -454,7 +473,8 @@ export function attributeHiddenBytes(records: ImageRecord[], viewportCount: numb
  * count and the cases are the same unit). Undefined when no record is hidden.
  */
 export function hiddenTotalsOf(records: ImageRecord[], viewportCount: number): HiddenPage | undefined {
-  const hidden = records.flatMap((r) => (r.hidden !== undefined ? [r] : []));
+  // A class copy is informational: kept in its record, left out of the totals (the system-setting fix does not apply to it).
+  const hidden = records.flatMap((r) => (r.hidden !== undefined && r.hidden.themeCopy !== "class" ? [r] : []));
   if (hidden.length === 0) return undefined;
   const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 };
   for (const r of hidden) cases[r.hidden!.action]++;
@@ -815,7 +835,10 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const left = sizes === undefined ? undefined : undersizedProposal(sizes.value, measuredPoints(members), (srcset) => parseSrcset(srcset, pageUrl));
     // A proposal the page already has is applied: its saving is realised in the served bytes, so it is not a pending saving either.
     const keepSizes = sizes !== undefined && left === undefined && !sameSizes(member.img.sizes, sizes.value);
-    const savedEff = keepSizes ? saved : saved - savedSizes;
+    // A resize estimate (an unreadable srcset candidate) is booked only with the sizes change it stands for: with no kept sizes change the
+    // agent has nothing to apply, so it is no saving (Fable review 4).
+    const resizeEstAll = scoped.reduce((sum, m) => sum + (m.resizeEst === true ? m.est : 0), 0) / viewportCount;
+    const savedEff = keepSizes ? saved : saved - savedSizes - resizeEstAll;
     const savedSizesEff = keepSizes ? savedSizes : 0;
     // A plain image with no srcset: the sizes attribute does nothing without one, so no sizes proposal; its saving is the
     // resize (est.), not a re-encode.
@@ -866,10 +889,16 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const sharpnessApprox = scoped.some((m) => m.growth > 0 && m.growthApprox === true);
     // A below-need image with no wider real file: the larger variant's bytes, an estimate for the hint only (never summed into the growth).
     const belowNeedAdds = scoped.reduce((sum, m) => sum + (m.belowNeedAdds ?? 0), 0) / viewportCount;
+    // The resize estimate of an unreadable srcset candidate (remote.ts resizeEst) is a resize, not a quality claim: it is split out so the
+    // quality withdrawal below never zeroes it.
+    const resizeSplit = keepSizes ? Math.min(resizeEstAll, Math.max(0, savedEff - savedSizesEff)) : 0;
+    if (resizeSplit > 0) notes.push("srcset candidate not readable: its saving is a local resize estimate to the candidate's width (approx.), booked as resize");
     const fix: ImageFix = {
       bytes: plainNoSrcset || resizeOnly
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }
-        : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
+        : resizeSplit > 0
+          ? { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff - resizeSplit, resize: resizeSplit }
+          : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
     // A URL that already carries part of the proposal is applied for that part only (radix-website-rc8 1, Fable review 3): the resize
     // part is zeroed when its w is the largest need. The quality and the other viewports' savings stay; the format part has no bytes of its own
@@ -877,13 +906,16 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const proposedWidth = members.length > 0 ? Math.max(...members.map((m) => Math.max(0, wantedOf(m)))) : undefined;
     const carried = urlCarriedParts(member.img.currentSrc, locator.loader, proposedWidth, best);
     if (carried.resize && fix.bytes.resize !== undefined && fix.bytes.resize > 0) {
-      fix.bytes = withCarriedResize(fix.bytes);
       // A mobile viewport that needs well under the URL's w is over-fetched: a single width cannot fix it, a srcset would, and it is not counted.
       const overFetch = members.some((m) => proposedWidth !== undefined && wantedOf(m) > 0 && wantedOf(m) * 2 <= proposedWidth);
-      if (overFetch) notes.push("the URL's w is the largest need: smaller files for the smaller viewports need a srcset, and are not counted");
+      // An image that already has a srcset is not told it needs one, and its estimate is not zeroed on that account (Fable review 10a).
+      const hasSrcset = resizeSplit > 0 || allSrcsetOf(member.img).trim() !== "";
+      if (!(overFetch && hasSrcset)) fix.bytes = withCarriedResize(fix.bytes);
+      if (overFetch && !hasSrcset) notes.push("the URL's w is the largest need: smaller files for the smaller viewports need a srcset, and are not counted");
       if (!carried.format && lossless && best !== served) fix.formatPending = true;
     }
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
+    if (resizeSplit > 0) fix.resizeEst = true;
     if (belowNeedAdds > 0) fix.belowNeedAdds = Math.round(belowNeedAdds);
     // The source's width, when it is known, on every record: a below-need hint says the source is the limit from it, with or without a srcset (astrowind-rc5 4).
     if (member.sourcePx !== undefined) fix.sourcePx = member.sourcePx;

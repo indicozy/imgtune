@@ -198,7 +198,11 @@ describe("scan of CSS background images", () => {
     // Each of these is skipped at the viewport with no file of its own loaded (no URL, no saving): none is an image finding.
     expect(named(result.images, "tiny")).toBeUndefined();
     expect(named(result.images, "data")).toBeUndefined();
-    expect(named(result.images, "badge")).toBeUndefined();
+    // An SVG layer keeps its file: recorded with its bytes and skipped as a vector (princesspolly R2), not left out.
+    const badge = named(result.images, "badge");
+    expect(badge?.current.src).toMatch(/badge\.svg$/);
+    expect(badge?.perViewport[0]?.servedBytes ?? 0).toBeGreaterThan(0);
+    expect(badge?.perViewport[0]?.skipped).toBe("vector");
     expect(named(result.images, "grad")).toBeUndefined();
     // A layer with a file stays, shown or not: the hero, and the hidden copy that shares the hero's file (its URL is loaded).
     expect(named(result.images, "hero")).toBeDefined();
