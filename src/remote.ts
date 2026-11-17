@@ -82,6 +82,7 @@ import {
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
 import type { RangeInfo } from "./media-encode.js";
+import { noteRealSize, recordCachedSizes, type RealSize } from "./cached-sizes.js";
 import { recordedBodiesOf, replayActive, replayFetcher, replayHarPath, REPLAY_RANDOM_SCRIPT, transferSizesOfHar, type RecordedBody } from "./replay.js";
 import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
@@ -1386,6 +1387,8 @@ export interface ResponseRecord {
   contentType?: string;
   /** Response body length: the bytes the browser transferred (the Content-Length header in a light observation). */
   bytes: number;
+  /** Served from the browser's cache with no body: bytes is the URL's size from its first fetch in the same scan (cached-sizes.ts). */
+  cached?: true;
   /** False when a light observation found no Content-Length: `bytes` is then 0 and not a measurement. */
   bytesKnown?: boolean;
   buffer?: Buffer;
@@ -2550,6 +2553,9 @@ async function readGroup(
   // Every other response of the page load (not media, not in a light read), by URL: the resource analyzers' records. The
   // records are kept across the viewport steps, since a resized viewport is the same page and its resources stay loaded.
   const others = new Map<string, ResourceRecord>();
+  // The real sizes of the group's URLs, from their first fetch: a cache hit (no body, 0 bytes) takes its URL's size (cached-sizes.ts).
+  const realImageSizes = new Map<string, RealSize>();
+  const realResourceSizes = new Map<string, RealSize>();
   // Every media (video) response of the page load, by URL: its bytes from the headers, never from the body.
   const media = new Map<string, MediaRecord>();
   const bodyReads: Promise<void>[] = [];
@@ -2725,7 +2731,11 @@ async function readGroup(
         if (captureResources && !light) {
           const record = resourceRecordOf(response, pageUrl, "", contentType);
           others.set(response.url(), record);
-          resourceReads.push(readResourceBody(record, response, captureResources, replayTransfer?.get(response.url())).catch(() => {}));
+          resourceReads.push(
+            readResourceBody(record, response, captureResources, replayTransfer?.get(response.url()))
+              .catch(() => {})
+              .then(() => noteRealSize(realResourceSizes, record)),
+          );
         }
         // A font's body is read for its digest only (the index's asset join); the resource analyzers read their own copy.
         if (indexOn && !light && isFontResponse(response.url(), contentType)) {
@@ -2747,6 +2757,7 @@ async function readGroup(
             (body) => {
               record.bytes = body.length;
               record.buffer = body;
+              noteRealSize(realImageSizes, record);
               if (indexOn) digests.set(response.url(), digestOfBody(body));
             },
             () => {},
@@ -2866,6 +2877,16 @@ async function readGroup(
           }
           await measure("body reads", () => settleWithin(bodyReads, BODY_READ_TIMEOUT_MS));
           await measure("resource bodies", () => settleWithin(resourceReads, RESOURCE_BODY_SETTLE_MS));
+          // A cache hit has no body and a 0 size: it takes its URL's real size from the group's first fetch (react-dev-rc8 2).
+          recordCachedSizes(fetched.values(), realImageSizes);
+          for (const record of others.values()) {
+            if (record.bytes > 0) continue;
+            const known = realResourceSizes.get(record.url);
+            if (known === undefined) continue;
+            record.bytes = known.bytes;
+            record.transferBytes = known.bytes;
+            record.cached = true;
+          }
           mediaDeadline ??= Date.now() + BODY_READ_TIMEOUT_MS;
           await measure("media reads", () => settleWithin(mediaReads, Math.max(0, mediaDeadline! - Date.now())));
           // A media response still streaming at the settle counts the bytes that arrived; it is not waited for.
