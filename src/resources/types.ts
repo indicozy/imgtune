@@ -11,6 +11,8 @@ export interface ResourceRecord {
   resourceType: string;          // Playwright request.resourceType()
   contentType: string;           // lower-cased, without parameters
   contentEncoding?: string;      // response header, lower-cased: "br" | "gzip" | "zstd" | "deflate" | undefined
+  /** Served from the browser's cache: its size is the URL's size from its first fetch in the same scan (cached-sizes.ts). */
+  cached?: true;
   bytes: number;                 // decoded body length (or the sum of range lengths for media)
   /** The bytes on the wire: the encoded body when the response has a Content-Encoding, else the body length (see readResourceBody). */
   transferBytes?: number;

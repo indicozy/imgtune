@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { belowNeedOf, evalSizesSlot, isDerivativeUrl, origWidthOf, plainGrowthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, upscaledBytesOf, type ProposalPoint } from "../src/candidates.js";
+import { belowNeedOf, evalSizesSlot, isDerivativeUrl, origWidthOf, plainGrowthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, upscaledBytesOf, type ProposalPoint, urlCarriedParts } from "../src/candidates.js";
 import { isPlainNoSrcset } from "../src/images.js";
 import { parseSrcset } from "../src/srcset-parse.js";
 
@@ -168,5 +168,35 @@ describe("plainGrowthOf (bug 1: a wider proposed variant adds bytes)", () => {
 
   it("is zero with no proposed widths", () => {
     expect(plainGrowthOf(2904, 96, 168, [])).toBe(0);
+  });
+});
+
+// radix-website-rc8 1 and Fable review 3: a URL carries the resize part (its w is the largest need) and the format part (its fm is the best
+// format) separately. The saving of a part the URL does not carry stays.
+describe("urlCarriedParts: the resize and format parts are carried separately (radix-website-rc8 1, Fable review 3)", () => {
+  const SRC = "https://images.unsplash.com/photo-1541823709867-1b206113eafd?&w=75&h=75&q=70&crop=focalpoint&fp-x=0.5&fp-y=0.3&fp-z=1.5&fit=crop&fm=avif";
+  const LOADER = "cdn:images.unsplash.com";
+  it("carries both parts when w is the largest need and fm is the best format (the radix case)", () => {
+    expect(urlCarriedParts(SRC, LOADER, 75, "avif")).toEqual({ resize: true, format: true });
+    expect(urlCarriedParts(SRC, LOADER, 74.6, "avif")).toEqual({ resize: true, format: true });
+  });
+  it("format not yet applied: the resize part is carried, the format part is not (its saving stays)", () => {
+    expect(urlCarriedParts(SRC.replace("fm=avif", "fm=jpg"), LOADER, 75, "avif")).toEqual({ resize: true, format: false });
+    expect(urlCarriedParts(SRC.replace("&fm=avif", ""), LOADER, 75, "avif")).toEqual({ resize: true, format: false });
+  });
+  it("a single w that over-fetches on mobile is the largest need at desktop: its resize part is carried, the mobile need is not", () => {
+    // w=1200 is the largest need (desktop); the mobile viewport needs 390 px. The helper carries the resize part only at the largest need.
+    const desk = "https://images.unsplash.com/photo-1?w=1200&q=70&fm=avif";
+    expect(urlCarriedParts(desk, LOADER, 1200, "avif")).toEqual({ resize: true, format: true });
+    // Its mobile over-fetch is not a carried part of a smaller width (a single w cannot serve 390 px): a width of 390 is not the largest need.
+    expect(urlCarriedParts(desk, LOADER, 390, "avif").resize).toBe(false);
+  });
+  it("a w below the largest need is not carried (it is undersized, a larger file is the fix)", () => {
+    expect(urlCarriedParts(SRC, LOADER, 120, "avif").resize).toBe(false);
+    expect(urlCarriedParts(SRC, LOADER, 50, "avif").resize).toBe(false);
+  });
+  it("carries nothing for a plain file (no width parameter to carry), nor without a need", () => {
+    expect(urlCarriedParts("https://example.test/a.avif", "plain-img", 75, "avif")).toEqual({ resize: false, format: false });
+    expect(urlCarriedParts(SRC, LOADER, undefined, "avif").resize).toBe(false);
   });
 });

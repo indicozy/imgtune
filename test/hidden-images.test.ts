@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { buildImageRecords, hiddenFixCore, hiddenFixOf, hiddenTotalsOf, type HiddenFix, type ImageRecord } from "../src/images.js";
+import { attributeHiddenBytes, buildImageRecords, hiddenFixCore, hiddenFixOf, hiddenTotalsOf, type HiddenFix, type ImageRecord } from "../src/images.js";
 import { hiddenLines, hiddenPagesLine, hiddenSummaryLine, hintsOf } from "../src/hints.js";
 import { runScan, type Instance, type ObservedImage } from "../src/remote.js";
 import type { Viewport } from "../src/types.js";
@@ -89,11 +89,21 @@ describe("hiddenTotalsOf", () => {
     expect(hiddenTotalsOf([{ ...recordOf(fixOf("lazy", 1)), hidden: undefined } as ImageRecord], 2)).toBeUndefined();
   });
 
-  it("counts a file several records share once: eight background layers of one image are one file's bytes", () => {
-    const shared = (fix: HiddenFix): ImageRecord => ({ ...recordOf(fix), current: { src: "https://cdn.example/bg.png", srcsetCandidates: [] } } as unknown as ImageRecord);
-    const layers = Array.from({ length: 8 }, () => shared(fixOf("lazy", 1000)));
-    const totals = hiddenTotalsOf([...layers, recordOf(fixOf("lazy", 300))], 2);
+  it("counts a file several records share once per viewport: eight background layers of one image are one file's bytes (mantine-docs-rc5 1)", () => {
+    const pv = (viewport: string, servedBytes: number) => ({ viewport, hidden: "clipped", servedBytes }) as unknown as ImageRecord["perViewport"][number];
+    const layer = (id: string, bytes: number): ImageRecord => ({ ...recordOf(fixOf("lazy", 0)), id, current: { src: "https://cdn.example/bg.png", srcsetCandidates: [] }, perViewport: [pv("mobile", bytes), pv("desktop", bytes)] } as unknown as ImageRecord);
+    const other = { ...recordOf(fixOf("lazy", 0)), id: "other", perViewport: [pv("mobile", 600)] } as unknown as ImageRecord;
+    const records = [...Array.from({ length: 8 }, (_, i) => layer(`layer${i}`, 1000)), other];
+    attributeHiddenBytes(records, 2);
+    const totals = hiddenTotalsOf(records, 2);
+    // The file is 1000 B at each of two viewports: 1000 B per view, counted once, on the first layer. The other image is 600 B at one viewport: 300 B.
     expect(totals).toEqual({ images: 9, bytesPerView: 1300, cases: { responsive: 0, lazy: 9, "render-on-demand": 0, "never-shown-on-load": 0 } });
+    expect(records[0].hidden!.perViewBytes).toBe(1000);
+    expect(records[0].hidden!.sharedWith).toBeUndefined();
+    expect(records[1].hidden!.perViewBytes).toBe(0);
+    expect(records[1].hidden!.sharedWith).toBe("layer0");
+    // The hints' notShown values (the record shares) add up to the page total.
+    expect(records.reduce((sum, r) => sum + r.hidden!.perViewBytes, 0)).toBe(totals!.bytesPerView);
   });
 
   it("prints the summary line with the cases, and the PR-comment line over the pages", () => {
@@ -191,12 +201,15 @@ describe("buildImageRecords and the hints of a hidden image", () => {
       { viewport: { name: "desktop", width: 1280 }, bytes: 90_000, inPanel: false, hover: false, lazy: true },
     ];
     const fix = hiddenFixCore(entries, 2);
-    expect(fix?.action).toBe("lazy");
+    // Already loading="lazy" and still loaded: render on demand, never lazy again (rc8: mantine-docs 1, primevue 1).
+    expect(fix?.action).toBe("render-on-demand");
     expect(fix?.alreadyLazy).toBe(true);
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
     // A slide clipped sideways: lazy does not defer it inside the vertical band, so the fix is to render the slides on demand (val3 item 3).
-    expect(text).toMatch(/already loading="lazy" and still loaded: a slide clipped sideways/);
-    expect(text).toMatch(/Render the off-screen slides on demand/);
+    expect(text).toMatch(/already loading="lazy" and still loaded: a clipped element sideways/);
+    // No carousel flag on the clipping box: the text does not name a carousel (astro-docs-rc8 4).
+    expect(text).toMatch(/never scrolls into view while clipped/);
+    expect(text).not.toMatch(/carousel/);
     expect(text).not.toMatch(/add loading="lazy"/);
     const plain = hiddenFixCore(entries.map((e) => ({ ...e, lazy: false })), 2);
     expect(plain?.alreadyLazy).toBeUndefined();
@@ -400,14 +413,16 @@ describe("hiddenLines: a lazy hint says what lazy can and cannot defer (val3 ite
       { viewport: { name: "desktop", width: 1280 }, bytes: 20_000, hidden: "display" as const, inPanel: true, hover: false, lazy: true },
     ];
     const fix = hiddenFixCore(entries, 2);
-    expect(fix?.action).toBe("lazy");
+    // Already loading="lazy" and still loaded: render on activation, and the Radix note stays (rc8: lazy would not reach its fetch).
+    expect(fix?.action).toBe("render-on-demand");
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
     expect(text).toMatch(/Radix Avatar's new Image\(\)/);
     expect(text).not.toMatch(/add loading="lazy"/);
   });
 
   it("gives a not-yet-lazy sideways slide the caveat that lazy works only outside the vertical band", () => {
-    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false }];
+    // A carousel: its clipping box is one (the carousel flag), so the text names the slide.
+    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false, carousel: true }];
     const fix = hiddenFixCore(entries, 1);
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
     expect(text).toMatch(/add loading="lazy" only if the slide is outside the vertical lazy band/);
@@ -442,7 +457,8 @@ describe("revealed by an interaction is load-on-demand, never remove, and apart 
 
   it("a carousel slide clipped sideways inside an open accordion is not revealed: it keeps the sideways text", () => {
     // The observer sets `revealed` only for a closed-state wrapper, so an open accordion's carousel carries no revealed flag.
-    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false }];
+    // A carousel: its clipping box is one (the carousel flag), so the text names the slide.
+    const entries = [{ viewport: { name: "mobile", width: 390 }, bytes: 90_000, hidden: "clipped" as const, inPanel: false, hover: false, lazy: false, carousel: true }];
     const fix = hiddenFixCore(entries, 1);
     expect(fix?.revealed).toBeUndefined();
     const text = hiddenLines(fix as NonNullable<typeof fix>).join("\n");
@@ -532,5 +548,101 @@ describe("the render-on-demand wording when the band is measured against an over
     const fix = hiddenFixCore([entry("phone"), entry("desk")], 2);
     expect(fix?.bandHedged).toBeUndefined();
     expect(hiddenLines(fix!).join("\n")).toContain("Do not add loading=\"lazy\".");
+  });
+});
+
+// rc8 1 (mantine-docs 1 and 2, primevue 1, vuetify-docs): a slide or marquee logo in a transform track inside an overflow:hidden box (not a
+// scroll container) is loaded by lazy and not shown, and lazy does not defer it: the action is render-on-demand, from the before scan, whatever
+// its distance. An element already loading="lazy" that still loaded is render-on-demand too. Lazy stays for what lazy defers.
+describe("hiddenFixCore: a clipped track in an overflow:hidden box is render-on-demand (rc8 1)", () => {
+  const clipEntry = (name: string, width: number, over: { inBand?: boolean; lazy?: boolean; bandHedged?: boolean; carousel?: boolean } = {}) => ({
+    viewport: { name, width },
+    bytes: 20_000,
+    hidden: "clipped" as const,
+    inPanel: false,
+    hover: false,
+    lazy: over.lazy ?? false,
+    inBand: over.inBand ?? false,
+    bandHedged: over.bandHedged ?? true,
+    ...(over.carousel === true ? { carousel: true } : {}),
+  });
+
+  it("is render-on-demand for a slide in a clip box far past the band (the case lazy measured 0 on)", () => {
+    const fix = hiddenFixCore([clipEntry("phone", 390), clipEntry("desk", 1280)], 2);
+    expect(fix?.action).toBe("render-on-demand");
+    expect(fix?.bandHedged).toBe(true);
+  });
+
+  it("is render-on-demand for an element already loading=lazy that still loaded, in a scroll container too", () => {
+    expect(hiddenFixCore([clipEntry("phone", 390, { lazy: true, bandHedged: false }), clipEntry("desk", 1280, { lazy: true, bandHedged: false })], 2)?.action).toBe("render-on-demand");
+    const scroll = { ...clipEntry("phone", 390, { lazy: true, bandHedged: false }) };
+    expect(hiddenFixCore([scroll], 1)?.action).toBe("render-on-demand");
+  });
+
+  it("keeps lazy for a clipped element below the band in a real scroll container (lazy defers it there)", () => {
+    const scroll = (name: string, width: number) => ({ ...clipEntry(name, width, { bandHedged: false }), inBand: false });
+    expect(hiddenFixCore([scroll("phone", 390), scroll("desk", 1280)], 2)?.action).toBe("lazy");
+  });
+
+  it("gives the clip-box slide a text with no lazy line, and the hedge; the lazy text keeps its own advice", () => {
+    const fix = hiddenFixCore([clipEntry("phone", 390), clipEntry("desk", 1280)], 2);
+    const text = hiddenLines(fix!).join("\n");
+    expect(text).toContain('where loading="lazy" may not defer it; rendering it on demand does.');
+    expect(text).not.toMatch(/add loading="lazy"/);
+    const lazy = hiddenLines(hiddenFixCore([{ ...clipEntry("phone", 390, { bandHedged: false, carousel: true }), inBand: false }], 1)!).join("\n");
+    expect(lazy).toContain('add loading="lazy" only if the slide is outside the vertical lazy band');
+    // A plain clipped element (no carousel flag) is "the element", not "the slide" (Fable review 1).
+    const plain = hiddenLines(hiddenFixCore([{ ...clipEntry("phone", 390, { bandHedged: false }), inBand: false }], 1)!).join("\n");
+    expect(plain).toContain('add loading="lazy" only if the element is outside the vertical lazy band');
+    expect(plain).not.toMatch(/slide|carousel/);
+    expect(lazy).not.toContain("already loading");
+  });
+
+  it("reads the already-lazy clip-box slide as render-on-demand in the summary cases", () => {
+    const fix = hiddenFixCore([clipEntry("phone", 390, { lazy: true, bandHedged: false })], 1);
+    expect(fix?.action).toBe("render-on-demand");
+    expect(hiddenLines(fix!).join("\n")).toContain("already loading=\"lazy\" and still loaded");
+  });
+});
+
+// astro-docs-rc8 4: a clipped row (FacePile avatars in a flex column with overflow: hidden) is "clipped", not a carousel. The carousel is
+// named only when the clipping box is one (the scan's carousel flag).
+describe("render-on-demand text names a carousel only for a carousel box (astro-docs-rc8 4)", () => {
+  const clipEntry = (carousel: boolean) => ({
+    viewport: { name: "mobile", width: 390 },
+    bytes: 1_000,
+    hidden: "clipped" as const,
+    inPanel: false,
+    hover: false,
+    lazy: false,
+    inBand: false,
+    bandHedged: true,
+    ...(carousel ? { carousel: true } : {}),
+  });
+
+  it("does not name a carousel for a plain clipped row", () => {
+    const fix = hiddenFixCore([clipEntry(false)], 1);
+    expect(fix?.action).toBe("render-on-demand");
+    expect(fix?.carousel).toBeUndefined();
+    const text = hiddenLines(fix!).join("\n");
+    expect(text).not.toMatch(/carousel|marquee/);
+    expect(text).toContain("a clipped element");
+    expect(text).toContain("never scrolls into view while clipped");
+  });
+
+  it("names the carousel when the clipping box is one", () => {
+    const fix = hiddenFixCore([clipEntry(true)], 1);
+    expect(fix?.carousel).toBe(true);
+    expect(hiddenLines(fix!).join("\n")).toContain("Render the off-screen slides on demand (the carousel's lazy option");
+  });
+});
+
+describe("hiddenLines: a repeated file names the item that counts its bytes (mantine-docs-rc5 1)", () => {
+  it("says the file is the same as the earlier item, with no bytes of its own", () => {
+    const fix: HiddenFix = { reasons: ["display"], inPanel: false, viewports: ["mobile"], of: 2, widths: {}, shownIn: [], action: "lazy", perViewBytes: 0, sharedWith: "layer0" };
+    const text = hiddenLines(fix).join("\n");
+    expect(text).toContain("the same file as layer0 (shared at");
+    expect(text).toContain("its bytes are counted on that item, not here");
+    expect(text).not.toMatch(/0 KB\/view, hidden at/);
   });
 });

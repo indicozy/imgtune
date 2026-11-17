@@ -14,7 +14,7 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, urlParamsOf, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, urlCarriedParts, urlParamsOf, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
@@ -214,6 +214,8 @@ export interface ImageFix {
   belowNeedAdds?: number;
   /** "approx": addedForSharpness is an upscale estimate (no measured file is wider than the one served). Absent when measured. */
   sharpnessApprox?: true;
+  /** The URL carries the resize part of the proposal but not the format: the format advice stays (no saving of its own). */
+  formatPending?: true;
   /** The source file's width, when it is known (an Astro href's origWidth, or an original file's own width). See Instance.sourcePx. */
   sourcePx?: number;
   /**
@@ -249,6 +251,17 @@ export function losslessServed(format: string | undefined, animated: boolean): b
   return format === "jpeg" || format === "png" || (format === "gif" && !animated);
 }
 
+/**
+ * The byte fields once the URL carries the resize part: that part is zeroed and nothing else changes. The quality and the sizes parts stay,
+ * and so does the sharpness (Fable review 3 on f6c1929).
+ */
+export function withCarriedResize(bytes: ImageFix["bytes"]): ImageFix["bytes"] {
+  const resize = bytes.resize ?? 0;
+  if (!(resize > 0)) return bytes;
+  const resized = Math.min(resize, bytes.saved);
+  return { ...bytes, saved: bytes.saved - resized, resize: resize - resized };
+}
+
 /** The fix of a loaded-but-not-shown element, by case (see HiddenFix.action). */
 export type HiddenAction = "responsive" | "lazy" | "render-on-demand" | "never-shown-on-load";
 
@@ -263,8 +276,15 @@ export interface HiddenFix {
   inPanel: boolean;
   /** The element is shown by a :hover rule (a hover swap) at a hidden viewport. */
   hover?: true;
-  /** The render-on-demand case is measured against an overflow:hidden box (see HiddenEntry.bandHedged): the advice is hedged. */
+  /**
+   * Every hidden viewport clips the element with an overflow:hidden box that is not a scroll container (a transform or marquee track,
+   * see HiddenEntry.bandHedged): the render-on-demand advice is hedged (lazy is not verified to defer it there).
+   */
   bandHedged?: true;
+  /** The clipping box is a carousel or marquee (by its class names): the advice may name one. */
+  carousel?: true;
+  /** The clipping box is collapsed (zero height, or a max-height under overflow hidden): hidden until it is opened. */
+  collapsed?: true;
   /** The element is shown after an interaction (a tooltip, menu, dialog, popover or a closed-state wrapper a component opens). */
   revealed?: true;
   /** A hidden viewport was not re-read (past REVEAL_CAP), so the reason is the snapshot's and unverified. */
@@ -279,8 +299,11 @@ export interface HiddenFix {
   shownIn: string[];
   /**
    * The fix, by case: `responsive` (shown on load at some viewports and hidden at others: a responsive twin, serve one file per
-   * viewport), `lazy` (a carousel slide, a tab copy or a closed details, or a hover swap: loading="lazy", or load on demand),
-   * `never-shown-on-load` (no viewport shows it on load: remove it, or load it on demand when the menu, modal or hover opens).
+   * viewport), `render-on-demand` (a clipped element that loading="lazy" does not defer: inside the vertical band, in an overflow:hidden
+   * box that is not a scroll container, or already loading="lazy" and still loaded: render it on demand, never add lazy), `lazy` (a
+   * clipped element lazy does defer, below the band or past the horizontal band of a scroll container; a tab copy or a closed details;
+   * or a hover swap: loading="lazy", or load on demand), `never-shown-on-load` (no viewport shows it on load: remove it, or load it on
+   * demand when the menu, modal or hover opens).
    */
   action: HiddenAction;
   /** The bytes per view the element downloads while it is not shown on load: the hidden viewports' bytes over all the viewports. */
@@ -290,6 +313,11 @@ export interface HiddenFix {
    * viewport. Its fix is to render it on activation, not to add lazy again (see hiddenLines in hints.ts).
    */
   alreadyLazy?: true;
+  /**
+   * The file is the same file as an earlier record's at every hidden viewport (a repeated slide): its bytes are counted on that record
+   * (attributeHiddenBytes), so this element's perViewBytes is 0. The value is the earlier record's id.
+   */
+  sharedWith?: string;
 }
 
 /** One viewport's entry of an element: its bytes and, when it is hidden there, why. */
@@ -308,6 +336,8 @@ export interface HiddenEntry {
   inBand?: boolean;
   /** The band was measured against an overflow:hidden box: the deferral is unverified, so the advice is hedged. */
   bandHedged?: boolean;
+  carousel?: boolean;
+  collapsed?: boolean;
 }
 
 /** The hidden fix of an element from its entries (one per viewport it was measured at), or undefined when it is shown on load everywhere. */
@@ -322,22 +352,32 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   const shownIn = entries.filter((e) => e.hidden === undefined).map((e) => e.viewport.name);
   const alreadyLazy = hidden.some((e) => e.lazy === true);
   const onlyClipped = reasons.every((r) => r === "clipped");
-  // A clipped element inside the vertical lazy band is loaded by loading="lazy" at once: lazy does not defer it there, so the fix is to
-  // render it on demand, never lazy (rc5: a carousel slide or marquee item, mantine-docs 2, primevue 1, svelte-dev 4, react-dev 10).
-  const inLazyBand = hidden.length > 0 && hidden.every((e) => e.inBand === true) && onlyClipped && !inPanel && !hover && !revealed;
-  const bandHedged = inLazyBand && hidden.some((e) => e.bandHedged === true);
+  const lazyGroup = reasons.includes("clipped") || inPanel || hover || revealed;
+  // Every hidden viewport clips the element with an overflow:hidden box that is not a scroll container (a transform or marquee track):
+  // loading="lazy" does not defer it in practice, so it is rendered on demand (rc8: mantine-docs 1 and 2, primevue 1, vuetify-docs).
+  const clipBoxed = hidden.every((e) => e.bandHedged === true);
+  // A clipped element inside the vertical lazy band (on both axes, against its scroll container) is loaded by loading="lazy" at once.
+  const inLazyBand = hidden.every((e) => e.inBand === true);
+  const sideways = onlyClipped && !inPanel && !hover && !revealed;
+  // An element already loading="lazy" that still loaded is within the browser's lazy distance: its fix is to render it, not add lazy again.
+  const renderOnDemand = lazyGroup && (alreadyLazy || (sideways && (clipBoxed || inLazyBand)));
   // A responsive twin: shown on load somewhere, and hidden by a rule that is not a carousel's clipping.
   const action: HiddenAction =
     shownIn.length > 0 && !onlyClipped
       ? "responsive"
-      : inLazyBand
+      : renderOnDemand
         ? "render-on-demand"
-        : reasons.includes("clipped") || inPanel || hover || revealed
+        : lazyGroup
           ? "lazy"
           : "never-shown-on-load";
+  const bandHedged = action === "render-on-demand" && sideways && clipBoxed;
+  const carousel = hidden.some((e) => e.carousel === true);
+  const collapsed = hidden.some((e) => e.collapsed === true);
   return {
     reasons,
     ...(bandHedged ? { bandHedged: true as const } : {}),
+    ...(carousel ? { carousel: true as const } : {}),
+    ...(collapsed ? { collapsed: true as const } : {}),
     inPanel,
     ...(hover ? { hover: true as const } : {}),
     ...(revealed ? { revealed: true as const } : {}),
@@ -369,9 +409,44 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
       unstable: m.img.unstable === "unknown",
       inBand: m.img.inBand === true,
       bandHedged: m.img.bandHedged === true,
+      carousel: m.img.carousel === true,
+      collapsed: m.img.collapsed === true,
     })),
     viewportCount,
   );
+}
+
+/**
+ * Attributes each loaded-but-not-shown byte to one record. A file is downloaded once per viewport however many elements show it (a carousel's
+ * repeated slides), so at each viewport the file's bytes count once, on the first record that hides it there. Each record's
+ * hidden.perViewBytes becomes its share (the per-view average over the viewports), a record whose file is counted on an earlier record
+ * at every hidden viewport gets 0 and sharedWith, and the page total (hiddenTotalsOf) is the sum of the shares, so the page total and the
+ * hints' bytes.notShown add up (mantine-docs-rc5 1).
+ */
+export function attributeHiddenBytes(records: ImageRecord[], viewportCount: number): void {
+  const first = new Map<string, ImageRecord>();
+  for (const r of records) {
+    if (r.hidden === undefined) continue;
+    const src = r.current.src ?? `#${r.id}`;
+    let share = 0;
+    let sharedWith: string | undefined;
+    let claimed = 0;
+    for (const p of r.perViewport) {
+      if (p.hidden === undefined) continue;
+      const key = `${src}\n${p.viewport}`;
+      const owner = first.get(key);
+      if (owner === undefined) {
+        first.set(key, r);
+        share += p.servedBytes;
+        claimed++;
+      } else if (owner !== r) {
+        sharedWith ??= owner.id;
+      }
+    }
+    r.hidden.perViewBytes = share / viewportCount;
+    if (claimed === 0 && sharedWith !== undefined) r.hidden.sharedWith = sharedWith;
+    else delete r.hidden.sharedWith;
+  }
 }
 
 /**
@@ -383,16 +458,10 @@ export function hiddenTotalsOf(records: ImageRecord[], viewportCount: number): H
   if (hidden.length === 0) return undefined;
   const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 };
   for (const r of hidden) cases[r.hidden!.action]++;
-  // A file several records share (background layers of one image, or a repeated element) is one file: its bytes count once,
-  // at the largest of its records. A record with no URL is its own file.
-  const perFile = new Map<string, number>();
-  hidden.forEach((r, index) => {
-    const key = r.current.src ?? `#${index}`;
-    perFile.set(key, Math.max(perFile.get(key) ?? 0, r.hidden!.perViewBytes));
-  });
+  // The bytes are attributed per viewport (attributeHiddenBytes): each record's share counts its file once, so the sum is the page's.
   return {
     images: hidden.length,
-    bytesPerView: [...perFile.values()].reduce((sum, bytes) => sum + bytes, 0),
+    bytesPerView: hidden.reduce((sum, r) => sum + r.hidden!.perViewBytes, 0),
     cases,
   };
 }
@@ -422,6 +491,8 @@ export interface ImageRecord {
     qualityAssumed?: boolean;
     format?: string;
     naturalWidth?: number;
+    /** The element's width attribute, when it has one (Astro's densities are relative to it). */
+    attrWidth?: number;
   };
   lazy?: boolean;
   /** The element's fetchpriority attribute, lower-cased, when it has one (see loading.ts). */
@@ -568,6 +639,7 @@ export function hasFix(record: ImageRecord): boolean {
   return (
     record.fix.vendor !== undefined ||
     record.fix.bytes.saved > 0 ||
+    record.fix.formatPending === true ||
     (record.fix.sizes !== undefined && record.fix.sizes.value !== record.current.sizes) ||
     record.perViewport.some((p) => p.belowNeed !== undefined)
   );
@@ -799,6 +871,18 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }
         : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
+    // A URL that already carries part of the proposal is applied for that part only (radix-website-rc8 1, Fable review 3): the resize
+    // part is zeroed when its w is the largest need. The quality and the other viewports' savings stay; the format part has no bytes of its own
+    // here (a lossless file's format is the advice, never a saving), so a format not yet applied keeps its advice (formatPending).
+    const proposedWidth = members.length > 0 ? Math.max(...members.map((m) => Math.max(0, wantedOf(m)))) : undefined;
+    const carried = urlCarriedParts(member.img.currentSrc, locator.loader, proposedWidth, best);
+    if (carried.resize && fix.bytes.resize !== undefined && fix.bytes.resize > 0) {
+      fix.bytes = withCarriedResize(fix.bytes);
+      // A mobile viewport that needs well under the URL's w is over-fetched: a single width cannot fix it, a srcset would, and it is not counted.
+      const overFetch = members.some((m) => proposedWidth !== undefined && wantedOf(m) > 0 && wantedOf(m) * 2 <= proposedWidth);
+      if (overFetch) notes.push("the URL's w is the largest need: smaller files for the smaller viewports need a srcset, and are not counted");
+      if (!carried.format && lossless && best !== served) fix.formatPending = true;
+    }
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
     if (belowNeedAdds > 0) fix.belowNeedAdds = Math.round(belowNeedAdds);
     // The source's width, when it is known, on every record: a below-need hint says the source is the limit from it, with or without a srcset (astrowind-rc5 4).
@@ -817,7 +901,8 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       fix.noSaving = `sizes proposal left out: ${left}`;
       notes.push(`sizes proposal left out: ${left}`);
     }
-    if (plainNoSrcset && savedEff > 0) {
+    // The srcset advice follows the saving that remains after the carried parts are zeroed (Fable review 3).
+    if (plainNoSrcset && fix.bytes.saved > 0) {
       // The source width caps the variants when it is known; without it nothing is capped (the variants are the needs).
       const sourceWidth = member.sourcePx;
       const served = member.pixelWidth > 0 ? member.pixelWidth : undefined;
@@ -868,6 +953,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         qualityAssumed: current?.assumed,
         format: served,
         naturalWidth: member.pixelWidth > 0 ? member.pixelWidth : undefined,
+        ...(member.img.attrWidth !== undefined ? { attrWidth: member.img.attrWidth } : {}),
       },
       lazy: member.img.lazy,
       ...(member.img.fetchpriority !== undefined ? { fetchpriority: member.img.fetchpriority } : {}),
@@ -967,7 +1053,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     record.fix.bytes.quality = 0;
     // The fields that name the saving follow it: the vendor line's saved bytes, and an AVIF format that was chosen for the saving.
     if (record.fix.vendor !== undefined) record.fix.vendor.saved = record.fix.bytes.saved;
-    if (record.fix.bytes.saved <= 0 && record.fix.format !== undefined && record.current.format !== undefined) record.fix.format = record.current.format;
+    if (record.fix.bytes.saved <= 0 && record.fix.format !== undefined && record.current.format !== undefined && record.fix.formatPending !== true) record.fix.format = record.current.format;
     record.evidence.notes.push("quality: no scored target for this image's group, so its quality saving is not claimed");
   }
   return records;

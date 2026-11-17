@@ -35,7 +35,7 @@ import type { LayoutChainData, LayoutNode } from "./layout.js";
 import type { LocatorKind, LocatorVia, OwnerSource, OwnerTrace, SourceMapData, StackFrame } from "./locate.js";
 import { COMPONENT_NAME, MAX_SOURCE_READ, imageAtLine, parseSourceMap, resolveFunctionLocations, resolveOwnerChain, resolveOwners } from "./locate.js";
 import { INDEX_CAPS, chunkFilesOf, dependencyNamesOf, digestOfBody, isFontResponse, ownerFilesOf, readOwnerFilesInPage, type PageIndex, type PageOwnerRead } from "./diff/index-read.js";
-import { buildImageRecords, hasFix, hiddenTotalsOf, isPlainNoSrcset, rungOfPage, type HiddenPage, type ImageRecord, type ResolvedSource } from "./images.js";
+import { attributeHiddenBytes, buildImageRecords, hasFix, hiddenTotalsOf, isPlainNoSrcset, rungOfPage, type HiddenPage, type ImageRecord, type ResolvedSource } from "./images.js";
 import { animationOf, type AnimationInfo } from "./animated.js";
 import { fullBytesOf, SCAN_MAX_VIDEO_WIDTHS, videoRecordsOf, withPosterImages, type VideoRecord } from "./video-analysis.js";
 import {
@@ -82,6 +82,7 @@ import {
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
 import type { RangeInfo } from "./media-encode.js";
+import { noteRealSize, recordCachedResources, recordCachedSizes, type RealSize } from "./cached-sizes.js";
 import { recordedBodiesOf, replayActive, replayFetcher, replayHarPath, REPLAY_RANDOM_SCRIPT, transferSizesOfHar, type RecordedBody } from "./replay.js";
 import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
@@ -1214,6 +1215,8 @@ export interface ObservedImage {
   currentSrc: string;
   renderedWidth: number;
   renderedHeight: number;
+  /** The element's width attribute (absolute px), when it has one: Astro's densities are relative to it (astro-docs-rc8 1). */
+  attrWidth?: number;
   srcset: string;
   sizes?: string;
   classes: string;
@@ -1256,8 +1259,13 @@ export interface ObservedImage {
   revealed?: true;
   /** The element's box is inside the vertical lazy band at the snapshot (see LAZY_BAND_PX): loading="lazy" loads it at once there. */
   inBand?: true;
-  /** The band was measured against an overflow:hidden box, where the deferral is unverified: the hint hedges its advice. */
+  /** The element is clipped by an overflow:hidden box that is not a scroll container (a transform or marquee track, or any clipping row):
+   * the deferral is unverified, so the hint hedges its advice. */
   bandHedged?: true;
+  /** The clipping box is a carousel, marquee or slider (by its class names): only then does the advice name a carousel. */
+  carousel?: true;
+  /** The clipping box is collapsed (zero height, or a max-height under overflow hidden): the element is hidden until it is opened. */
+  collapsed?: true;
   /**
    * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
    * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
@@ -1381,6 +1389,8 @@ export interface ResponseRecord {
   contentType?: string;
   /** Response body length: the bytes the browser transferred (the Content-Length header in a light observation). */
   bytes: number;
+  /** Served from the browser's cache with no body: bytes is the URL's size from its first fetch in the same scan (cached-sizes.ts). */
+  cached?: true;
   /** False when a light observation found no Content-Length: `bytes` is then 0 and not a measurement. */
   bytesKnown?: boolean;
   buffer?: Buffer;
@@ -1772,11 +1782,29 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           return false;
         }
       });
-      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean; inBand: boolean; bandHedged: boolean } | undefined => {
+      // A carousel, marquee or slider by its class names as whole tokens (a token is the class, or its prefix before a "-" or "_": "sticker"
+      // and "range-slider" are not), or by aria-roledescription, on the element or one of its three nearest ancestors.
+      const CAROUSEL_TOKEN = /^(carousel|marquee|slider|swiper|embla|slick|splide|ticker)([-_]|$)/i;
+      const carouselLike = (e: Element): boolean =>
+        e.getAttribute("aria-roledescription")?.trim().toLowerCase() === "carousel" ||
+        e.hasAttribute("data-carousel") ||
+        (e.getAttribute("class") ?? "").split(/\s+/).some((token) => CAROUSEL_TOKEN.test(token));
+      const carouselNear = (e: Element): boolean => {
+        let node: Element | null = e;
+        for (let depth = 0; node !== null && depth <= 3; depth++, node = node.parentElement) if (carouselLike(node)) return true;
+        return false;
+      };
+      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean; inBand: boolean; bandHedged: boolean; carousel: boolean; collapsed: boolean } | undefined => {
         let displayNone = false;
         let opacityZero = false;
         let inPanel = false;
         let clipped = false;
+        // The nearest box that clips the element sideways (its horizontal extent, and whether it is a scroll container or an
+        // overflow hidden/clip box: a transform or marquee track is not), and whether any clipping box is an overflow hidden one.
+        let clipX: { left: number; right: number } | undefined;
+        let clipKind: "clip" | "scroll" | undefined;
+        let clipCarousel: boolean | undefined;
+        let clipCollapsed: boolean | undefined;
         for (let el: Element | null = img; el !== null; el = el.parentElement) {
           const s = getComputedStyle(el);
           // content-visibility: hidden keeps the box (a closed <details> does) but skips the rendering: not shown either.
@@ -1797,7 +1825,17 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           const clips = /^(hidden|clip|auto|scroll)$/.test(s.overflowX) || /^(hidden|clip|auto|scroll)$/.test(s.overflowY);
           if (!root && el !== img && clips) {
             const box = el.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0 && (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom)) clipped = true;
+            if (rect.width > 0 && rect.height > 0 && (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom)) {
+              clipped = true;
+              // The first (nearest) box that hides it decides its kind, from the axis it hides the element on: a box with overflow-x hidden
+              // and overflow-y visible computes overflow-y to auto, which is not a scroll along the axis that clips (Fable review 1).
+              const sideways = rect.right <= box.left || rect.left >= box.right;
+              const scrolls = /^(auto|scroll)$/.test(sideways ? s.overflowX : s.overflowY);
+              clipKind ??= scrolls ? "scroll" : "clip";
+              clipCarousel ??= carouselNear(el);
+              clipCollapsed ??= box.height === 0 || (s.maxHeight !== "none" && /^(hidden|clip)$/.test(s.overflowY));
+              if (clipX === undefined && (rect.right <= box.left || rect.left >= box.right)) clipX = { left: box.left, right: box.right };
+            }
           }
         }
         const own = getComputedStyle(img);
@@ -1817,25 +1855,18 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         // A [data-state] wrapper counts only when its state is a closed one (an open accordion or tab keeps its content shown).
         const revealedByInteraction = img.closest('dialog, [role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state="closed"], [data-state="hidden"], [data-state="inactive"], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
         // The lazy band is measured on both axes (Chrome 121+ applies it to horizontal scroll containers too). Vertically it is the
-        // viewport's; horizontally it is the nearest box that clips or scrolls the element (its own overflow box), or the viewport.
-        // An element within the band on both axes is loaded at once by loading="lazy", so lazy defers nothing there (rc5).
-        let box: { left: number; right: number } = { left: 0, right: window.innerWidth };
-        let boxKind: "scroll" | "clip" | undefined;
-        for (let el: Element | null = img.parentElement; el !== null && el !== document.documentElement && el !== document.body; el = el.parentElement) {
-          const ox = getComputedStyle(el).overflowX;
-          if (/^(auto|scroll|hidden|clip)$/.test(ox)) {
-            const b = el.getBoundingClientRect();
-            box = { left: b.left, right: b.right };
-            boxKind = ox === "auto" || ox === "scroll" ? "scroll" : "clip";
-            break;
-          }
-        }
+        // viewport's; horizontally it is the box that clips the element sideways (a scroll container), or the viewport. An element
+        // within the band on both axes is loaded at once by loading="lazy", so lazy defers nothing there (rc5).
+        const box = clipX ?? { left: 0, right: window.innerWidth };
         const dy = Math.max(0, rect.top - window.innerHeight, -rect.bottom);
         const dx = Math.max(0, box.left - rect.right, rect.left - box.right);
         const inBand = dy <= lazyBand && dx <= lazyBand;
-        // A clip box (overflow hidden) with a transform-moved track is not verified to be deferred the same way: the hint hedges it.
-        const bandHedged = boxKind === "clip";
-        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction, inBand, bandHedged };
+        // Clipped by an overflow hidden box that is not a scroll container (a transform or marquee track): lazy does not defer it in practice,
+        // so the advice is hedged. Set only for a clipped element (not one hidden some other way).
+        const bandHedged = reason === "clipped" && clipKind === "clip";
+        const carousel = reason === "clipped" && clipCarousel === true;
+        const collapsed = reason === "clipped" && clipCollapsed === true;
+        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction, inBand, bandHedged, carousel, collapsed };
       };
       // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
       const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
@@ -1927,6 +1958,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           nextImage: img.hasAttribute("data-nimg"),
           inFirstViewport: rect.bottom > 0 && rect.top < window.innerHeight,
           lazy: img.loading === "lazy",
+          ...(Number.parseInt(img.getAttribute("width") ?? "", 10) > 0 ? { attrWidth: Number.parseInt(img.getAttribute("width") ?? "", 10) } : {}),
           ...(img.getAttribute("fetchpriority") ? { fetchpriority: (img.getAttribute("fetchpriority") as string).toLowerCase() } : {}),
           ...(hidden !== undefined
             ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}), ...(hidden.revealed ? { revealed: true as const } : {}) }
@@ -1934,6 +1966,8 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           // Read at the snapshot (the position the page loads at), not after the scroll pass that centres each candidate.
           ...(hidden?.inBand === true ? { inBand: true as const } : {}),
           ...(hidden?.bandHedged === true ? { bandHedged: true as const } : {}),
+          ...(hidden?.carousel === true ? { carousel: true as const } : {}),
+          ...(hidden?.collapsed === true ? { collapsed: true as const } : {}),
           ...(hidden !== undefined ? { themeClasses: themeClassesOf(img) } : {}),
           layout: light ? undefined : layoutOf(img),
           ...(listGroup !== undefined ? { listGroup } : {}),
@@ -2539,6 +2573,9 @@ async function readGroup(
   // Every other response of the page load (not media, not in a light read), by URL: the resource analyzers' records. The
   // records are kept across the viewport steps, since a resized viewport is the same page and its resources stay loaded.
   const others = new Map<string, ResourceRecord>();
+  // The real sizes of the group's URLs, from their first fetch: a cache hit (no body, 0 bytes) takes its URL's size (cached-sizes.ts).
+  const realImageSizes = new Map<string, RealSize>();
+  const realResourceSizes = new Map<string, RealSize>();
   // Every media (video) response of the page load, by URL: its bytes from the headers, never from the body.
   const media = new Map<string, MediaRecord>();
   const bodyReads: Promise<void>[] = [];
@@ -2714,7 +2751,11 @@ async function readGroup(
         if (captureResources && !light) {
           const record = resourceRecordOf(response, pageUrl, "", contentType);
           others.set(response.url(), record);
-          resourceReads.push(readResourceBody(record, response, captureResources, replayTransfer?.get(response.url())).catch(() => {}));
+          resourceReads.push(
+            readResourceBody(record, response, captureResources, replayTransfer?.get(response.url()))
+              .catch(() => {})
+              .then(() => noteRealSize(realResourceSizes, record)),
+          );
         }
         // A font's body is read for its digest only (the index's asset join); the resource analyzers read their own copy.
         if (indexOn && !light && isFontResponse(response.url(), contentType)) {
@@ -2736,6 +2777,7 @@ async function readGroup(
             (body) => {
               record.bytes = body.length;
               record.buffer = body;
+              noteRealSize(realImageSizes, record);
               if (indexOn) digests.set(response.url(), digestOfBody(body));
             },
             () => {},
@@ -2855,6 +2897,9 @@ async function readGroup(
           }
           await measure("body reads", () => settleWithin(bodyReads, BODY_READ_TIMEOUT_MS));
           await measure("resource bodies", () => settleWithin(resourceReads, RESOURCE_BODY_SETTLE_MS));
+          // A cache hit has no body and a 0 size: it takes its URL's real size from the group's first fetch (react-dev-rc8 2).
+          recordCachedSizes(fetched.values(), realImageSizes);
+          recordCachedResources(others.values(), realResourceSizes);
           mediaDeadline ??= Date.now() + BODY_READ_TIMEOUT_MS;
           await measure("media reads", () => settleWithin(mediaReads, Math.max(0, mediaDeadline! - Date.now())));
           // A media response still streaming at the settle counts the bytes that arrived; it is not waited for.
@@ -4317,6 +4362,7 @@ export async function analysePage(
   const numbers = measure("aggregate", () => pageNumbers(totals));
   const { aggressiveExactEstPct, ...withoutAggressive } = numbers;
   // The page's loaded-but-not-shown numbers are counted over the same records the report lists (images and background layers).
+  attributeHiddenBytes([...images, ...backgroundRecords], observations.length);
   const hiddenTotals = hiddenTotalsOf([...images, ...backgroundRecords], observations.length);
   const videoSources = await resolveVideoSources(ctx, input);
   const videos = videoRecordsOf(ctx.pageUrl, input, fullBytesOf(input), "scan", ctx.maxVideoWidths ?? SCAN_MAX_VIDEO_WIDTHS, videoSources);
@@ -5803,9 +5849,9 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
     lines.push("", resourceTotals);
     const largest = [...resourceRows].sort(compareByRank).slice(0, RESOURCE_MARKDOWN_ROWS);
     for (const finding of largest) {
-      // A favicon's saving is per first visit (see resources/report.ts), not a number of KB like the per-view ones.
-      const saving = isOncePerSite(finding) ? savingOf(finding) : `saves ${kbNumber(finding.savedBytes)} KB`;
-      const saved = finding.savedBytes > 0 ? ` ${saving}${finding.estimate ? APPROX_MARK : ""}` : "";
+      // The same saving text as the hints and the text report: "saves 3 KB/view" (a favicon's is per first visit, see resources/report.ts),
+      // with the estimate labelled. The line used to stop at "saves 3 KB" and a bare mark (react-router-rc8 1).
+      const saved = finding.savedBytes > 0 ? ` ${savingOf(finding)}${finding.estimate ? " (est.)" : ""}` : "";
       lines.push(`- ${mdCode(`${finding.kind}: ${safeText(finding.title)}`)}${saved}`);
     }
   }

@@ -69,6 +69,7 @@ export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[]
     if (!Number.isFinite(rawAfter) || !Number.isFinite(brotliAfter)) continue;
     optimised.set(f.url, { url: f.url, bytes: rawAfter, brotli: brotliAfter, saved: rawAfter - brotliAfter });
   }
+  const optimisedOf = new Set(optimised.values());
   const out: ResourceFinding[] = [];
   for (const f of findings) {
     const perFile = f.kind === "compression" ? (f.details?.perFile as { url: string; bytes: number; brotli: number; saved: number }[] | undefined) : undefined;
@@ -87,13 +88,24 @@ export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[]
     const saved = kept.reduce((sum, p) => sum + p.saved, 0);
     if (saved <= 0) continue;
     const details = { ...f.details, perFile: kept, bytes, brotliBytes: brotli, files: kept.length, urls: kept.map((p) => p.url) };
-    const title = f.details?.host !== undefined
+    // The optimised SVGs count at their optimised size, not the served one (radix-website-rc8 2): the title and the expected line say so,
+    // so the row does not read as the served 54 KB file it was copied from.
+    const optimisedKept = kept.filter((p) => optimisedOf.has(p));
+    const scope = optimisedKept.length === 0 ? "" : " (the optimised SVG at its optimised size, after the svg line)";
+    const title = (f.details?.host !== undefined
       ? firstPartyTitle({ count: kept.length, contentType: String(f.details.contentType), host: String(f.details.host), bytes, brotli, saved })
-      : f.title;
-    out.push({ ...f, url: kept[0].url, bytes, savedBytes: saved, title, details });
+      : f.title) + (scope === "" ? "" : `; ${scope.trim()}`);
+    const fix = (f.fix ?? []).map((line) =>
+      line.startsWith("expected: ") && optimisedKept.length > 0
+        ? `expected: ${kbOf(brotli)} per view for these files (brotli 11), from ${kbOf(bytes)}${scope}`
+        : line,
+    );
+    out.push({ ...f, url: kept[0].url, bytes, savedBytes: saved, title, fix, details: optimisedKept.length > 0 ? { ...details, optimisedUrls: optimisedKept.map((p) => p.url) } : details });
   }
   return out;
 }
+
+const kbOf = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
 
 /** The order of a page's findings: by tier (see findingTier), then by bytes saved, then by id. */
 export function sortFindings(findings: ResourceFinding[]): ResourceFinding[] {

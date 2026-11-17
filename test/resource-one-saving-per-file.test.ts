@@ -38,6 +38,28 @@ describe("oneSavingPerFile: the SVG's share leaves its compression group; the ot
     expect(kept.title).toMatch(/\(saves ~7 KB\)$/);
   });
 
+  it("says in the compression row that the SVG is the optimised file, with the expected line from its own size (radix-website-rc8 2)", () => {
+    // The radix case: 54,407 B raw, 19,734 B raw and 4,773 B brotli after the SVGO change. The svg line saves 34,673 raw.
+    const radix = { url: svgFile.url, bytes: 54407, brotli: 15081, saved: 39326 };
+    const svg = f({ id: "svg:1acd7f773c", kind: "svg", url: svgFile.url, bytes: 54407, savedBytes: 34673, title: "svg dropdown-menu.svg: SVGO", details: { basis: "raw", rawBefore: 54407, rawAfter: 19734, brotliBefore: 15081, brotliAfter: 4773 } });
+    const compression = f({
+      id: "compression:c43b8e2be8dd7c58", kind: "compression", url: svgFile.url, bytes: 54407, savedBytes: 39326,
+      title: "1 image/svg+xml file(s) from example.test sent uncompressed: 53 KB, brotli would send 15 KB (saves ~38 KB)",
+      fix: ["enable brotli (or gzip) for image/svg+xml responses from example.test", "expected: 15 KB per view for these files (brotli 11), from 53 KB"],
+      details: { host: "example.test", contentType: "image/svg+xml", files: 1, bytes: 54407, brotliBytes: 15081, perFile: [radix] },
+    });
+    const [kept, svgLine] = oneSavingPerFile([compression, svg]);
+    expect(svgLine).toEqual(svg);
+    expect(kept.bytes).toBe(19734);
+    expect(kept.savedBytes).toBe(19734 - 4773);
+    // The two rows add up to the raw file minus its optimised brotli: 34,673 + 14,961 = 49,634 = 54,407 - 4,773.
+    expect(svgLine.savedBytes + kept.savedBytes).toBe(54407 - 4773);
+    expect(kept.title).toContain("the optimised SVG at its optimised size, after the svg line");
+    expect(kept.fix.join("\n")).toContain("expected: 5 KB per view for these files (brotli 11), from 19 KB (the optimised SVG at its optimised size, after the svg line)");
+    expect(kept.fix.join("\n")).not.toContain("from 53 KB");
+    expect(kept.details?.optimisedUrls).toEqual([svgFile.url]);
+  });
+
   it("keeps an uncompressed SVG in its group at the optimised size, so the two savings add up without overlap (val6 review 5)", () => {
     // The file is sent raw: 54,407 B raw before, 20,000 B raw and 4,000 B brotli after the optimisation.
     const svg = f({ id: "svg:9f8e7d6c5b4a", kind: "svg", url: svgFile.url, bytes: 54407, savedBytes: 34407, title: "svg: SVGO", details: { basis: "raw", rawBefore: 54407, rawAfter: 20000, brotliBefore: 15000, brotliAfter: 4000 } });

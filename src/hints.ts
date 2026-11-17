@@ -94,6 +94,8 @@ export interface Hint {
   ownerChain?: OwnerSource[];
   /** The rendered width range over the viewports the image was measured at, in CSS px. */
   rendered?: { min: number; max: number };
+  /** The element's width attribute (absolute px) when it has one: the base of Astro's densities (astro-docs-rc8 1). */
+  attrWidth?: number;
   /** Each measured viewport's width and the rendered width of the image there (the points a group's sizes is fitted to). */
   measured?: SizePoint[];
   selector: string;
@@ -316,6 +318,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     });
     if (measured.length > 0) hint.measured = measured;
     if (record.fix.width !== undefined) hint.width = record.fix.width;
+    if (record.current.attrWidth !== undefined) hint.attrWidth = record.current.attrWidth;
     const slot = sizesSlotOf(record);
     if (slot !== undefined) hint.sizesSlot = slot;
     const below = belowNeedOfRecord(record);
@@ -482,7 +485,7 @@ export function isServedShortSrcset(srcset: Hint["srcset"] | undefined): boolean
 }
 
 /** The srcset advice of a plain image with no srcset: the variants to serve, and the srcset and sizes to add. */
-export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>, framework?: Hint["framework"]): string {
+export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>, framework?: Hint["framework"], base?: { width: number; rendered: number }): string {
   const candidates = srcset.widths.map((w) => `… ${w}w`).join(", ");
   const sizes = srcset.sizes !== undefined ? safeText(srcset.sizes) : "the rendered CSS width per viewport";
   const head = `srcset: no srcset today; serve variants at ${srcsetWidthLabel(srcset.widths)}`;
@@ -499,7 +502,7 @@ export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>, framework?: Hi
     // No known source: the served file is all there is to say, and the variants may need a larger request or more densities.
     return (
       `${head} and add srcset="${candidates}" sizes="${sizes}"; ` +
-      `served at ${srcset.served} px, the display needs up to ${srcset.display} px${dpr}: ${morePixelsAdvice(framework)}`
+      `served at ${srcset.served} px, the display needs up to ${srcset.display} px${dpr}: ${morePixelsAdvice(framework, base)}`
     );
   }
   return `${head} (largest needed ${srcset.largest} px) and add srcset="${candidates}" sizes="${sizes}"`;
@@ -569,7 +572,9 @@ export function hiddenLines(hidden: HiddenFix): string[] {
     ...(hidden.revealed === true ? ["shown on interaction"] : []),
   ].join(", ");
   const lines = [
-    `   loaded but not shown on load: ${kb(hidden.perViewBytes)}/view, hidden at ${hidden.viewports.length} of ${hidden.of} viewport(s) (${names(hidden.viewports)}): ${safeText(reasons)}; not in the saving`,
+    hidden.sharedWith !== undefined
+      ? `   loaded but not shown on load: the same file as ${safeText(hidden.sharedWith)} (shared at ${names(hidden.viewports)}); its bytes are counted on that item, not here; not in the saving`
+      : `   loaded but not shown on load: ${kb(hidden.perViewBytes)}/view, hidden at ${hidden.viewports.length} of ${hidden.of} viewport(s) (${names(hidden.viewports)}): ${safeText(reasons)}; not in the saving`,
   ];
   if (hidden.unstable === "unknown") lines.push("   unstable: unknown (not verified: a name on the page did not resolve, or the candidate cap was reached): the reason is the first read's; check it in a browser");
   if (hidden.action === "responsive") {
@@ -577,30 +582,49 @@ export function hiddenLines(hidden: HiddenFix): string[] {
       `   responsive twin, shown on load at ${names(hidden.shownIn)}: serve one file per viewport. Replace the two elements with <picture><source media="${twinMediaOf(hidden)}" srcset="<the file shown there>"><img …></picture>, or delete the hidden copy if the design does not need it.`,
     );
   } else if (hidden.action === "render-on-demand") {
-    // Clipped inside the vertical lazy band: loading="lazy" loads it at once, so the only fix is to render it on demand. No lazy line.
-    // Inside the band on both axes, lazy loads the element at once. A box that clips with overflow:hidden is not verified to defer the same
-    // way (a transform-moved track), so that case is hedged and not categorical (Fable review 6).
-    lines.push(
-      hidden.bandHedged === true
-        ? `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the lazy band, in a box that clips with overflow: hidden, where loading="lazy" may not defer it; rendering it on demand does. Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`
-        : `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the lazy band, where loading="lazy" loads it at once. Render it on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add loading="lazy".`,
-    );
-  } else if (hidden.action === "lazy") {
-    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
-    // A carousel slide clipped sideways stays inside the vertical lazy band, which loading="lazy" does not defer (Chrome defers by
-    // distance on the vertical axis only). Its fix is to render the off-screen slides on demand.
-    // A slide clipped sideways stays a carousel slide: an open accordion or tab around it does not make it revealed (see revealed).
+    // loading="lazy" does not defer this element: it is rendered on demand, and no lazy line is given. Three cases: a clipped element in an
+    // overflow:hidden box that is not a scroll container (hedged: a transform or marquee track), a clipped element inside the vertical lazy band
+    // (loaded at once), and an element already loading="lazy" that still loaded (its distance, or a component that fetches it first).
     const sideways = hidden.hover !== true && hidden.revealed !== true && !hidden.inPanel;
-    if (hidden.alreadyLazy === true && sideways) {
-      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded: a slide clipped sideways sits in the vertical lazy band, which lazy does not defer. Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add lazy again.`);
-    } else if (hidden.alreadyLazy === true) {
+    // The subject names a carousel only when the clipping box is one (carousel); any other clipped row is "clipped" (FacePile, astro-docs-rc8 4).
+    const subject = hidden.carousel === true ? "a carousel slide, marquee item or other clipped element" : "a clipped element";
+    // A collapsed box (an accordion or "show more" panel, height 0 or a max-height under overflow hidden) is hidden until it is opened.
+    const demand = hidden.carousel === true
+      ? "Render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view)."
+      : hidden.collapsed === true
+        ? "It is hidden until opened: render it when opened, or lazy-load it."
+        : "It never scrolls into view while clipped: do not render it, or render it when it is shown.";
+    if (!sideways) {
+      const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : "a tab panel, a hidden subtree or a closed details";
       // loading="lazy" is there and the browser still loads it: inside its distance of a viewport, or fetched by the component before it renders the img
       // (Radix Avatar's new Image() preloads src, which no attribute on the rendered img can defer).
-      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded (within the browser's lazy-load distance, or a component that fetches the file before it renders the img, such as Radix Avatar's new Image(), which lazy on the rendered element cannot reach). Render it on activation (when the tab, details or hover opens); do not add lazy again.`);
-    } else if (hidden.revealed === true && hidden.hover !== true && !hidden.inPanel) {
+      lines.push(`   ${what} (${names(hidden.viewports)}): already loading="lazy" and still loaded (within the browser's lazy-load distance, or a component that fetches the file before it renders the img, such as Radix Avatar's new Image(), which lazy on the rendered element cannot reach). Render it on activation (when the tab, details, menu or hover opens); do not add lazy again.`);
+    } else if (hidden.bandHedged === true) {
+      lines.push(
+        `   ${subject} (${names(hidden.viewports)}): clipped by an overflow: hidden box that is not a scroll container, where loading="lazy" may not defer it; rendering it on demand does. ${demand}`,
+      );
+    } else if (hidden.alreadyLazy === true) {
+      lines.push(
+        `   ${subject} (${names(hidden.viewports)}): already loading="lazy" and still loaded: a clipped element sideways sits in the vertical lazy band, which lazy does not defer. ${demand} Do not add lazy again.`,
+      );
+    } else {
+      lines.push(
+        `   ${subject} (${names(hidden.viewports)}): inside the lazy band, where loading="lazy" loads it at once. Render it on demand. ${demand} Do not add loading="lazy".`,
+      );
+    }
+  } else if (hidden.action === "lazy") {
+    // The subject is a carousel slide only when the clipping box is one (carousel flag); any other clipped element is "the element".
+    const slide = hidden.carousel === true;
+    const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : slide ? "a carousel slide or other clipped box" : "a clipped element";
+    // A slide clipped sideways is "lazy" only where lazy defers it: below the vertical band, or past the horizontal band of a scroll container
+    // (an element inside the band, or already loading="lazy", is "render-on-demand" instead; see hiddenFixCore).
+    if (hidden.revealed === true && hidden.hover !== true && !hidden.inPanel) {
       lines.push(`   shown on interaction (${names(hidden.viewports)}): load it on demand (when the menu, dialog, tooltip or popover opens); not on load.`);
-    } else if (sideways) {
-      lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy" only if the slide is outside the vertical lazy band (lazy does not defer a slide clipped sideways inside it); otherwise render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`);
+    } else if (hidden.hover !== true && hidden.revealed !== true && !hidden.inPanel) {
+      const fix = slide
+        ? `add loading="lazy" only if the slide is outside the vertical lazy band (lazy does not defer a slide clipped sideways inside it); otherwise render the off-screen slides on demand (the carousel's lazy option, or mount each slide when it scrolls into view).`
+        : `add loading="lazy" only if the element is outside the vertical lazy band (lazy does not defer an element clipped sideways inside it); otherwise render it on demand (mount it when it is shown).`;
+      lines.push(`   ${what} (${names(hidden.viewports)}): ${fix}`);
     } else {
       lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy", or load it on demand (when the tab, details or hover opens).`);
     }
@@ -641,6 +665,11 @@ export function videoHiddenLines(hidden: HiddenFix): string[] {
     const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
     lines.push(
       `   ${what} (${names(hidden.viewports)}): preload="none", no autoplay until it is shown (an IntersectionObserver, or the tab, details or hover opens), and the poster only.`,
+    );
+  } else if (hidden.action === "render-on-demand") {
+    // A video lazy does not defer (inside the band, in a clip box, or already loading="lazy") is mounted when it is shown, like an image.
+    lines.push(
+      `   ${hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box"} (${names(hidden.viewports)}): loading="lazy" does not defer it here; render the <video> on demand (mount it when the slide scrolls into view or the tab opens), with preload="none" and no autoplay until it is shown, and the poster only.`,
     );
   } else {
     lines.push(`   never shown on load at any of ${hidden.of} viewport(s): remove it, or load it on demand (when the modal, menu or hover opens).`);
@@ -708,7 +737,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
       const cap = source !== undefined ? `, up to the source's ${source} px` : "";
       // The larger variant's bytes are an estimate the page does not realise yet: shown, not counted in the saving or the sharpness.
       const adds = hint.belowNeedAdds !== undefined && hint.belowNeedAdds > 0 ? `; a larger variant would add about ${saveKb(hint.belowNeedAdds)} (est., not counted)` : "";
-      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap}; for more pixels without a larger rendered size, ${morePixelsAdvice(hint.framework)}${target}${adds}`);
+      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap}; for more pixels without a larger rendered size, ${morePixelsAdvice(hint.framework, densityBaseOf(hint))}${target}${adds}`);
     }
   } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
     lines.push(`   width ${hint.width}px (device pixels needed)`);
@@ -717,7 +746,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
     // No srcset or sizes line: the host's variants are the fix (see above).
   } else if (hint.srcset !== undefined) {
     // A limited srcset says the same as the below-need line (the largest variant is below the need): one line for that fact.
-    if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset, hint.framework)}`);
+    if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset, hint.framework, densityBaseOf(hint))}`);
   }
   // A sizes proposal is printed whatever the resize width: a listing card with a width target and a layout-formula sizes is one change
   // (bakerydemo-rc6 2: the width suppressed the sizes line that hints.json carried).
@@ -773,8 +802,23 @@ export function renderHint(hint: Hint, rank: number): string[] {
  * props keep the layout: Astro's width sets the rendered size in layout="fixed" and "constrained", and next/image's width and height
  * set the layout. A plain img keeps its width attribute. The framework is the one the make-it line uses (hint.framework).
  */
-export function morePixelsAdvice(framework: Hint["framework"]): string {
+/**
+ * The Astro densities base: densities multiply the `width` attribute, so a width that differs from the rendered CSS size makes 1x, 2x and 3x
+ * the wrong files (astro-docs-rc8 1: width 72 rendered at 48 px gave 216 px where 144 was needed). Undefined when the two agree, or the
+ * rendered size is not one value.
+ */
+export function densityBaseOf(hint: Pick<Hint, "attrWidth" | "rendered">): { width: number; rendered: number } | undefined {
+  if (hint.attrWidth === undefined || hint.rendered === undefined) return undefined;
+  if (hint.rendered.min !== hint.rendered.max) return undefined;
+  const rendered = Math.round(hint.rendered.max);
+  return hint.attrWidth !== rendered ? { width: hint.attrWidth, rendered } : undefined;
+}
+
+export function morePixelsAdvice(framework: Hint["framework"], base?: { width: number; rendered: number }): string {
   if (framework === "astro") {
+    if (base !== undefined) {
+      return `Astro <Image>/<Picture>: densities are relative to width=${base.width}, but the image renders at ${base.rendered} px: set width to ${base.rendered} and add densities={[1, 2, 3]} (or widths with sizes); the 1x, 2x and 3x files are then ${base.rendered}, ${base.rendered * 2} and ${base.rendered * 3} px`;
+    }
     return `Astro <Image>/<Picture>: add densities={[1, 2, 3]} (or widths with sizes) and keep width, which sets the rendered size in layout="fixed" and "constrained"`;
   }
   if (framework === "next") {
@@ -815,7 +859,8 @@ export function makeFileLine(hint: Hint): string | undefined {
         : urlWidth !== undefined
           ? [`w=${urlWidth}`, heightPart, formatPart].filter((p): p is string => p !== undefined).join("&")
           : `fm=${ext}`;
-    const devicePx = urlWidth !== undefined ? " (w is the device width the image needs; the URL's dpr is then dropped)" : "";
+    // The dpr note only when the URL has a dpr to drop (radix/mantine: a URL with only w and q has none, so the note would name nothing).
+    const devicePx = urlWidth !== undefined ? (urlHasParam(hint.src, "dpr") ? " (w is the device width the image needs; the URL's dpr is then dropped)" : " (w is the device width the image needs)") : "";
     return `make it: no file to make: change the image URL's parameters to ${params}${devicePx} (the host resizes or converts on request; check the host supports them)`;
   }
   if (hint.framework === "astro") {
@@ -830,6 +875,15 @@ export function makeFileLine(hint: Hint): string | undefined {
     return `make it (sharp, one file per width): ${steps}`;
   }
   return `make it (sharp): npx sharp-cli -i ${input} -o <name>.${ext}`;
+}
+
+/** Whether a URL carries the query parameter (an unparsable URL has none). */
+export function urlHasParam(src: string | undefined, name: string): boolean {
+  try {
+    return new URL(src ?? "").searchParams.has(name);
+  } catch {
+    return false;
+  }
 }
 
 /**

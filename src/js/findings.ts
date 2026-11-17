@@ -109,6 +109,8 @@ const shown = (text: string, limit = 120): string => safeText(text, limit);
 
 /** The last path segment of a file URL, for the text (the URL itself stays in the JSON). */
 function fileOf(url: string): string {
+  const inline = url.indexOf(INLINE_STYLE_MARK);
+  if (inline >= 0) return `inline <style> ${Number(url.slice(inline + INLINE_STYLE_MARK.length)) + 1}`;
   try {
     const last = new URL(url).pathname.split("/").filter((s) => s !== "").pop();
     return shown(last ?? url, 80);
@@ -140,11 +142,26 @@ export const FRAMEWORK_FILES: { name: RegExp; path?: RegExp }[] = [
 const isFrameworkPackage = (name: string): boolean => FRAMEWORK_PACKAGES.some((p) => name === p || name.startsWith(`${p}/`));
 
 /**
+ * The key of the n-th inline <style> block of a page (0-based, in coverage order). A stylesheet with no URL is reported under the page's
+ * URL, so every inline block would share one URL and one title (primevue-rc8 2): the key gives each its own, stable across a fix to the
+ * page's other CSS. The key is not a fetchable URL: it names the page and the block.
+ */
+export const INLINE_STYLE_MARK = "#inline-style-";
+export function inlineStyleKey(pageUrl: string, n: number): string {
+  return `${pageUrl}${INLINE_STYLE_MARK}${n}`;
+}
+
+/** Whether a chunk is an inline block of its page: the page's own URL (an inline script), or an inline style's key. */
+export function isInlineChunk(url: string, pageUrl: string): boolean {
+  return url === pageUrl || url.startsWith(`${pageUrl}${INLINE_STYLE_MARK}`);
+}
+
+/**
  * A same-origin, non-inline .js file whose name and path match a framework rule (FRAMEWORK_FILES). An inline block, a file on another
  * origin (a vendor's widget, even one named like a runtime) and a file of another kind are never judged this way.
  */
 function noMapRuntimeOf(c: ChunkInput, pageUrl: string): boolean {
-  if (c.url === pageUrl) return false;
+  if (isInlineChunk(c.url, pageUrl)) return false;
   let file: URL;
   let page: URL;
   try {
@@ -442,7 +459,7 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
       const minifySaved = minifyLine?.savedBytes ?? 0;
       const base = c.transferBytes - minifySaved;
       if (fileLine) {
-        const inline = c.url === pages[i].pageUrl;
+        const inline = isInlineChunk(c.url, pages[i].pageUrl);
         const file = fileFinding(c, unusedShare, key, inline, pages[i].pageUrl, base);
         // A CSS file's or an inline block's tiny saving is not a finding (see tinySaving); a first-party JS file's line stands as before.
         if (!((c.kind === "css" || inline) && tinySaving(file.savedBytes, c))) perPage[i].push(file);
