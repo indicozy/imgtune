@@ -122,6 +122,8 @@ export interface Hint {
   /** `saved` = sizes + resize + quality (see ImageFix.bytes). `resize` is set only for a plain image with no srcset. */
   /** `notShown`: the bytes a loaded-but-not-shown element spends per view. Not a saving (the lazy or removal fix is not measured). */
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
+  /** "approx": the sharpness bytes are an upscale estimate (the wider file was not measured). Printed as "est.". */
+  sharpnessApprox?: true;
   /** The element is the page's largest contentful paint at some viewport (`lcpViewports`): sorted first (see lcp.ts). */
   lcp?: true;
   lcpViewports?: string[];
@@ -265,6 +267,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
       rung: record.evidence.rung,
       notes: record.evidence.notes,
     };
+    if (record.fix.sharpnessApprox === true) hint.sharpnessApprox = true;
     const lcpViewports = record.lcpViewports ?? [];
     if (lcpViewports.length > 0) {
       hint.lcp = true;
@@ -694,7 +697,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
   // An animated hint's saving is an estimate from the sample encodes, and its rung is that estimate, not the image measurement.
   const animated = hint.animated !== undefined;
   lines.push(
-    `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness (separate)  rung ${animated ? "estimate" : hint.rung}`,
+    `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness${hint.sharpnessApprox === true ? " est." : ""} (separate)  rung ${animated ? "estimate" : hint.rung}`,
   );
   const make = makeFileLine(hint);
   if (make !== undefined) lines.push(`   ${make}`);

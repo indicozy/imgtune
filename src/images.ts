@@ -14,7 +14,7 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { allSrcsetOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
@@ -205,6 +205,8 @@ export interface ImageFix {
    * format saving on top of it (est.). sizes + resize + quality = saved; resize is absent except for those plain images.
    */
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number };
+  /** "approx": addedForSharpness is an upscale estimate (no measured file is wider than the one served). Absent when measured. */
+  sharpnessApprox?: true;
   /**
    * Set when the proposed sizes was dropped: its predicted outcome adds at least as many bytes as it saves (or saves none), so
    * it is not a saving. `sizes` is then absent (see sizes-outcome.ts).
@@ -701,7 +703,6 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const scoped = members.filter((m) => inProposalScope(m, pageUrl, widths));
     const saved = scoped.reduce((sum, m) => sum + m.exact + m.est, 0) / viewportCount;
     const savedSizes = scoped.reduce((sum, m) => sum + m.exact, 0) / viewportCount;
-    const addedForSharpness = scoped.reduce((sum, m) => sum + m.growth, 0) / viewportCount;
     // The proposal is checked at every measured viewport. One undersized there is not a saving: no sizes value, and its
     // bytes are left out (the quality part stays).
     const left = sizes === undefined ? undefined : undersizedProposal(sizes.value, measuredPoints(members), (srcset) => parseSrcset(srcset, pageUrl));
@@ -728,11 +729,20 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
 
     // A hidden fix first: an element never shown on load gets no animated encode either (its bytes are not a saving).
     const hiddenFix = hiddenFixOf(members, viewportCount);
+    // The sharpness bytes: a plain image's growth is the proposed variant the browser picks at each viewport (the same widths the
+    // srcset line prints), not the variant of its own need; a srcset image's growth is measured or estimated per viewport (remote.ts).
+    const variantWidths = plainNoSrcset ? srcsetWidthsOf(members.map((m) => m.needed), member.sourcePx) : [];
+    const growthOf = (m: Instance): number => (plainNoSrcset && m.kind === "plain" ? plainGrowthOf(m.bytes, m.pixelWidth, wantedOf(m), variantWidths) : m.growth);
+    // A plain image's growth is always an upscale estimate; a srcset image's is measured unless it is marked approx (remote.ts).
+    const growthApproxOf = (m: Instance): boolean => (plainNoSrcset && m.kind === "plain") || m.growthApprox === true;
+    const addedForSharpness = scoped.reduce((sum, m) => sum + growthOf(m), 0) / viewportCount;
+    const sharpnessApprox = scoped.some((m) => growthOf(m) > 0 && growthApproxOf(m));
     const fix: ImageFix = {
       bytes: plainNoSrcset || resizeOnly
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }
         : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
+    if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
     if (member.cdnQuality !== undefined) fix.cdnQuality = { ...member.cdnQuality };
     if (member.formatAuto === true && lossless) fix.formatHandled = true;
     if (animatedMember?.animated !== undefined && hiddenFix?.shownIn.length !== 0) {

@@ -261,7 +261,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, belowNeedOf, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, type PictureSource } from "./candidates.js";
+import { UNDERSIZED_RATIO, belowNeedOf, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, upscaledBytesOf, type PictureSource } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2942,6 +2942,8 @@ export interface Instance {
   /** "approx": the est. of this element is an approximation (see matchedQualityOf). Absent for an exact est. */
   estimate?: "approx";
   growth: number;
+  /** "approx": the growth is an upscale estimate (no measured file is wider than the one served). Absent for a measured growth. */
+  growthApprox?: true;
   group: string;
   /** Quality ratio per delta (projected / served bytes): the image's own, or its group's median. */
   qualityRatio?: Record<number, number>;
@@ -3350,13 +3352,19 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   const candidates = servedCandidatesOf(img, ctx.pageUrl);
   if (candidates.length > 0) {
     const largest = Math.max(...candidates.map((c) => c.width));
+    // The candidate is chosen at the need capped at the largest file; the undersized test is the wanted width, uncapped: a file
+    // below 0.9 x wanted is undersized even when it is the largest the page offers (below need, react-dev-rc5 2).
+    const wanted = Math.ceil(img.renderedWidth * dpr);
     const need = neededWidth(img.renderedWidth, dpr, largest);
     const right = rightCandidate(candidates, need);
     instance.kind = "srcset";
     instance.needed = need;
-    const belowNeed = belowNeedOf(largest, Math.ceil(img.renderedWidth * dpr));
+    const belowNeed = belowNeedOf(largest, wanted);
     if (belowNeed !== undefined) instance.belowNeed = belowNeed;
+    const undersized = served.width < UNDERSIZED_RATIO * wanted;
+    if (undersized) instance.undersized = true;
     let rightBuffer: Buffer | undefined;
+    let measuredGrowth = false;
     if (right.url === img.currentSrc) {
       rightBuffer = response.buffer;
     } else {
@@ -3368,9 +3376,11 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     if (rightBuffer) {
       const rightPixels = right.url === img.currentSrc ? served : await measure("decode: pixel size", () => pixelSize(rightBuffer as Buffer));
       const rightBytes = rightBuffer.length;
-      if (isUndersized(served.width, need, largest)) {
-        instance.undersized = true;
+      // The bytes an undersized file adds: the wider candidate's own bytes when it is a real, wider file. The below-need case
+      // (the largest file is the served one) has no wider file to measure, so the growth is an upscale estimate (approx).
+      if (undersized && right.width > served.width) {
         instance.growth = Math.max(0, rightBytes - response.bytes);
+        measuredGrowth = true;
       }
       if (rightPixels?.format) {
         instance.right = {
@@ -3382,6 +3392,10 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
           buffer: rightBuffer,
         };
       }
+    }
+    if (undersized && !measuredGrowth) {
+      instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, belowNeed !== undefined ? wanted : need) - response.bytes);
+      instance.growthApprox = true;
     }
     return instance;
   }
@@ -3405,6 +3419,12 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   if (ctx.estimates !== false && instance.animated === undefined && served.width > PLAIN_RESIZE_RATIO * variant && served.format) {
     const resized = await measure("plain resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, variant));
     if (resized) Object.assign(instance, approxEst(Math.max(0, response.bytes - resized.bytes), resized.approx));
+  }
+  // A variant wider than the file served adds bytes: the fix raises the width, so its bytes are sharpness growth, not a saving
+  // (starlight-rc5 1: six undersized avatars were booked as a resize saving on the one viewport that was not undersized).
+  if (instance.animated === undefined && variant > served.width) {
+    instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, variant) - response.bytes);
+    instance.growthApprox = true;
   }
   return instance;
 }

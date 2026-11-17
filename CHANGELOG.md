@@ -58,6 +58,12 @@
   +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
   transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
   strip share, so no new file is reported.
+- A fix that makes an image wider adds bytes, and its prediction now says so. An undersized image (below 0.9 x its wanted width,
+  the largest file the page offers included) or a plain image whose proposed variant is wider than its file is booked as sharpness
+  growth, not as a saving. The growth of a file that was not measured wider is an estimate (marked "est."). Before, an undersized
+  plain image was booked as a saving on the viewports that were not undersized (starlight-rc5: +0.9 KB predicted, +21.4 KB measured),
+  and a below-need srcset image was booked as a saving (astro-bloomfolio-rc5: +0.6 to +1.4 KB predicted, 5 to 13 KB added).
+
 - `scan --locate-only` finds the source of an image the dev build cannot name, by a search of the project text. Before, an Astro,
   Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the
   flagged images on the validation apps: vuetify-docs, astrowind, bakerydemo, tldraw). A flagged image with no file after the join is
