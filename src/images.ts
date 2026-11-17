@@ -298,6 +298,11 @@ export interface HiddenFix {
    * viewport. Its fix is to render it on activation, not to add lazy again (see hiddenLines in hints.ts).
    */
   alreadyLazy?: true;
+  /**
+   * The file is the same file as an earlier record's at every hidden viewport (a repeated slide): its bytes are counted on that record
+   * (attributeHiddenBytes), so this element's perViewBytes is 0. The value is the earlier record's id.
+   */
+  sharedWith?: string;
 }
 
 /** One viewport's entry of an element: its bytes and, when it is hidden there, why. */
@@ -393,6 +398,39 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
 }
 
 /**
+ * Attributes each loaded-but-not-shown byte to one record. A file is downloaded once per viewport however many elements show it (a carousel's
+ * repeated slides), so at each viewport the file's bytes count once, on the first record that hides it there. Each record's
+ * hidden.perViewBytes becomes its share (the per-view average over the viewports), a record whose file is counted on an earlier record
+ * at every hidden viewport gets 0 and sharedWith, and the page total (hiddenTotalsOf) is the sum of the shares, so the page total and the
+ * hints' bytes.notShown add up (mantine-docs-rc5 1).
+ */
+export function attributeHiddenBytes(records: ImageRecord[], viewportCount: number): void {
+  const first = new Map<string, ImageRecord>();
+  for (const r of records) {
+    if (r.hidden === undefined) continue;
+    const src = r.current.src ?? `#${r.id}`;
+    let share = 0;
+    let sharedWith: string | undefined;
+    let claimed = 0;
+    for (const p of r.perViewport) {
+      if (p.hidden === undefined) continue;
+      const key = `${src}\n${p.viewport}`;
+      const owner = first.get(key);
+      if (owner === undefined) {
+        first.set(key, r);
+        share += p.servedBytes;
+        claimed++;
+      } else if (owner !== r) {
+        sharedWith ??= owner.id;
+      }
+    }
+    r.hidden.perViewBytes = share / viewportCount;
+    if (claimed === 0 && sharedWith !== undefined) r.hidden.sharedWith = sharedWith;
+    else delete r.hidden.sharedWith;
+  }
+}
+
+/**
  * The page's loaded-but-not-shown totals, counted over the records (one record per element or background layer, so the
  * count and the cases are the same unit). Undefined when no record is hidden.
  */
@@ -401,16 +439,10 @@ export function hiddenTotalsOf(records: ImageRecord[], viewportCount: number): H
   if (hidden.length === 0) return undefined;
   const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 };
   for (const r of hidden) cases[r.hidden!.action]++;
-  // A file several records share (background layers of one image, or a repeated element) is one file: its bytes count once,
-  // at the largest of its records. A record with no URL is its own file.
-  const perFile = new Map<string, number>();
-  hidden.forEach((r, index) => {
-    const key = r.current.src ?? `#${index}`;
-    perFile.set(key, Math.max(perFile.get(key) ?? 0, r.hidden!.perViewBytes));
-  });
+  // The bytes are attributed per viewport (attributeHiddenBytes): each record's share counts its file once, so the sum is the page's.
   return {
     images: hidden.length,
-    bytesPerView: [...perFile.values()].reduce((sum, bytes) => sum + bytes, 0),
+    bytesPerView: hidden.reduce((sum, r) => sum + r.hidden!.perViewBytes, 0),
     cases,
   };
 }

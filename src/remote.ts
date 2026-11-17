@@ -35,7 +35,7 @@ import type { LayoutChainData, LayoutNode } from "./layout.js";
 import type { LocatorKind, LocatorVia, OwnerSource, OwnerTrace, SourceMapData, StackFrame } from "./locate.js";
 import { COMPONENT_NAME, MAX_SOURCE_READ, imageAtLine, parseSourceMap, resolveFunctionLocations, resolveOwnerChain, resolveOwners } from "./locate.js";
 import { INDEX_CAPS, chunkFilesOf, dependencyNamesOf, digestOfBody, isFontResponse, ownerFilesOf, readOwnerFilesInPage, type PageIndex, type PageOwnerRead } from "./diff/index-read.js";
-import { buildImageRecords, hasFix, hiddenTotalsOf, isPlainNoSrcset, rungOfPage, type HiddenPage, type ImageRecord, type ResolvedSource } from "./images.js";
+import { attributeHiddenBytes, buildImageRecords, hasFix, hiddenTotalsOf, isPlainNoSrcset, rungOfPage, type HiddenPage, type ImageRecord, type ResolvedSource } from "./images.js";
 import { animationOf, type AnimationInfo } from "./animated.js";
 import { fullBytesOf, SCAN_MAX_VIDEO_WIDTHS, videoRecordsOf, withPosterImages, type VideoRecord } from "./video-analysis.js";
 import {
@@ -4328,6 +4328,7 @@ export async function analysePage(
   const numbers = measure("aggregate", () => pageNumbers(totals));
   const { aggressiveExactEstPct, ...withoutAggressive } = numbers;
   // The page's loaded-but-not-shown numbers are counted over the same records the report lists (images and background layers).
+  attributeHiddenBytes([...images, ...backgroundRecords], observations.length);
   const hiddenTotals = hiddenTotalsOf([...images, ...backgroundRecords], observations.length);
   const videoSources = await resolveVideoSources(ctx, input);
   const videos = videoRecordsOf(ctx.pageUrl, input, fullBytesOf(input), "scan", ctx.maxVideoWidths ?? SCAN_MAX_VIDEO_WIDTHS, videoSources);

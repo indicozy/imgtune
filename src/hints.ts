@@ -572,7 +572,9 @@ export function hiddenLines(hidden: HiddenFix): string[] {
     ...(hidden.revealed === true ? ["shown on interaction"] : []),
   ].join(", ");
   const lines = [
-    `   loaded but not shown on load: ${kb(hidden.perViewBytes)}/view, hidden at ${hidden.viewports.length} of ${hidden.of} viewport(s) (${names(hidden.viewports)}): ${safeText(reasons)}; not in the saving`,
+    hidden.sharedWith !== undefined
+      ? `   loaded but not shown on load: the same file as ${safeText(hidden.sharedWith)} (shared at ${names(hidden.viewports)}); its bytes are counted on that item, not here; not in the saving`
+      : `   loaded but not shown on load: ${kb(hidden.perViewBytes)}/view, hidden at ${hidden.viewports.length} of ${hidden.of} viewport(s) (${names(hidden.viewports)}): ${safeText(reasons)}; not in the saving`,
   ];
   if (hidden.unstable === "unknown") lines.push("   unstable: unknown (not verified: a name on the page did not resolve, or the candidate cap was reached): the reason is the first read's; check it in a browser");
   if (hidden.action === "responsive") {

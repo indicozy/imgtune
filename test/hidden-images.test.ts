@@ -5,7 +5,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { buildImageRecords, hiddenFixCore, hiddenFixOf, hiddenTotalsOf, type HiddenFix, type ImageRecord } from "../src/images.js";
+import { attributeHiddenBytes, buildImageRecords, hiddenFixCore, hiddenFixOf, hiddenTotalsOf, type HiddenFix, type ImageRecord } from "../src/images.js";
 import { hiddenLines, hiddenPagesLine, hiddenSummaryLine, hintsOf } from "../src/hints.js";
 import { runScan, type Instance, type ObservedImage } from "../src/remote.js";
 import type { Viewport } from "../src/types.js";
@@ -89,11 +89,21 @@ describe("hiddenTotalsOf", () => {
     expect(hiddenTotalsOf([{ ...recordOf(fixOf("lazy", 1)), hidden: undefined } as ImageRecord], 2)).toBeUndefined();
   });
 
-  it("counts a file several records share once: eight background layers of one image are one file's bytes", () => {
-    const shared = (fix: HiddenFix): ImageRecord => ({ ...recordOf(fix), current: { src: "https://cdn.example/bg.png", srcsetCandidates: [] } } as unknown as ImageRecord);
-    const layers = Array.from({ length: 8 }, () => shared(fixOf("lazy", 1000)));
-    const totals = hiddenTotalsOf([...layers, recordOf(fixOf("lazy", 300))], 2);
+  it("counts a file several records share once per viewport: eight background layers of one image are one file's bytes (mantine-docs-rc5 1)", () => {
+    const pv = (viewport: string, servedBytes: number) => ({ viewport, hidden: "clipped", servedBytes }) as unknown as ImageRecord["perViewport"][number];
+    const layer = (id: string, bytes: number): ImageRecord => ({ ...recordOf(fixOf("lazy", 0)), id, current: { src: "https://cdn.example/bg.png", srcsetCandidates: [] }, perViewport: [pv("mobile", bytes), pv("desktop", bytes)] } as unknown as ImageRecord);
+    const other = { ...recordOf(fixOf("lazy", 0)), id: "other", perViewport: [pv("mobile", 600)] } as unknown as ImageRecord;
+    const records = [...Array.from({ length: 8 }, (_, i) => layer(`layer${i}`, 1000)), other];
+    attributeHiddenBytes(records, 2);
+    const totals = hiddenTotalsOf(records, 2);
+    // The file is 1000 B at each of two viewports: 1000 B per view, counted once, on the first layer. The other image is 600 B at one viewport: 300 B.
     expect(totals).toEqual({ images: 9, bytesPerView: 1300, cases: { responsive: 0, lazy: 9, "render-on-demand": 0, "never-shown-on-load": 0 } });
+    expect(records[0].hidden!.perViewBytes).toBe(1000);
+    expect(records[0].hidden!.sharedWith).toBeUndefined();
+    expect(records[1].hidden!.perViewBytes).toBe(0);
+    expect(records[1].hidden!.sharedWith).toBe("layer0");
+    // The hints' notShown values (the record shares) add up to the page total.
+    expect(records.reduce((sum, r) => sum + r.hidden!.perViewBytes, 0)).toBe(totals!.bytesPerView);
   });
 
   it("prints the summary line with the cases, and the PR-comment line over the pages", () => {
@@ -617,5 +627,15 @@ describe("render-on-demand text names a carousel only for a carousel box (astro-
     const fix = hiddenFixCore([clipEntry(true)], 1);
     expect(fix?.carousel).toBe(true);
     expect(hiddenLines(fix!).join("\n")).toContain("Render the off-screen slides on demand (the carousel's lazy option");
+  });
+});
+
+describe("hiddenLines: a repeated file names the item that counts its bytes (mantine-docs-rc5 1)", () => {
+  it("says the file is the same as the earlier item, with no bytes of its own", () => {
+    const fix: HiddenFix = { reasons: ["display"], inPanel: false, viewports: ["mobile"], of: 2, widths: {}, shownIn: [], action: "lazy", perViewBytes: 0, sharedWith: "layer0" };
+    const text = hiddenLines(fix).join("\n");
+    expect(text).toContain("the same file as layer0 (shared at");
+    expect(text).toContain("its bytes are counted on that item, not here");
+    expect(text).not.toMatch(/0 KB\/view, hidden at/);
   });
 });
