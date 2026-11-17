@@ -166,8 +166,12 @@ export function sniffImageType(body: Buffer): string | undefined {
  */
 function iconUrlsToFetch(view: ResourceView, pageUrl: string): string[] {
   const have = new Set((view.resources ?? []).filter((r) => r.body !== undefined).map((r) => r.url));
-  const declared = (view.pageContext?.icons ?? []).map((icon) => icon.href);
-  const urls = declared.length > 0 ? declared : [new URL("/favicon.ico", pageUrl).href];
+  const icons = view.pageContext?.icons ?? [];
+  // A mask-icon (Safari's pinned tab) is not a favicon and is not fetched.
+  const linked = icons.filter((icon) => !/mask-icon/i.test(icon.rel)).map((icon) => icon.href);
+  // Browsers fetch /favicon.ico when the page links no favicon; an apple-touch-icon alone does not stop that (val6 review 7).
+  const linksFavicon = icons.some((icon) => !/apple-touch|mask-icon/i.test(icon.rel));
+  const urls = linksFavicon ? linked : [...linked, new URL("/favicon.ico", pageUrl).href];
   return [...new Set(urls)].filter((url) => !have.has(url) && /^https?:/i.test(url));
 }
 

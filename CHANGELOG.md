@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A page that links only an apple-touch or mask icon still has /favicon.ico fetched and measured, as browsers fetch it. A mask icon is never fetched.
+
 - An SVG favicon is a bitmap wrapper only when it has one embedded image and no drawing element. A vector logo with a small texture is not re-encoded as the texture.
 
 - An SVG's render is checked when either basis (raw or brotli) passes the saving bar, so an uncompressed SVG with a large raw saving is no longer dropped silently.

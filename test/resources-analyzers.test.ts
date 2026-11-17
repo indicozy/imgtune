@@ -389,6 +389,19 @@ describe("resource phase", () => {
     expect(findings[0].bytes).toBe(50_000);
   });
 
+  it("fetches /favicon.ico when the page links only an apple-touch or mask icon, and never fetches a mask icon (val6 review 7)", async () => {
+    const png = await noisyPng(512);
+    const apple = `${page}apple-touch.png`;
+    const mask = `${page}mask.svg`;
+    const fetched: string[] = [];
+    const fetcher = { get: async (url: string) => { fetched.push(url); return url === `${page}favicon.ico` ? png : undefined; } } as unknown as Parameters<typeof analyzeResources>[2]["fetcher"];
+    const views = [{ viewport: desktop, resources: [], pageContext: { ...contextOf(), icons: [{ rel: "apple-touch-icon", href: apple }, { rel: "mask-icon", href: mask }] } }];
+    const findings = await analyzeResources(views, page, { fetcher, allowPrivate: false });
+    expect(fetched).toContain(`${page}favicon.ico`);
+    expect(fetched).not.toContain(mask);
+    expect(findings.some((f) => f.kind === "favicon" && f.url === `${page}favicon.ico`)).toBe(true);
+  });
+
   it("fetches a declared icon the page did not load, and sniffs its type", async () => {
     const png = await noisyPng(512);
     const iconUrl = `${page}icon-512.png`;
