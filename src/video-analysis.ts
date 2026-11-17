@@ -9,6 +9,7 @@ import type { CandidateResult } from "./media-encode.js";
 import type { MediaProbe } from "./ffmpeg.js";
 import { COMPONENT_NAME, sanitizeText, type OwnerTrace } from "./locate.js";
 import { hiddenFixCore, type HiddenEntry, type HiddenFix, type ImageLocator, type ResolvedSource } from "./images.js";
+import { isFirstParty } from "./third-party.js";
 import { adapterFor, formatAutoOf } from "./loaders.js";
 import {
   clusterVideoWidths,
@@ -67,6 +68,11 @@ export interface VideoHiddenFix extends HiddenFix {
 export interface VideoRecord {
   id: string;
   page: string;
+  /**
+   * The file is on another site and its host is not allowed (--allow-host): it is not encoded, and its encode savings are not in
+   * the totals (CLAUDE.md, the third-party policy). Its preload lever and notes still apply. Absent for a first-party file or an allowed host.
+   */
+  thirdParty?: true;
   locator: ImageLocator;
   /** The URL the browser plays (currentSrc, or the first source when none was chosen). */
   src: string;
@@ -337,6 +343,22 @@ function hiddenBytesOf(member: Seen, shownUrls: Set<string>, freshOf: Map<Viewpo
  * Levers (no probe here): `loading` when a video costs bytes on load and is below the fold (or preloads), `codec` when
  * no source is AV1, and `posterMissing` when there is no poster.
  */
+/**
+ * Whether a video file is on another site than its page and its host is not allowed (--allow-host). A host the user allowed is
+ * the site's own file for this purpose: its hints stay.
+ */
+export function videoOnAnotherSite(page: string, src: string, allowHosts: readonly string[]): boolean {
+  let absolute: string;
+  try {
+    absolute = new URL(src, page).href;
+  } catch {
+    return true;
+  }
+  if (isFirstParty(page, absolute)) return false;
+  const host = new URL(absolute).hostname.toLowerCase();
+  return !allowHosts.some((allowed) => allowed.toLowerCase() === host);
+}
+
 export function videoRecordsOf(
   page: string,
   observations: ViewportObservation[],
@@ -344,6 +366,7 @@ export function videoRecordsOf(
   mode: "scan" | "audit",
   maxWidths: number,
   sources?: Map<ObservedVideo, ResolvedSource>,
+  allowHosts: readonly string[] = [],
 ): VideoRecord[] {
   const records: VideoRecord[] = [];
   // The records of each file so far: a file's videos are told apart by their document order (see videoIdOf).
@@ -453,6 +476,7 @@ export function videoRecordsOf(
     const record: VideoRecord = {
       id: videoIdOf(page, key, source?.file, perFile),
       page,
+      ...(videoOnAnotherSite(page, src, allowHosts) ? { thirdParty: true as const } : {}),
       locator,
       src,
       sources: ref.sources,

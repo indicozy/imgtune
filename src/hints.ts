@@ -20,7 +20,6 @@ import type { AnimatedFix, VideoRecord } from "./video-analysis.js";
 import { resourceLinesOf } from "./resources/report.js";
 import { VECTOR_BAR, VECTOR_LOOKS_MIN_BYTES, type VectorFix } from "./vector-art.js";
 import { perViewBytesOf } from "./vector-phase.js";
-import { isFirstParty } from "./third-party.js";
 
 export const DEFAULT_HINT_LIMIT = 10;
 
@@ -1480,7 +1479,7 @@ export function videoLines(video: VideoRecord, rank = 1): string[] {
   }
   // A file on another site is the host's: its encode, codec, width, audio and poster are not in this repo, so only the markup's
   // own levers (the preload) and the notes are offered (svelte-dev 5: the sveltejs.github.io file was called self-hosted).
-  if (!isFirstParty(video.page, video.src)) {
+  if (video.thirdParty === true) {
     lines.push(`   file: third-party (${safeText(hostOfUrl(video.src))}), not in this repo: its encoding, codec and poster are the host's to set`);
     if (video.levers.loading !== undefined) lines.push(loadingLineOf(video));
     for (const note of video.levers.info) lines.push(`   info: ${safeText(note)}`);
@@ -1522,7 +1521,7 @@ export function videoLines(video: VideoRecord, rank = 1): string[] {
 export function renderVideoHints(videos: VideoRecord[]): string {
   if (videos.length === 0) return "";
   const body = videos.flatMap((video, i) => videoLines(video, i + 1));
-  const thirdParty = videos.filter((video) => !isFirstParty(video.page, video.src)).length;
+  const thirdParty = videos.filter((video) => video.thirdParty === true).length;
   const selfHosted = videos.length - thirdParty;
   const kind =
     thirdParty === 0 ? "self-hosted files" : selfHosted === 0 ? "third-party files (not in this repo)" : `${selfHosted} self-hosted, ${thirdParty} third-party (not in this repo)`;

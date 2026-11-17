@@ -1005,6 +1005,7 @@ describe("video hints (levers, target, bytes, evidence)", () => {
     const video = videoOf({
       page: "http://127.0.0.1:4306/",
       src: "https://sveltejs.github.io/assets/svelte-origins-preview.mp4",
+      thirdParty: true,
       attributes: { autoplay: false, muted: true, loop: true, playsinline: true, preload: "" },
       levers: { info: [], codec: { missing: "av1" }, posterMissing: true, loading: { perViewBytes: 500 * 1024, belowFold: true } },
       widths: clusterVideoWidths([{ viewport: "desktop", viewportWidth: 1280, boxWidth: 480, dpr: 2 }], 2, 1920),
