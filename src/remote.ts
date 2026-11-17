@@ -76,7 +76,6 @@ import {
   runMediaPhase,
   skippedMedia,
   splitNeverShown,
-  THIRD_PARTY_NOT_ENCODED,
   type MediaAsset,
   type MediaResults,
 } from "./media-phase.js";
@@ -4211,7 +4210,7 @@ export async function analysePage(
   // The page's loaded-but-not-shown numbers are counted over the same records the report lists (images and background layers).
   const hiddenTotals = hiddenTotalsOf([...images, ...backgroundRecords], observations.length);
   const videoSources = await resolveVideoSources(ctx, input);
-  const videos = videoRecordsOf(ctx.pageUrl, input, fullBytesOf(input), "scan", ctx.maxVideoWidths ?? SCAN_MAX_VIDEO_WIDTHS, videoSources, ctx.thirdParty?.allowHosts ?? []);
+  const videos = videoRecordsOf(ctx.pageUrl, input, fullBytesOf(input), "scan", ctx.maxVideoWidths ?? SCAN_MAX_VIDEO_WIDTHS, videoSources);
   // The resource phase runs when the page was captured with resources (see readGroup); its findings are the page's.
   const resourcesFound = await resourcesJob();
   // An image never shown on load is reported once, as loaded-but-not-shown (its bytes are that fix's): an svg or text file
@@ -5146,10 +5145,9 @@ async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptio
       return { ...skippedMedia(sized, opts.survey === true ? "survey" : "quality off"), lengths };
     }
     // A video no viewport shows is not encoded: its record keeps the probe's bytes, and the reason is printed (see splitNeverShown).
-    const { encode, neverShown, thirdParty } = splitNeverShown(sized);
-    // Only the encodable assets take the budget: a never-shown or third-party video is not encoded (see splitNeverShown).
+    const { encode, neverShown } = splitNeverShown(sized);
     const encoded = await runMediaPhase(
-      encode,
+      sized,
       {
         budget: opts.mediaBudget ?? DEFAULT_MEDIA_BUDGET,
         timeS: opts.mediaTime ?? DEFAULT_MEDIA_TIME,
@@ -5173,11 +5171,7 @@ async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptio
         ...(replayRange !== undefined ? { hasRange: replayRange } : {}),
       },
     );
-    return {
-      ...encoded,
-      byKey: new Map([...encoded.byKey, ...skippedMedia(neverShown, NEVER_SHOWN).byKey, ...skippedMedia(thirdParty, THIRD_PARTY_NOT_ENCODED).byKey]),
-      lengths,
-    };
+    return { ...encoded, byKey: new Map([...encoded.byKey, ...skippedMedia(neverShown, NEVER_SHOWN).byKey]), lengths };
   } catch (err) {
     const message = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, " ").slice(0, 200);
     return { ...skippedMedia(assets, `media error: ${message}`), lengths };

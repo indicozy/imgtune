@@ -321,8 +321,6 @@
 - Review fix: an unused font has its own id (`-unused`), so "not used" survives across views only where the face is unused at every
   view. A cached copy (nothing transferred on the load) makes no unused or duplicate claim.
 
-- Review fix: a video on another site whose host is not allowed (--allow-host) is not encoded and takes no media budget slot; its
-  encode savings are not in the totals. A site's own video, or one on an allowed host, keeps its hints. The check resolves a relative src.
 
 - Review fix: a compression fix is chosen by path. A file with a static extension gets the static-file setting; an extensionless or
   route-like HTML or JSON response, or a `_`-prefixed JSON payload, gets both lines: the static setting if it is a file, the

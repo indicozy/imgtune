@@ -73,8 +73,6 @@ export interface MediaAsset {
   buffer?: Buffer;
   /** A video no viewport shows on load: its bytes are a loaded-but-not-shown fix, so it is never encoded (see splitNeverShown). */
   neverShown?: true;
-  /** A video on another site whose host is not allowed: not encoded (see THIRD_PARTY_NOT_ENCODED). */
-  thirdParty?: true;
 }
 
 export interface MediaOptions {
@@ -202,23 +200,16 @@ export function mediaKeyOf(kind: MediaAsset["kind"], context: MediaAsset["contex
 
 /** The notEncoded reason of a video no viewport shows on load (its text is in media-model.ts reasonText). */
 export const NEVER_SHOWN = "never-shown";
-/** The notEncoded reason of a video on another site whose host is not allowed (--allow-host): it is not encoded, and takes no budget slot. */
-export const THIRD_PARTY_NOT_ENCODED = "third-party host not allowed: not encoded (--allow-host names it to encode)";
 
 /**
  * The assets to encode, and the ones that are never shown on load. A never-shown video has no claim to encode (no viewport
  * displays it), so it keeps its probe (per-play bytes) and is marked NEVER_SHOWN instead of taking an encode budget slot.
  */
-export function splitNeverShown(assets: MediaAsset[]): { encode: MediaAsset[]; neverShown: MediaAsset[]; thirdParty: MediaAsset[] } {
+export function splitNeverShown(assets: MediaAsset[]): { encode: MediaAsset[]; neverShown: MediaAsset[] } {
   const encode: MediaAsset[] = [];
   const neverShown: MediaAsset[] = [];
-  const thirdParty: MediaAsset[] = [];
-  for (const asset of assets) {
-    if (asset.neverShown === true) neverShown.push(asset);
-    else if (asset.thirdParty === true) thirdParty.push(asset);
-    else encode.push(asset);
-  }
-  return { encode, neverShown, thirdParty };
+  for (const asset of assets) (asset.neverShown === true ? neverShown : encode).push(asset);
+  return { encode, neverShown };
 }
 
 /** The asset of a `<video>` record: its widths are the kept widths of the scan. */
@@ -241,7 +232,6 @@ export function videoAssetOf(record: VideoRecord): MediaAsset {
       ? { rankView: Math.max(...record.perViewport.map((p) => p.bytes)) }
       : {}),
     ...(neverShown ? { neverShown: true as const } : {}),
-    ...(record.thirdParty === true ? { thirdParty: true as const } : {}),
   };
 }
 
