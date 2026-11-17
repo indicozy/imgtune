@@ -646,6 +646,12 @@ export function hiddenLines(hidden: HiddenFix): string[] {
     } else {
       lines.push(`   ${what} (${names(hidden.viewports)}): add loading="lazy", or load it on demand (when the tab, details or hover opens).`);
     }
+  } else if (hidden.unstable === "unknown") {
+    // Not verified (a dark read failed, or a name did not resolve): the element may show in another state, so the advice is to check it,
+    // never to remove it (Fable review 9).
+    lines.push(
+      `   not shown on the first read at any of ${hidden.of} viewport(s), and not verified: check it in a browser before changing it; load it on demand if it is shown.`,
+    );
   } else {
     lines.push(
       `   never shown on load at any of ${hidden.of} viewport(s): remove it, or load it on demand (when the menu, modal or hover opens).`,

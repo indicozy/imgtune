@@ -2555,7 +2555,9 @@ async function markThemeAtStep(page: Page, images: ObservedImage[]): Promise<voi
     for (const img of hidden) if (shownInLightAgain.has(img.index)) delete img.hidden;
     for (const img of candidates) if (isThemeCopy(true, shownInLightAgain.has(img.index))) img.theme = true;
   } catch {
-    // The dark read failed: nothing is marked, and the light verdict stands.
+    // The dark read failed: no copy is marked, and the light verdict cannot tell a copy from a timing state. Each hidden element here is
+    // unverified (unstable), so its advice is to check it, never "remove it" (Fable review 9).
+    for (const img of hidden) img.unstable = "unknown";
   } finally {
     await page.emulateMedia({ colorScheme: "light" }).catch(() => undefined);
   }

@@ -63,6 +63,16 @@ describe("colour-scheme copy hints and totals", () => {
     expect(records[0].hidden?.sharedWith).toBe("system");
   });
 
+  it("an unverified hidden element (a failed dark read) is never told to remove it (Fable review 9)", () => {
+    const fix = hiddenFixCore([{ ...hiddenEntry("desktop", 1280, 6000), unstable: true } as HiddenEntry], 1);
+    const text = hiddenLines(fix!).join("\n");
+    expect(text).not.toContain("remove");
+    expect(text).toContain("check it in a browser");
+    // A verified never-shown element keeps its advice.
+    const verified = hiddenFixCore([hiddenEntry("desktop", 1280, 6000)], 1);
+    expect(hiddenLines(verified!).join("\n")).toContain("remove it");
+  });
+
   it("a theme-copy hint prints its bytes per view, and the unstable line where it applies (Fable review 6)", () => {
     const fix = hiddenFixCore([hiddenEntry("desktop", 1280, 5120, "system")], 1);
     const text = hiddenLines(fix!).join("\n");
