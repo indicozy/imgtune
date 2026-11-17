@@ -349,6 +349,16 @@ describe("duplicates, polyfills, minify and vendors", () => {
     expect((minifyRow?.savedBytes ?? 0) + (unusedRow?.savedBytes ?? 0)).toBeLessThanOrEqual(1_006_025);
   });
 
+  it("a dev-server page claims no minify saving, so its unused line keeps the whole transfer (val6 review 1)", async () => {
+    const minify = { bytes: 4_381 * 1024, minifiedBytes: 0, strippedShare: 0.228, savedShare: calibratedSavedShare(0.228, "js") };
+    const devPage = { ...page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, minify, totalBytes: 1000, usedBytes: 370, transferBytes: 1_000_000 })]), devServer: true };
+    const found = await findingsOf([devPage]);
+    expect(found.some((f) => f.id.includes(":minify:"))).toBe(false);
+    const unusedRow = found.find((f) => f.kind === "js" && !f.id.includes(":minify:"));
+    // 63% unused of the whole 1,000,000 B transfer: no minify share is taken off it first.
+    expect(unusedRow?.savedBytes ?? 0).toBeCloseTo(0.63 * 1_000_000, 0);
+  });
+
   it("does not report a small unminified file", async () => {
     const small = Array.from({ length: 20 }, (_, i) => `    const value${i} = ${i};`).join("\n");
     const minify = await minifyVerdict(small, "js");

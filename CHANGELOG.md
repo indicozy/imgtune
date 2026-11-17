@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A dev-server page no longer loses its unused-JavaScript saving to a minify share it never reports: the minify claim is made only when its line is emitted.
+
 - A Safari mask-icon is not a favicon (it is not measured), and an SVG favicon's saving that is sent compressed is labelled brotli.
 
 - Fonts (validation 5, tldraw 5, astro-paper 1 and 2, react-dev 5). Every fetched font file is a row:
