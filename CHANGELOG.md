@@ -58,6 +58,11 @@
   +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
   transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
   strip share, so no new file is reported.
+- A sizes hint's file:line is the file that writes the sizes attribute. The text search matched the image's URL first, which on
+  astrowind is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
+  `index.astro`. When the sizes value occurs on exactly one source line, that line is the location (astrowind-rc5 1). A value
+  written on more than one line, or too short to name one (`100vw`), falls back to the URL as before.
+
 - A URL that takes a width parameter gets a make-it line that names the width too. An Unsplash avatar served at `w=64&dpr=2` for a
   75 device px need got "change the URL's parameters to fm=avif" and no w, and with the format already avif no line at all
   (radix-website-rc5 1). The line now names `w=<device width>` (and `fm=` when the format changes). The format row's estimate

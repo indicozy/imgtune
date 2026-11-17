@@ -68,6 +68,33 @@ describe("textKeysOf", () => {
     await rm(root, { recursive: true, force: true });
   });
 
+  it("locates a sizes hint at the component that writes the sizes attribute, not the page that passes the image (astrowind-rc5 1)", async () => {
+    const sizes = "(max-width: 640px) calc(100vw - 32px), 576px";
+    const root = await project({
+      "src/pages/index.astro": '<Hero image="/hero.jpg" />\n',
+      "src/components/Hero.astro": `<img src={image} sizes="${sizes}" alt="" />\n`,
+    });
+    const withSizes = { ...record("hero", "/hero.jpg"), current: { src: "/hero.jpg", sizes, srcsetCandidates: [], format: "jpeg" } } as unknown as ImageRecord;
+    const out = await locateByText([withSizes], { root, owners: () => undefined });
+    expect(out.finds.get("hero")).toMatchObject({ file: "src/components/Hero.astro", line: 1, via: "sizes", kind: "image" });
+    // Without a sizes value, the URL still locates the page.
+    const plain = await locateByText([record("plain", "/hero.jpg")], { root, owners: () => undefined });
+    expect(plain.finds.get("plain")).toMatchObject({ file: "src/pages/index.astro", line: 1 });
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("does not use a sizes value written on more than one line (the URL names the file then)", async () => {
+    const root = await project({
+      "src/a.astro": '<img sizes="100vw, 50vw" src="/x-photo.jpg" />\n',
+      "src/b.astro": '<img sizes="100vw, 50vw" src="/y-photo.jpg" />\n',
+      "src/c.astro": '<img sizes="100vw" src="/zebra-photo.jpg" />\n',
+    });
+    const two = { ...record("two", "/zebra-photo.jpg"), current: { src: "/zebra-photo.jpg", sizes: "100vw, 50vw", srcsetCandidates: [], format: "jpeg" } } as unknown as ImageRecord;
+    const out = await locateByText([two], { root, owners: () => undefined });
+    expect(out.finds.get("two")).toMatchObject({ file: "src/c.astro", via: "url" });
+    await rm(root, { recursive: true, force: true });
+  });
+
   it("keys an Astro and Next built name by its source base name", () => {
     expect(textKeysOf("/_astro/hero-image.DomMquzz_ZCSEAq.webp", PAGE)).toEqual([{ kind: "asset", base: "hero-image" }]);
     expect(textKeysOf("/_next/static/media/hero.0a1b2c3d4e.png", PAGE)).toEqual([{ kind: "asset", base: "hero" }]);

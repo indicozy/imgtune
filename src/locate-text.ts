@@ -360,8 +360,36 @@ export interface TextFind {
   kind: "image" | "text";
   /** What matched (for the record's note). */
   basis: string;
-  /** The key that found it: url, asset or rendition. */
-  via: TextKey["kind"];
+  /** The key that found it: url, asset or rendition, or the sizes attribute's text (see sizesFindOf). */
+  via: TextKey["kind"] | "sizes";
+}
+
+/** The fewest characters a sizes value needs to be distinctive enough to name one line (`100vw` alone is not). */
+const MIN_SIZES_TEXT = 10;
+
+/**
+ * The line that carries the image's sizes attribute, when that value occurs on exactly one source line (whitespace ignored). The
+ * attribute is written in the component that renders the <img>, while the URL often appears on the page that passes the image in
+ * (astrowind-rc5 1: a sizes hint named the page). Undefined when the value is short, or is written on more than one line.
+ */
+export function sizesFindOf(record: ImageRecord, lines: Map<string, string[]>): TextFind | undefined {
+  const sizes = record.current.sizes;
+  if (sizes === undefined) return undefined;
+  const needle = sizes.replace(/\s+/g, "");
+  if (needle.length < MIN_SIZES_TEXT) return undefined;
+  const hits: { file: string; index: number }[] = [];
+  for (const [file, rows] of lines) {
+    if (isDataFile(file) || TEST_PATH.test(file)) continue;
+    rows.forEach((row, index) => {
+      if (row.replace(/\s+/g, "").includes(needle)) hits.push({ file, index });
+    });
+    if (hits.length > 1) return undefined;
+  }
+  if (hits.length !== 1) return undefined;
+  const { file, index } = hits[0];
+  const row = lines.get(file)?.[index] ?? "";
+  const kind = !COMMENT_LINE.test(row) && IMAGE_ON_LINE.test(row) ? "image" : "text";
+  return { file, line: index + 1, kind, basis: "the sizes attribute", via: "sizes" };
 }
 
 /** The outcome of the text search over the flagged images that had no file:line. */
@@ -420,9 +448,11 @@ export async function locateByText(
     const owners = opts.owners(record);
     const ownerSet = owners !== undefined ? new Set(owners) : undefined;
     const alt = record.locator.alt;
-    let found: TextFind | undefined;
+    // The sizes attribute first: the line that writes it is the file the agent edits, where the URL may only name the page (astrowind-rc5 1).
+    let found: TextFind | undefined = sizesFindOf(record, lines);
     let sawAmbiguous = false;
     for (const key of keys) {
+      if (found !== undefined) break;
       const memoKey = JSON.stringify(key);
       let all = memo.get(memoKey);
       if (all === undefined) {
