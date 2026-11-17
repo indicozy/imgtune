@@ -26,6 +26,7 @@ import {
   renderVideoHints,
   videoLines,
   onePerFile,
+  videoSavingOf,
   videoTotalsLine,
   encoderRecipe,
   sourceCapLine,
@@ -39,6 +40,7 @@ import {
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
 import { clusterVideoWidths, reasonText } from "../src/media-model.js";
+import { THIRD_PARTY_BLOCKED } from "../src/media-phase.js";
 import type { AnimatedFix, VideoRecord } from "../src/video-analysis.js";
 import type { CandidateResult } from "../src/media-encode.js";
 import { candidateOf, okPage, otherPage, videoOf } from "./page-fixtures.js";
@@ -1001,6 +1003,45 @@ describe("video hints (levers, target, bytes, evidence)", () => {
     expect(text).toContain("loads 500 KB/view before play");
   });
 
+  it("labels a video on another site by its host, and words its encode for a file the site does not serve (val4 svelte-dev 5, review 6)", () => {
+    const video = videoOf({
+      page: "http://127.0.0.1:4306/",
+      src: "https://sveltejs.github.io/assets/svelte-origins-preview.mp4",
+      attributes: { autoplay: false, muted: true, loop: true, playsinline: true, preload: "" },
+      levers: { info: [], codec: { missing: "av1" }, posterMissing: true, loading: { perViewBytes: 500 * 1024, belowFold: true } },
+      widths: clusterVideoWidths([{ viewport: "desktop", viewportWidth: 1280, boxWidth: 480, dpr: 2 }], 2, 1920),
+      estimate: candidateOf({ codec: "av1-mp4", width: 960, quality: 32, bytes: 400 * 1024, vmafBar: 93 }),
+      steps: { audio: 100 * 1024, resolution: 500 * 1024, codec: 1000 * 1024, quality: 0 },
+    });
+    const text = [renderVideoHints([video]), ...videoLines(video, 1)].join("\n");
+    expect(text).toContain("1 video(s) on the page(s):");
+    expect(text).not.toContain("self-hosted");
+    expect(text).toContain("hosted on sveltejs.github.io");
+    expect(text).toContain("re-encode and re-upload it, or ask the host (av1 CRF 32): saves");
+    expect(text).toContain("audio: drop the track (muted video): saves");
+    expect(text).toContain("loads 500 KB/view before play");
+  });
+
+  it("a blocked host's video is not encoded: its line says so, and it has no saving in the totals", () => {
+    const video = videoOf({
+      page: "http://127.0.0.1:4306/",
+      src: "https://cdn.vendor.test/v.mp4",
+      // A blocked host is never fetched or encoded: no estimate and no steps, only the reason.
+      notEncoded: THIRD_PARTY_BLOCKED,
+    });
+    const text = videoLines(video, 1).join("\n");
+    expect(text).toContain("not encoded: the host is blocked (--block-third-party)");
+    expect(text).not.toContain("saves");
+    expect(videoSavingOf(video)).toEqual({ view: 0, play: 0 });
+    expect(videoTotalsLine([video])).toMatch(/saveable 0 KB\/view/);
+  });
+
+  it("says nothing about self-hosting for a video on the page's own site", () => {
+    const video = videoOf({ page: "https://example.test/", src: "https://example.test/intro.mp4" });
+    expect(renderVideoHints([video])).toContain("1 video(s) on the page(s):");
+    expect(renderVideoHints([video])).not.toContain("hosted on");
+  });
+
   it("prints page-derived names as JSON strings, so a quote or a newline stays data", () => {
     const video = videoOf({ locator: { component: [], selector: 'video."x"\n<b>', classes: "", loader: "video" } });
     const header = videoLines(video, 1)[0];
@@ -1458,6 +1499,14 @@ describe("a text-search locate is labelled in every view", () => {
     expect(renderGroup(group, 1).join("\n")).toContain("located by text search");
     expect(locationNote(hints[0])).toBe(" (text search)");
   });
+
+  it("a text-search file is the location: the hint names it and says owner unknown is not the case (val4 react-dev 6)", () => {
+    const r = onPage("t", "https://shop.example/shoes", "app/src/Card.tsx", 217, "160px", 1000);
+    r.locator = { ...r.locator, file: "app/src/Card.tsx", line: 217, via: "text-search", kind: "text", verified: false };
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).not.toContain("owner unknown");
+    expect(text).toContain("located by text search");
+  });
 });
 
 describe("renderHint: a third-party image with no width parameter (val3 bug 5)", () => {
@@ -1544,3 +1593,61 @@ describe("makeFileLine: a URL that resizes on request names the parameter, not a
   });
 });
 
+
+describe("below-need and sizes slot wording (val4 react-dev 2, astro-docs 4)", () => {
+  it("a largest file below the need says so, with the largest variant and the need at its DPR, and drops the 'device pixels needed' width", () => {
+    const r = record("avatar", { saved: 0 });
+    r.fix.width = 56;
+    r.perViewport = [
+      { viewport: "iphone-se", dpr: 2, renderedCssPx: 32, neededPx: 64, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 64 } },
+      { viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 96, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } },
+    ] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("   the largest variant is 56 px; the display needs up to 96 px at DPR 3: add a larger variant (or raise the requested width)");
+    expect(text).not.toContain("width 56px (device pixels needed)");
+  });
+
+  it("keeps the 'device pixels needed' width line when the largest file covers the need", () => {
+    const r = record("ok", { saved: 0 });
+    r.fix.width = 96;
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 96, servedBytes: 1388, undersized: false, loaded: true, servedPx: 96 }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("   width 96px (device pixels needed)");
+    expect(text).not.toContain("the largest variant is");
+  });
+
+  it("a resolved sizes slot is printed in device px, with the CSS px and the DPR it comes from (49 CSS px at DPR 2 is 98)", () => {
+    const r = record("slot", { saved: 1000, sizes: "(max-width: 600px) 40vw", proposed: "(max-width: 600px) 49px" });
+    r.perViewport = [
+      { viewport: "iphone-se", dpr: 2, renderedCssPx: 49, neededPx: 84, wantedPx: 98, servedBytes: 15000, undersized: true, loaded: true, servedPx: 84, sizesResolvedPx: 49 },
+    ] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("   slot at iphone-se: 49 CSS px x DPR 2 = 98 device px (wanted 98 device px)");
+    expect(text).not.toContain("84 device px");
+  });
+});
+
+describe("below-need wording: one line, the resize target, and a hint of its own (review 8)", () => {
+  it("a plain image names the resize target beside the larger-variant advice", () => {
+    const r = record("plain-below", { saved: 0 });
+    r.fix.width = 96;
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 56, servedBytes: 1388, undersized: true, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("add a larger variant (or raise the requested width) (resize target 96 px)");
+  });
+
+  it("a limited srcset with a below-need signal prints one line for the fact, not the srcset advice as well", () => {
+    const r = record("limited", { saved: 0 });
+    r.fix.srcset = { widths: [56], largest: 56, source: 56, served: 56, display: 96, displayDpr: 3 };
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 56, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("the largest variant is 56 px");
+    expect(text).not.toContain("srcset: no srcset today");
+  });
+
+  it("an image with only the below-need signal has a fix (hasFix)", () => {
+    const r = record("only-below", { saved: 0 });
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 56, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } }] as ImageRecord["perViewport"];
+    expect(hasFix(r)).toBe(true);
+  });
+});

@@ -252,6 +252,89 @@
 - A dev server's resource findings no longer carry minify or compression savings: the page is served unminified and uncompressed, so its "not minified, saves ~995 KB/view" was not a production saving (astro-bloomfolio 3). A dev page is recognised by its dev-only URLs (Vite's `/@vite/client`, `/@id/`, `/@fs/`, `node_modules/.vite`, React Refresh, Next's HMR). A content-hash `?v=` alone is not a dev marker (production CDNs use it). On a dev page, a module named twice by `?v=` keeps one line.
 - The minify estimate says what it measures. The title gives the share as whitespace and comments of the source, a floor: a real minifier also shortens names and drops dead code, so it saves more (tldraw's chunks measured 43% and 53% against 23% and 29% estimated). The KB figure applies the share to the bytes the unused line leaves, and the line says so. The numbers are unchanged; the wording no longer reads as a measured minify saving.
 
+- CSS background sprites are one finding per served file. Layers that draw the same file (svelte-dev's 96 supporter layers on two
+  6144 px sprites) were 96 findings each carrying the file's full saving (the summary's estimate was 17 times the two files). Now one
+  finding per file: the saving is the single resize's, counted once; the width is the widest need of any layer at any viewport
+  (fluid layers were sized from the reference viewport alone and came out undersized at larger phones). The page's background
+  totals are per file, and the summary says "N file(s) from M layer(s)".
+
+- A `<picture>` with art direction saves only where its proposal applies. The proposal changes the sources without a media condition,
+  but the saving summed the resize of every viewport's file, so a desktop source the change never touches (`<source media="(min-width:
+  800px)">`) counted toward a mobile-only change: svelte-dev's hero hint said 5414 B per view, the measured change was about 805 B
+  (the iphone-se viewport's 4828 B over six). A viewport served from a media source is outside the record's saving and sharpness;
+  a picture with no plain source keeps every viewport.
+
+- A video on another site is "third-party", not "self-hosted": the list's header counts the two kinds, and a third-party file gets a
+  file line (its host, and that its encoding is the host's) with only the markup's preload lever. The re-encode, codec, width, audio
+  and poster lines are not offered for a file the repo does not serve (svelte-dev 5: sveltejs.github.io's preview MP4).
+- A video preload's saving is the bytes on load averaged over the viewports measured, the basis of the video's own claim. It was the
+  largest viewport's bytes, so one video read as 4568 KB/view in the claim and 3452 KB in its loading finding (svelte-dev 5 addendum).
+
+- A font finding's bytes are what the page transferred (the wire size), not the decoded body the analysis read. An unused face is
+  reported only where it is unused at every viewport (a face used at one viewport is no longer "not used" in another's row), so the
+  font row and the preload row no longer contradict each other (svelte-dev 6, 9). Open: the after scan of svelte-dev still transfers
+  the dm-serif face, so that row's bytes are real transfer; why the browser fetches it after the preload is gone is not yet explained.
+
+- A compression finding on HTML or JSON says the response is probably dynamic (a rendered page or a server route): a static-file
+  setting does not reach it, so the fix is the response middleware or the host's setting, and the re-scan shows whether it applied
+  (nuxt-com 3). The per-view saving is per page view, not summed over viewports: the analyzer runs once per view. Open: a Vercel
+  deploy already compresses responses, so the saving may be counted twice there; the scan does not record the response's server
+  header, so this is not yet detected (nuxt-com 4).
+
+- The loaded-but-not-shown total of a CSS background file counts its bytes once per viewport (not once per layer that draws it), so the
+  hidden total is at most the page's image bytes again (val4, with the sprite fix above).
+
+- A lazy image that was not fetched on the load says so ("lazy: not fetched on this page load"); it is no longer recorded as untunable
+  (astro-docs 2). A quality saving needs a scored quality target: an image whose group has none keeps only its sizes saving, and its
+  note says so (react-dev 4).
+
+- A duplicate image (its file is another element's) takes the shared file's served pixels and the undersize check of its own need, so
+  an undersized avatar shared by two elements is flagged (astro-docs 3).
+
+- A minified bundle is not reported as unminified: the comment share counts block comments only. A `//` pattern read the rest of a
+  minified line as comment (react-dev 3: a 577 KB bundle read as 13% comment; its block comments are 0.005%).
+
+- A largest file below the display's need is a signal of its own (`belowNeed`), not the undersized flag, which keeps its meaning (the
+  browser picked a too-small candidate when a larger one exists). The hint says "the largest variant is N px; the display needs up to M
+  px at DPR D: add a larger variant (or raise the requested width)" in place of "width N px (device pixels needed)" (react-dev 2).
+  Open, react-dev 2: a hidden (clipped) copy of an avatar is not checked for the signal, because a hidden copy is not measured for size.
+- A resolved sizes slot is printed with its device pixels beside the layout's wanted device pixels: "slot at <viewport>: 49 CSS px x DPR 2
+  = 98 device px (wanted 98 device px)" (astro-docs 4). The sizes line stays the same.
+- Open, astro-docs 5: the Discord resize estimate is 36% high (predicted 1983 B per view, measured 1267.7 B). The cause is not yet found.
+
+- Review fix: a resize saving is no longer withdrawn when the reference copy is a skipped duplicate (react-dev 20629188550f: 17 KB per
+  view booked as quality and then removed). The record's reference is a measured copy; "resize only" is decided over every copy; a srcset
+  member past the group's samples takes the group target, so its saving keeps a quality target; a withdrawn saving updates the vendor
+  line and the format.
+
+- Review fix: a CSS background that draws more than one file (a media swap, an image-set by DPR) books each file's saving for the views
+  that show that file, not the widest file's saving for every view. Element groups merge only when they draw the same set of files, so one
+  file's saving never reaches another element's viewports. The record names the reference copy's file in its source and width.
+
+- Review fix: the page headline and the per-viewport rows are read from the image records, so they print the same bytes as the hints
+  (scope and quality withdrawal applied). Exact is a record's sizes share, the estimate the rest of its saving. Detail rows per copy
+  keep their own measurements, and the --aggressive estimate and the sizes-group report still sum per copy (see the open notes).
+
+- Review fix: a media condition that holds at every scanned viewport (all, screen, (min-width: 0px), or sources that together cover
+  each width) is not art direction. An img with no srcset whose src is not a media source's file is in scope.
+
+- Review fix: an unused font has its own id (`-unused`), so "not used" survives across views only where the face is unused at every
+  view. A cached copy (nothing transferred on the load) makes no unused or duplicate claim.
+
+
+- Review fix: a compression fix is chosen by path. A file with a static extension gets the static-file setting; an extensionless or
+  route-like HTML or JSON response, or a `_`-prefixed JSON payload, gets both lines: the static setting if it is a file, the
+  response middleware or host setting if it is a server response.
+
+- Review fix: a srcset duplicate follows its representative (below-need, not undersized, when it serves the largest candidate); the
+  below-need line names the resize target on a plain image; a limited srcset with a below-need signal prints one line for that fact;
+  an image with only the below-need signal has a hint.
+
+- Video on another site follows the third-party rules for images: by default it is measured and hinted; under
+  --block-third-party its host is blocked unless --allow-host names it. A blocked video is not encoded, takes no budget slot and
+  adds nothing to the totals (its line says so). A third-party video is labelled "hosted on <host>" and its encode is worded
+  "re-encode and re-upload it, or ask the host". The totals read the same encode figures the lines print (review 6, revised).
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

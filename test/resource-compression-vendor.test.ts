@@ -68,3 +68,29 @@ describe("third-party compression findings", () => {
     expect(own?.details?.thirdParty).toBeUndefined();
   });
 });
+
+describe("first-party compression by path: static file or server response (val4 review 7, nuxt-com 3, 4)", () => {
+  it("a route with an HTML or JSON response (no file extension) gets both lines: the static setting if it is a file, the middleware if it is a response", async () => {
+    const findings = await phase([text("https://www.site.test/blog", "text/html", 60), text("https://www.site.test/own.css", "text/css", 40)]);
+    const html = findings.find((f) => f.details?.contentType === "text/html");
+    expect(html?.fix.join("\n")).toMatch(/if this is a static file: enable brotli/);
+    expect(html?.fix.join("\n")).toMatch(/if this is a server response \(a rendered page or a route\): enable compression/);
+    const css = findings.find((f) => f.details?.contentType === "text/css");
+    expect(css?.fix[0]).toMatch(/gzip_types text\/css/);
+    expect(css?.fix.join("\n")).not.toMatch(/server response/);
+  });
+
+  it("a framework payload (/_payload.json) is ambiguous by name: both lines, not the static setting alone", async () => {
+    const findings = await phase([text("https://www.site.test/_payload.json", "application/json", 60)]);
+    const json = findings.find((f) => f.details?.contentType === "application/json");
+    expect(json?.fix.join("\n")).toMatch(/if this is a static file: enable brotli/);
+    expect(json?.fix.join("\n")).toMatch(/if this is a server response/);
+  });
+
+  it("a URL with a static file extension (.html, .json, .webmanifest) gets the static-file setting only", async () => {
+    const findings = await phase([text("https://www.site.test/about.html", "text/html", 60), text("https://www.site.test/site.webmanifest", "application/manifest+json", 60)]);
+    const html = findings.find((f) => f.details?.contentType === "text/html");
+    expect(html?.fix.join("\n")).toMatch(/gzip_types text\/html/);
+    expect(html?.fix.join("\n")).not.toMatch(/server response/);
+  });
+});

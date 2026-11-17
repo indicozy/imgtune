@@ -15,11 +15,12 @@ import { srcsetWidthLabel, srcsetWidthsOf } from "./candidates.js";
 import { MAX_MAX_QUALITIES, MIN_MAX_QUALITIES, planQualityCap, qualitiesLine, type QualityCapPlan } from "./qualities-cap.js";
 import type { CandidateResult, MediaCodec } from "./media-encode.js";
 import { reasonText, type WidthPlan } from "./media-model.js";
-import { NEVER_SHOWN } from "./media-phase.js";
+import { NEVER_SHOWN, THIRD_PARTY_BLOCKED } from "./media-phase.js";
 import type { AnimatedFix, VideoRecord } from "./video-analysis.js";
 import { resourceLinesOf } from "./resources/report.js";
 import { VECTOR_BAR, VECTOR_LOOKS_MIN_BYTES, type VectorFix } from "./vector-art.js";
 import { perViewBytesOf } from "./vector-phase.js";
+import { isFirstParty } from "./third-party.js";
 
 export const DEFAULT_HINT_LIMIT = 10;
 
@@ -96,6 +97,10 @@ export interface Hint {
   measured?: SizePoint[];
   selector: string;
   sizes: { current?: string; proposed?: string; basis?: string };
+  /** The resolved sizes slot at the reference viewport (see sizesSlotOf): CSS px, DPR, and the device px it gives. */
+  sizesSlot?: { viewport: string; cssPx: number; dpr: number; devicePx: number; wantedPx?: number };
+  /** The largest file is below the need at some viewport: the largest file, and the most device px the display needs. */
+  belowNeed?: { largestPx: number; wantedPx: number; dpr: number; viewport: string };
   width?: number;
   quality?: {
     current: number;
@@ -296,6 +301,10 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     });
     if (measured.length > 0) hint.measured = measured;
     if (record.fix.width !== undefined) hint.width = record.fix.width;
+    const slot = sizesSlotOf(record);
+    if (slot !== undefined) hint.sizesSlot = slot;
+    const below = belowNeedOfRecord(record);
+    if (below !== undefined) hint.belowNeed = below;
     if (record.fix.srcset !== undefined) hint.srcset = { ...record.fix.srcset };
     if (record.fix.vendor !== undefined) hint.vendor = { ...record.fix.vendor };
     if ((record.locator.loader ?? "").startsWith("next")) hint.framework = "next";
@@ -644,12 +653,23 @@ export function renderHint(hint: Hint, rank: number): string[] {
         `Ask the vendor, or use its resize parameters. The saving below is counted in the totals.`,
     );
   }
-  if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) lines.push(`   width ${hint.width}px (device pixels needed)`);
+  if (hint.belowNeed !== undefined) {
+    const b = hint.belowNeed;
+    // A plain or Next image keeps the resize target next to the larger-variant advice (review 8).
+    const target = hint.width !== undefined ? ` (resize target ${hint.width} px)` : "";
+    lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant (or raise the requested width)${target}`);
+  } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
+    lines.push(`   width ${hint.width}px (device pixels needed)`);
+  }
   if (hint.vendor !== undefined) {
     // No srcset or sizes line: the host's variants are the fix (see above).
-  } else if (hint.srcset !== undefined) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
+  } else if (hint.srcset !== undefined) {
+    // A limited srcset says the same as the below-need line (the largest variant is below the need): one line for that fact.
+    if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
+  }
   else if (hint.width === undefined && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
     lines.push(`   sizes ${safeText(hint.sizes.current ?? "none")} -> ${safeText(hint.sizes.proposed ?? "-")} (${hint.sizes.basis ?? "-"})`);
+    if (hint.sizesSlot !== undefined) lines.push(sizesSlotLine(hint.sizesSlot));
   }
   if (hint.sizesAuto !== undefined) lines.push(`   alternative: sizes="${safeText(hint.sizesAuto)}" (Chrome, Edge, Firefox 150+; Safari falls back to ${safeText(hint.sizes.proposed ?? "-")})`);
   if (hint.via === "prod-sourcemap") {
@@ -1083,6 +1103,38 @@ export function animatedTargetsOf(animated: AnimatedFix): AnimatedTargets {
   return { avif, webp, av1, h264, video, main: video ? av1 : (avif ?? webp) };
 }
 
+/**
+ * The resolved sizes slot in device pixels, at the reference viewport: the widest measured need's viewport that has a resolved
+ * slot. The CSS px the slot resolves to times the DPR is the device px, the same unit as neededPx and wantedPx (val4 astro-docs 4).
+ */
+export function sizesSlotOf(record: ImageRecord): Hint["sizesSlot"] | undefined {
+  const withSlot = record.perViewport.filter((p) => p.sizesResolvedPx !== undefined && p.sizesResolvedPx > 0);
+  if (withSlot.length === 0) return undefined;
+  const pick = withSlot.reduce((best, p) => ((p.wantedPx ?? p.neededPx) > (best.wantedPx ?? best.neededPx) ? p : best));
+  const cssPx = pick.sizesResolvedPx as number;
+  return {
+    viewport: pick.viewport,
+    cssPx,
+    dpr: pick.dpr,
+    devicePx: Math.round(cssPx * pick.dpr),
+    ...(pick.wantedPx !== undefined ? { wantedPx: pick.wantedPx } : {}),
+  };
+}
+
+/** The sizes slot line: the CSS px the slot resolves to, and the device px that gives, against the layout's wanted px. */
+export function sizesSlotLine(slot: NonNullable<Hint["sizesSlot"]>): string {
+  const wanted = slot.wantedPx !== undefined ? ` (wanted ${slot.wantedPx} device px)` : "";
+  return `   slot at ${safeText(slot.viewport)}: ${slot.cssPx} CSS px x DPR ${slot.dpr} = ${slot.devicePx} device px${wanted}`;
+}
+
+/** The below-need signal of a record at its worst viewport: the largest file, and the widest uncapped need with its DPR. */
+export function belowNeedOfRecord(record: ImageRecord): Hint["belowNeed"] | undefined {
+  const rows = record.perViewport.filter((p) => p.belowNeed !== undefined);
+  if (rows.length === 0) return undefined;
+  const worst = rows.reduce((best, p) => (p.belowNeed!.wantedPx > best.belowNeed!.wantedPx ? p : best));
+  return { largestPx: worst.belowNeed!.largestPx, wantedPx: worst.belowNeed!.wantedPx, dpr: worst.dpr, viewport: worst.viewport };
+}
+
 /** The bytes per view an animated image saves: its bytes per view less the main target's encode, floored at 0 (est.). */
 export function animatedSavingOf(animated: AnimatedFix): number {
   const main = animatedTargetsOf(animated).main;
@@ -1210,6 +1262,8 @@ export function videoWhere(video: VideoRecord): string {
  * the same fraction of the bytes the page loads per view.
  */
 export function videoSavingOf(video: VideoRecord): { view: number; play: number } {
+  // A blocked host's video is not encoded: it has no saving, and its line says so (the totals and the lines agree).
+  if (video.notEncoded === THIRD_PARTY_BLOCKED) return { view: 0, play: 0 };
   if (video.steps === undefined || video.estimate === undefined) return { view: 0, play: 0 };
   const { audio, resolution, codec, quality } = video.steps;
   const play = audio + resolution + codec + quality;
@@ -1401,6 +1455,33 @@ function targetLines(video: VideoRecord, plan: WidthPlan): string[] {
  * levers; the target sources (or the widths table in audit); the evidence; and the saving. Without steps, the target and its
  * bytes only. Without an encode, the reason.
  */
+/**
+ * The host a video is hosted on, when its file is on another site than its page; undefined for the page's own site. A relative
+ * source is the page's own file.
+ */
+export function hostedOnOf(video: VideoRecord): string | undefined {
+  let absolute: string;
+  try {
+    absolute = new URL(video.src, video.page).href;
+  } catch {
+    return undefined;
+  }
+  if (isFirstParty(video.page, absolute)) return undefined;
+  return new URL(absolute).host;
+}
+
+/** The loading lever's line: the preload's bytes per view and the action (the markup's own attribute). */
+function loadingLineOf(video: VideoRecord): string {
+  const loading = video.levers.loading as NonNullable<VideoRecord["levers"]["loading"]>;
+  const attr = video.attributes.preload === "" ? "no preload attribute" : `preload=${JSON.stringify(safeText(video.attributes.preload))}`;
+  const action = video.attributes.autoplay
+    ? "autoplay fetches the file on load: lazy-load the video until it is in view"
+    : loading.belowFold
+      ? 'below the fold: set preload="none"'
+      : 'set preload="metadata"';
+  return `   loading: ${attr} loads ${kb(loading.perViewBytes)}/view before play: ${action}`;
+}
+
 export function videoLines(video: VideoRecord, rank = 1): string[] {
   const lines = [`${rank}. ${safeText(video.id)}  ${JSON.stringify(safeText(videoWhere(video)))}  ${safeText(video.page)}`];
   lines.push(`   bytes: ${kb(video.bytes.perView)}/view (${viewBasisOf(video)}), ${kb(video.bytes.perPlay)}/play`);
@@ -1410,23 +1491,22 @@ export function videoLines(video: VideoRecord, rank = 1): string[] {
     lines.push(`   not encoded: ${reasonText(NEVER_SHOWN)}`);
     return lines;
   }
+  // A file on another site is labelled by its host, not as the site's own. Its encode is the same measurement; the hint is worded for a
+  // file this site does not serve itself (svelte-dev 5: a sveltejs.github.io file was called self-hosted).
+  const host = hostedOnOf(video);
+  if (host !== undefined) lines.push(`   hosted on ${safeText(host)}`);
   const est = video.estimate;
   if (est !== undefined && video.steps !== undefined) {
     const s = video.steps;
     lines.push(`   audio: drop the track (muted video): saves ${kb(s.audio)}/play est.`);
     lines.push(`   resolution: serve ${est.width}px: saves ${kb(s.resolution)}/play est.`);
-    lines.push(`   re-encode (${codecName(est.codec)} CRF ${est.quality}): saves ${kb(s.codec)}/play est.`);
+    lines.push(
+      host !== undefined
+        ? `   re-encode and re-upload it, or ask the host (${codecName(est.codec)} CRF ${est.quality}): saves ${kb(s.codec)}/play est.`
+        : `   re-encode (${codecName(est.codec)} CRF ${est.quality}): saves ${kb(s.codec)}/play est.`,
+    );
   }
-  if (video.levers.loading !== undefined) {
-    const loading = video.levers.loading;
-    const attr = video.attributes.preload === "" ? "no preload attribute" : `preload=${JSON.stringify(safeText(video.attributes.preload))}`;
-    const action = video.attributes.autoplay
-      ? "autoplay fetches the file on load: lazy-load the video until it is in view"
-      : loading.belowFold
-        ? 'below the fold: set preload="none"'
-        : 'set preload="metadata"';
-    lines.push(`   loading: ${attr} loads ${kb(loading.perViewBytes)}/view before play: ${action}`);
-  }
+  if (video.levers.loading !== undefined) lines.push(loadingLineOf(video));
   if (video.levers.codec !== undefined) lines.push("   codec: no AV1 source: serve AV1 first, H.264 fallback");
   if (video.levers.posterMissing === true) lines.push('   poster: none: add poster="<first frame>" (audited as an image)');
   for (const note of video.levers.info) lines.push(`   info: ${safeText(note)}`);
@@ -1455,7 +1535,7 @@ export function videoLines(video: VideoRecord, rank = 1): string[] {
 export function renderVideoHints(videos: VideoRecord[]): string {
   if (videos.length === 0) return "";
   const body = videos.flatMap((video, i) => videoLines(video, i + 1));
-  return `${videos.length} video(s) on the page(s), self-hosted files:\n${body.join("\n")}\n`;
+  return `${videos.length} video(s) on the page(s):\n${body.join("\n")}\n`;
 }
 
 /**

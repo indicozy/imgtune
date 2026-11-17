@@ -42,6 +42,7 @@ import {
   backgroundPage,
   backgroundTotals,
   buildBackgroundRecords,
+  layerCountOf,
   type BackgroundPage,
   type BackgroundTotals,
   displayedCssWidth,
@@ -260,7 +261,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, type PictureSource } from "./candidates.js";
+import { UNDERSIZED_RATIO, belowNeedOf, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, type PictureSource } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -411,6 +412,26 @@ export function viewportTotals(images: ImageFinding[], imageBytes: number): View
     if (img.exact + img.est > 0) totals.fixableBytes += img.bytes;
     if (img.approx === true && img.est > 0) totals.estApprox = true;
   }
+  return totals;
+}
+
+/**
+ * A viewport's per-view totals read from the image records, so the headline and the hints print the same bytes (val4 review 3).
+ * A record's saving is already its mean over the viewports, so every viewport row carries the same saving; the image bytes are
+ * the viewport's own. Exact is a record's sizes saving, the estimate is the rest of its saving, growth its added bytes. The
+ * aggressive estimate (--aggressive only) stays the per-copy sum.
+ */
+export function recordViewTotals(records: ImageRecord[], viewport: string, imageBytes: number, approx: boolean, estAggressive: number): ViewportTotals {
+  const totals: ViewportTotals = { imageBytes, exact: 0, est: 0, estAggressive, growth: 0, fixableBytes: 0 };
+  for (const r of records) {
+    const sizes = r.fix.bytes.sizes ?? 0;
+    const saved = r.fix.bytes.saved;
+    totals.exact += sizes;
+    totals.est += Math.max(0, saved - sizes);
+    totals.growth += r.fix.bytes.addedForSharpness;
+    if (saved > 0) totals.fixableBytes += r.perViewport.find((p) => p.viewport === viewport)?.servedBytes ?? 0;
+  }
+  if (approx) totals.estApprox = true;
   return totals;
 }
 
@@ -2901,6 +2922,8 @@ export interface Instance {
    * baseline); for a srcset it is the layout need before the cap at the largest candidate. Absent for a skipped or hidden element.
    */
   wanted?: number;
+  /** The largest file the page offers is below the uncapped need (see belowNeedOf in candidates.ts). Absent when it covers the need. */
+  belowNeed?: { largestPx: number; wantedPx: number };
   /** The source's width, when it is known: an Astro href's origWidth, the file itself when it is an original, or a fetched original. */
   sourcePx?: number;
   /**
@@ -3331,6 +3354,8 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     const right = rightCandidate(candidates, need);
     instance.kind = "srcset";
     instance.needed = need;
+    const belowNeed = belowNeedOf(largest, Math.ceil(img.renderedWidth * dpr));
+    if (belowNeed !== undefined) instance.belowNeed = belowNeed;
     let rightBuffer: Buffer | undefined;
     if (right.url === img.currentSrc) {
       rightBuffer = response.buffer;
@@ -3367,6 +3392,9 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   instance.kind = "plain";
   instance.wanted = needed;
   instance.undersized = served.width < UNDERSIZED_RATIO * needed;
+  // A plain file is its own largest candidate: below the need, a larger variant is the only fix (the same signal as a srcset).
+  const plainBelow = belowNeedOf(served.width, needed);
+  if (plainBelow !== undefined) instance.belowNeed = plainBelow;
   const sourcePx = await plainSourceWidth(ctx, img, served.width);
   if (sourcePx !== undefined) instance.sourcePx = sourcePx;
   instance.needed = sourcePx !== undefined ? Math.min(needed, sourcePx) : needed;
@@ -3499,6 +3527,10 @@ async function estimateQualities(ctx: AnalysisContext, all: Instance[], refName:
     }
     const group2 = median(ratios2);
     const group4 = median(ratios4);
+    // The group's target: the highest target its samples found. A member past the samples takes it, so its saving has a target
+    // (val4 review 1): without it the group estimate's saving is booked as a quality saving with no quality to name.
+    const targets = samples.map((m) => outcomeOf.get(m)?.info?.target).filter((t): t is number => t !== undefined);
+    const groupTarget = targets.length > 0 ? Math.max(...targets) : undefined;
     for (const member of members) {
       if (member.qualityRatio || !referenceUrl(member.url, ctx.pageUrl)) continue;
       const mark = sweepMark(member);
@@ -3508,7 +3540,7 @@ async function estimateQualities(ctx: AnalysisContext, all: Instance[], refName:
       if (group2 !== undefined) {
         member.qualityRatio = ctx.aggressive && group4 !== undefined ? { [SCAN_DELTA]: group2, [SCAN_AGGRESSIVE_DELTA]: group4 } : { [SCAN_DELTA]: group2 };
       }
-      member.qualityInfo = { current: current.quality, qualityAssumed: current.assumed, sampled: false, ...mark };
+      member.qualityInfo = { current: current.quality, qualityAssumed: current.assumed, sampled: false, ...mark, ...(group2 !== undefined && groupTarget !== undefined ? { target: groupTarget } : {}) };
     }
   }
 }
@@ -3998,6 +4030,32 @@ function referenceViewportName(viewports: Viewport[]): string {
   return viewports.find((v) => v.name === "iphone-15")?.name ?? viewports.find((v) => v.mobile)?.name ?? viewports[0].name;
 }
 
+/**
+ * A duplicate (an element whose file another element on the page already has) adds no bytes, so it is not measured again. But its
+ * size check is the same file against its own need: it takes the served pixels of the file it shares, and is undersized by the same
+ * rule (val4 astro-docs 3: an 84 px avatar shared by two elements was never flagged).
+ */
+export function markDuplicateSizes(instances: Instance[]): void {
+  for (const dup of instances) {
+    if (dup.skipped !== "duplicate" || dup.duplicateOf === undefined) continue;
+    const rep = instances.find((i) => i.viewport.name === dup.viewport.name && i.element === dup.duplicateOf);
+    if (rep === undefined || rep.pixelWidth <= 0 || dup.needed <= 0) continue;
+    dup.pixelWidth = rep.pixelWidth;
+    if (rep.kind === "srcset") {
+      // The same rule as the representative (a srcset copy): undersized only when a larger candidate exists, else the below-need signal.
+      const largest = Math.max(0, ...parseSrcset(allSrcsetOf(dup.img), "http://imgtune.invalid/").map((c) => c.width));
+      if (largest > 0) {
+        const capped = Math.min(dup.needed, largest);
+        dup.undersized = isUndersized(rep.pixelWidth, capped, largest);
+        const below = belowNeedOf(largest, dup.needed);
+        if (below !== undefined) dup.belowNeed = below;
+        continue;
+      }
+    }
+    dup.undersized = rep.pixelWidth < UNDERSIZED_RATIO * dup.needed;
+  }
+}
+
 /** Turns the observations of one page into the report. Fetches and local encodes happen here. */
 export async function analysePage(
   ctx: AnalysisContext,
@@ -4039,6 +4097,7 @@ export async function analysePage(
       }
     }
   }
+  markDuplicateSizes(instances);
   const refWidth = new Map<number, number>();
   for (const inst of instances) {
     if (inst.viewport.name === refName && inst.renderedWidth >= 1) refWidth.set(inst.element, inst.renderedWidth);
@@ -4083,29 +4142,15 @@ export async function analysePage(
   }
   const bgSources = await resolveBackgroundSources(ctx, observations);
 
-  const perViewport: Record<string, ViewportReport> = {};
-  const totals: ViewportTotals[] = [];
-  for (const obs of observations) {
-    const own = instances.filter((i) => i.viewport.name === obs.viewport.name);
-    const imageBytes = [...obs.responses.values()].reduce((sum, r) => sum + r.bytes, 0);
-    const vt = viewportTotals(
-      own.map((i) => ({ bytes: i.bytes, exact: i.exact, est: i.est, estAggressive: i.estAggressive, growth: i.growth, approx: i.estimate === "approx" })),
-      imageBytes,
-    );
-    totals.push(vt);
-    perViewport[obs.viewport.name] = {
-      imageBytes,
-      exactSaved: vt.exact,
-      estSaved: vt.est,
-      estAggressiveSaved: ctx.aggressive ? vt.estAggressive : undefined,
-      sharpnessGrowth: vt.growth,
-      ...(obs.lcp !== undefined ? { lcp: obs.lcp.kind } : {}),
-      images: own.map(toReport),
-      ...(obs.backgrounds !== undefined
-        ? { backgrounds: backgroundTotals(bgInstances.filter((i) => i.viewport.name === obs.viewport.name)) }
-        : {}),
-    };
-  }
+  // Background layers become one record per served file (see buildBackgroundRecords); the per-viewport totals read those records.
+  const backgroundRecords = buildBackgroundRecords({
+    pageUrl: ctx.pageUrl,
+    harness: ctx.harness,
+    viewports: observations.map((o) => o.viewport),
+    instances: bgInstances,
+    refName,
+    sources: bgSources,
+  });
 
   const elements = new Set(instances.map((i) => i.element));
   count("images", elements.size);
@@ -4122,8 +4167,6 @@ export async function analysePage(
     if (mine.some((i) => i.kind !== "skipped" && i.kind !== "hidden" && i.qualityRatio === undefined)) naElements.add(e);
   }
 
-  const numbers = measure("aggregate", () => pageNumbers(totals));
-  const { aggressiveExactEstPct, ...withoutAggressive } = numbers;
   const images = buildImageRecords({
     pageUrl: ctx.pageUrl,
     harness: ctx.harness,
@@ -4139,14 +4182,31 @@ export async function analysePage(
   await measure("sizes outcome", () =>
     applySizesOutcome(images, widths, observations.length, async (url) => (await ctx.fetcher.get(url, { allowPrivate: ctx.allowPrivate }))?.length),
   );
-  const backgroundRecords = buildBackgroundRecords({
-    pageUrl: ctx.pageUrl,
-    harness: ctx.harness,
-    viewports: observations.map((o) => o.viewport),
-    instances: bgInstances,
-    refName,
-    sources: bgSources,
-  });
+  // The per-view figures are read from the records (the bytes the hints print): see recordViewTotals. The detail rows of each
+  // viewport (images) keep the per-copy measurements.
+  const perViewport: Record<string, ViewportReport> = {};
+  const totals: ViewportTotals[] = [];
+  for (const obs of observations) {
+    const own = instances.filter((i) => i.viewport.name === obs.viewport.name);
+    const imageBytes = [...obs.responses.values()].reduce((sum, r) => sum + r.bytes, 0);
+    const approx = own.some((i) => i.estimate === "approx" && i.est > 0);
+    const vt = recordViewTotals(images, obs.viewport.name, imageBytes, approx, own.reduce((sum, i) => sum + i.estAggressive, 0));
+    totals.push(vt);
+    perViewport[obs.viewport.name] = {
+      imageBytes,
+      exactSaved: vt.exact,
+      estSaved: vt.est,
+      estAggressiveSaved: ctx.aggressive ? vt.estAggressive : undefined,
+      sharpnessGrowth: vt.growth,
+      ...(obs.lcp !== undefined ? { lcp: obs.lcp.kind } : {}),
+      images: own.map(toReport),
+      ...(obs.backgrounds !== undefined
+        ? { backgrounds: backgroundTotals(backgroundRecords, obs.viewport.name, observations.length) }
+        : {}),
+    };
+  }
+  const numbers = measure("aggregate", () => pageNumbers(totals));
+  const { aggressiveExactEstPct, ...withoutAggressive } = numbers;
   // The page's loaded-but-not-shown numbers are counted over the same records the report lists (images and background layers).
   const hiddenTotals = hiddenTotalsOf([...images, ...backgroundRecords], observations.length);
   const videoSources = await resolveVideoSources(ctx, input);
@@ -4198,7 +4258,7 @@ export async function analysePage(
     notLoaded: images.filter((r) => r.lazy === true && !r.perViewport.some((p) => p.loaded)).length,
     ...(hiddenTotals !== undefined ? { hidden: hiddenTotals } : {}),
     ...(revealCappedOf(input) > 0 ? { revealCapped: revealCappedOf(input) } : {}),
-    ...(bgInstances.length > 0 ? { backgrounds: backgroundPage(bgInstances, observations.length, backgroundRecords) } : {}),
+    ...(bgInstances.length > 0 ? { backgrounds: backgroundPage(backgroundRecords, observations.length, layerCountOf(bgInstances)) } : {}),
     ...(ctx.harness === true ? { harness: true as const } : {}),
     imageUrlSetHash: imageUrlSetHashOf(observations),
   };
@@ -5434,7 +5494,7 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
   const bg = result.backgrounds;
   if (bg) {
     lines.push(
-      `  CSS backgrounds (not in the lines above): ${bg.layers} layer(s), ${kb(bg.servedBytes)}/view served, ${kb(bg.estSaved)}/view est. saving, ${bg.undersized} undersized`,
+      `  CSS backgrounds (not in the lines above): ${bg.files} file(s) from ${bg.layers} layer(s), ${kb(bg.servedBytes)}/view served, ${kb(bg.estSaved)}/view est. saving, ${bg.undersized} undersized`,
     );
   }
   // The Loaded but not shown group: the images the browser downloaded that no viewport shows in full, by bytes per view.

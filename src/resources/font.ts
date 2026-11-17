@@ -290,13 +290,23 @@ export function isAstroFontApi(url: string): boolean {
   }
 }
 
+/**
+ * The bytes this page load transferred for a font: its wire size. Undefined when the load transferred none (a cached copy, a zero
+ * Content-Length): no bytes are claimed for it (val4 review 5). Without a transfer size, the declared length is the figure.
+ */
+function transferredOf(r: ResourceRecord): number | undefined {
+  if (r.transferBytes !== undefined) return r.transferBytes > 0 ? r.transferBytes : undefined;
+  return r.bytes > 0 ? r.bytes : undefined;
+}
+
 function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
   const out: ResourceFinding[] = [];
   for (const item of items) {
     const { record: r, info, format, label } = item;
     const name = fileName(r.url);
     const displayFamily = printable(item.face?.family ?? info.families[0] ?? name, 60);
-    const bytes = r.bytes;
+    // The bytes are what the page transferred (the wire size), not the decoded body the analysis read (val4 svelte-dev 6, 9).
+    const bytes = transferredOf(r) ?? r.bytes;
     const id = `font:${hashOf(r.url)}`;
     const common = {
       kind: "font" as const,
@@ -322,11 +332,16 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
 
     const reason = item.unused;
     if (reason) {
+      // A cached copy transferred nothing on this load: there is no unused-bytes claim for it.
+      if (transferredOf(r) === undefined) continue;
       out.push({
         ...common,
-        id,
+        // Its own id: "not used" is kept only where it is unused at every view (the phase keeps "all" findings found in every view).
+        id: `${id}-unused`,
         savedBytes: bytes,
         estimate: false,
+        // Unused at every viewport that loads the face, or not a finding: a face used at another viewport is not "not used".
+        details: { ...common.details, perViewport: "all" },
         title: `font ${name}: ${label}, ${kb(bytes)}, not used (${reason})`,
         fix: [
           `Remove the @font-face and any <link rel="preload"> for ${displayFamily} (${name}), or stop requesting this weight and style.`,
@@ -403,10 +418,10 @@ function duplicateFinding(r: ResourceRecord, first: ResourceRecord): ResourceFin
     id: `font:${hashOf(r.url)}-dup`,
     kind: "font",
     url: r.url,
-    bytes: r.bytes,
-    savedBytes: r.bytes,
+    bytes: transferredOf(r) ?? 0,
+    savedBytes: transferredOf(r) ?? 0,
     estimate: false,
-    title: `font ${name}: same bytes as ${fileName(first.url)}, downloaded again (${kb(r.bytes)})`,
+    title: `font ${name}: same bytes as ${fileName(first.url)}, downloaded again (${kb(transferredOf(r) ?? 0)})`,
     fix: [
       `Load ${fileName(first.url)} from one URL only: keep one @font-face src for it and drop the other copy and any preload that fetches it.`,
     ],
@@ -481,7 +496,8 @@ export const analyzer: ResourceAnalyzer = {
           const digest = createHash("sha1").update(r.body ?? "").digest("hex");
           const first = firstByDigest.get(digest);
           if (first) {
-            duplicates.push(duplicateFinding(r, first));
+            // A cached copy transferred nothing: no duplicate-download claim for it.
+            if (transferredOf(r) !== undefined) duplicates.push(duplicateFinding(r, first));
             continue;
           }
           firstByDigest.set(digest, r);

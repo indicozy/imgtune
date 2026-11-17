@@ -8,17 +8,18 @@
 export const MINIFY_MIN_BYTES = 5 * 1024;
 /** A file is reported only when minifying saves at least this share of its bytes. */
 export const MINIFY_MIN_SAVING = 0.2;
-/** Thresholds of looksUnminified: a file under AVG_LINE characters per line, over WHITESPACE of whitespace, or over COMMENT
- * of comments, is unminified. These are a pre-filter, not a verdict: the measured saving decides the finding. */
+/** Thresholds of looksUnminified: a file under AVG_LINE characters per line, over WHITESPACE of whitespace, or over COMMENT of
+ * block comments, is unminified. These are a pre-filter, not a verdict: the measured saving decides the finding. */
 export const UNMINIFIED = { averageLine: 100, whitespace: 0.2, comments: 0.02 } as const;
 
-const COMMENT = /\/\*[\s\S]*?\*\/|(?<![:"'\\\w])\/\/[^\n]*/g;
+/** Block comments only. A `//` line comment is not matched: on a minified bundle it runs to the end of the (very long) line, so its
+ * share reads the whole rest of the code as comment (val4 react-dev 3: a 577 KB bundle read as 13% comment, 0.005% block). */
+const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
 
 /**
- * Whether a file looks unminified: its average line is under UNMINIFIED.averageLine characters, or more than
- * UNMINIFIED.whitespace of it is whitespace, or more than UNMINIFIED.comments of it is comment text. A minified bundle is one
- * long line with little whitespace and no comments; a source file fails the first or second test. Comments are found with a
- * pattern, so a comment-like text in a string may count too; that only ever makes the pre-filter run the measurement.
+ * Whether a file looks unminified: its average line is under UNMINIFIED.averageLine characters, or more than UNMINIFIED.whitespace
+ * of it is whitespace, or more than UNMINIFIED.comments of it is block-comment text. A minified bundle is a few very long lines with
+ * little whitespace and no comments; a source file fails the first or second test.
  */
 export function looksUnminified(text: string): boolean {
   if (text.length === 0) return false;
@@ -28,7 +29,7 @@ export function looksUnminified(text: string): boolean {
   for (let i = 0; i < text.length; i++) if (/\s/.test(text[i])) whitespace++;
   if (whitespace / text.length > UNMINIFIED.whitespace) return true;
   let comments = 0;
-  for (const match of text.matchAll(COMMENT)) comments += match[0].length;
+  for (const match of text.matchAll(BLOCK_COMMENT)) comments += match[0].length;
   return comments / text.length > UNMINIFIED.comments;
 }
 

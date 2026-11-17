@@ -314,7 +314,7 @@ export function buildCheckReport(input: CheckReportInput): string {
     fixes.slice(0, REPORT_FIXES).forEach((fix, i) => out(...fixLines(fix, i + 1), ""));
   }
 
-  // 3b. Video: the self-hosted <video> files of the deep pages, per view and per play, largest saveable first.
+  // 3b. Video: the <video> files of the deep pages, per view and per play, largest saveable first.
   const videos = deepOk.flatMap((p) => (p.videos ?? []).map((video) => ({ page: p.url, video })));
   if (videos.length > 0) {
     out("## Video", "");

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evalSizesSlot, isDerivativeUrl, origWidthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "../src/candidates.js";
+import { belowNeedOf, evalSizesSlot, isDerivativeUrl, origWidthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "../src/candidates.js";
 import { isPlainNoSrcset } from "../src/images.js";
 import { parseSrcset } from "../src/srcset-parse.js";
 
@@ -133,5 +133,18 @@ describe("plainVariantNeed: the variant a plain image's need is served from", ()
     const candidates = widths.map((width) => ({ url: `v${width}.jpg`, width }));
     expect(rightCandidate(candidates, plainVariantNeed(64, 96)).width).toBe(70);
     expect(rightCandidate(candidates, plainVariantNeed(168, 96)).width).toBe(96);
+  });
+});
+
+describe("belowNeedOf: the largest file below the uncapped need (val4 react-dev 2)", () => {
+  it("is set when the largest file is under 90% of the need, and says both sizes", () => {
+    expect(belowNeedOf(56, 96)).toEqual({ largestPx: 56, wantedPx: 96 });
+    expect(belowNeedOf(56, 64)).toEqual({ largestPx: 56, wantedPx: 64 });
+  });
+
+  it("is absent when the largest file covers the need, and not a srcset's undersized pick", () => {
+    expect(belowNeedOf(96, 96)).toBeUndefined();
+    expect(belowNeedOf(90, 96)).toBeUndefined();
+    expect(belowNeedOf(0, 96)).toBeUndefined();
   });
 });

@@ -9,6 +9,7 @@
  * no entry passes through unchanged, as it is already a sentence (for example "ffmpeg not found").
  */
 const REASON_TEXT: Record<string, string> = {
+  "third-party blocked": "the host is blocked (--block-third-party): not fetched, not encoded; --allow-host names it to measure it",
   "time-limit": "time limit reached",
   "no-passing-quality": "no setting passed the quality bar",
   "too-large": "too large to score",
