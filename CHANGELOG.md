@@ -58,6 +58,12 @@
   +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
   transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
   strip share, so no new file is reported.
+- A theme logo is not "remove it". A colour-scheme copy whose display class is any `hidden` variant (`light:sl-hidden` on Starlight's
+  dark logo, `dark:tw-hidden`) is a pair, and so is a named `-visible` switch (react-dev's `uwu-visible` logo, shown only while
+  <html> carries the `uwu` mode class). Before, the scan ran in light mode and could not flip those classes, so the logo got the
+  "never shown on load: remove it" advice (starlight-rc5 5, react-dev-rc5 7). The pair check is unchanged for breakpoint twins
+  (`mobile-hidden`), which still get the responsive-twin advice.
+
 - A fix that makes an image wider adds bytes, and its prediction now says so. An undersized image (below 0.9 x its wanted width,
   the largest file the page offers included) or a plain image whose proposed variant is wider than its file is booked as sharpness
   growth, not as a saving. The growth of a file that was not measured wider is an estimate (marked "est."). Before, an undersized

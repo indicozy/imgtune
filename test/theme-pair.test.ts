@@ -57,3 +57,28 @@ describe("isThemePair (val3 bug 2, review 7)", () => {
     expect(isThemePair([])).toBe(false);
   });
 });
+
+// val4/rc5 (starlight-rc5 5, react-dev-rc5 7): a theme variant whose display part is any class with `hidden`, and a named visibility
+// switch whose state class is on <html> (the scan never sets it).
+describe("isThemePair (rc5: theme logos)", () => {
+  it("accepts a colour-scheme variant of any hidden class (light:sl-hidden, dark:tw-hidden, light:hidden)", () => {
+    expect(isThemePair(at("light:sl-hidden print:hidden"))).toBe(true);
+    expect(isThemePair(at("dark:tw-hidden w-4"))).toBe(true);
+    expect(isThemePair(at("light:hidden"))).toBe(true);
+    // A print or hover variant is not a colour-scheme pair.
+    expect(isThemePair(at("print:hidden w-4", WRAPPER))).toBe(false);
+  });
+
+  it("treats a named -visible switch on the element or a wrapper as a pair (react-dev uwu-visible)", () => {
+    expect(isThemePair(at("uwu-visible mb-10 lg:mb-8 h-24 lg:h-32"))).toBe(true);
+    expect(isThemePair(at("", ["flex items-center", "uwu-visible flex items-center justify-center h-full", "nav"]))).toBe(true);
+    // A breakpoint helper is not a switch: the advice still names the responsive twin.
+    expect(isThemePair(at("mobile-hidden", ["section"]))).toBe(false);
+  });
+
+  it("treats a scheme root on <html> as a root whatever its value: class or data-theme, light or dark", () => {
+    expect(isThemePair(at("hidden", [], "light"))).toBe(true);
+    expect(isThemePair(at("hidden", [], "data-theme"))).toBe(true);
+    expect(isThemePair(at("hidden", [], "light data-theme"))).toBe(true);
+  });
+});

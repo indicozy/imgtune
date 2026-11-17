@@ -6,7 +6,14 @@
 
 /** The display utilities a colour-scheme variant can switch: `dark:hidden`, `light:block` and the like (the own-class pattern). */
 const DISPLAY = "(hidden|block|flex|inline|inline-block|inline-flex|grid|contents|table|none)";
-const THEME_DISPLAY = new RegExp(`(^|:)(dark|light):${DISPLAY}$`);
+// A variant whose display part is a utility or any class with `hidden` in it (`light:sl-hidden` in Starlight, `dark:tw-hidden`).
+const THEME_DISPLAY = new RegExp(`(^|:)(dark|light):(${DISPLAY}|[\\w-]*hidden)$`);
+/**
+ * A named visibility switch: `uwu-visible` shows its copy only while <html> carries the `uwu` mode class (react-dev's logo; the
+ * mode is set by a script, and the scan never sets it). Only the `-visible` form: a `mobile-hidden` helper is a breakpoint twin,
+ * which the advice still names.
+ */
+const SWITCH_TOKEN = /^[a-z][\w]*-visible$/i;
 /** The display utilities a plain class can set on the element itself. */
 const DISPLAY_TOKEN = /^(hidden|block|flex|inline|inline-block|inline-flex|grid|contents|table)$/;
 /** A class or attribute that marks a colour-scheme root (`.dark`, `.light`, a data-theme marker). */
@@ -23,16 +30,18 @@ const tokensOf = (classes: string | undefined): string[] => (classes ?? "").spli
  * Whether a hidden element belongs to a colour-scheme pair. The layout is fixed by the observer (remote.ts, themeClassesOf):
  * `classes[0]` is the element, `classes[1..4]` its nearest ancestors, `classes[5]` <html> and `classes[6]` <body>.
  *
- * A pair when: the element's own classes carry a colour-scheme display variant (`dark:hidden`, `hidden dark:block`; not a
- * `dark:opacity-80`); or a wrapper among its ancestors carries one (a switch on the wrapper); or <html> or <body> is a scheme root
+ * A pair when: the element's own classes carry a colour-scheme display variant (`dark:hidden`, `hidden dark:block`, `light:sl-hidden`;
+ * not a `dark:opacity-80`), or a named visibility switch (`uwu-visible`); or a wrapper among its ancestors carries one (a switch on the
+ * wrapper); or <html> or <body> is a scheme root
  * (`dark`, `light`, a data-theme marker) and the element's own classes set a display utility. A nested `section.dark` is no root.
  */
 export function isThemePair(classes: readonly string[] | undefined): boolean {
   if (classes === undefined || classes.length === 0) return false;
+  const switchToken = (t: string): boolean => THEME_DISPLAY.test(t) || SWITCH_TOKEN.test(t);
   const own = tokensOf(classes[0]);
-  if (own.some((t) => THEME_DISPLAY.test(t))) return true;
+  if (own.some(switchToken)) return true;
   const wrappers = classes.slice(1, THEME_ANCESTOR_DEPTH + 1);
-  if (wrappers.some((c) => tokensOf(c).some((t) => THEME_DISPLAY.test(t)))) return true;
+  if (wrappers.some((c) => tokensOf(c).some(switchToken))) return true;
   const roots = classes.slice(THEME_ANCESTOR_DEPTH + 1);
   const root = roots.some((c) => tokensOf(c).some((t) => SCHEME_ROOT_TOKEN.test(t) || t === DATA_THEME_MARKER));
   return root && own.some((t) => DISPLAY_TOKEN.test(t));
