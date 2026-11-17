@@ -58,6 +58,14 @@
   +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
   transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
   strip share, so no new file is reported.
+- A clipped image inside the vertical lazy band is "render on demand", never "add loading=lazy". A carousel slide or marquee item
+  clipped sideways (mantine-docs, primevue, svelte-dev, react-dev carousels) gave the action "lazy" with the sideways text beside
+  it, so the agent got both. loading="lazy" loads an element within about 1250 px of the viewport at once, so it defers nothing
+  there. The scan now records whether a hidden element's box is inside that band at the snapshot (`inBand`, LAZY_BAND_PX); an
+  element clipped inside the band is "render on demand" (a new hidden action, counted as "render on demand N" in the summary line).
+  An element outside the band keeps "lazy". Before, an already-lazy clipped image inside the band got the "add lazy again" advice
+  (react-dev-rc5 2 and 4).
+
 - A theme logo is not "remove it". A colour-scheme copy whose display class is any `hidden` variant (`light:sl-hidden` on Starlight's
   dark logo, `dark:tw-hidden`) is a pair, and so is a named `-visible` switch (react-dev's `uwu-visible` logo, shown only while
   <html> carries the `uwu` mode class). Before, the scan ran in light mode and could not flip those classes, so the logo got the

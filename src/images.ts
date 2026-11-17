@@ -241,7 +241,7 @@ export function losslessServed(format: string | undefined, animated: boolean): b
 }
 
 /** The fix of a loaded-but-not-shown element, by case (see HiddenFix.action). */
-export type HiddenAction = "responsive" | "lazy" | "never-shown-on-load";
+export type HiddenAction = "responsive" | "lazy" | "render-on-demand" | "never-shown-on-load";
 
 /**
  * An element (an image, or a CSS background layer) the browser loaded that is not shown on load at some viewports. Its bytes
@@ -293,6 +293,8 @@ export interface HiddenEntry {
   lazy?: boolean;
   /** The reading was not re-read (see HiddenFix.unstable). */
   unstable?: boolean;
+  /** Inside the vertical lazy band at the snapshot: lazy loads it at once there (see HiddenFix.action "render-on-demand"). */
+  inBand?: boolean;
 }
 
 /** The hidden fix of an element from its entries (one per viewport it was measured at), or undefined when it is shown on load everywhere. */
@@ -307,9 +309,18 @@ export function hiddenFixCore(entries: HiddenEntry[], viewportCount: number): Hi
   const shownIn = entries.filter((e) => e.hidden === undefined).map((e) => e.viewport.name);
   const alreadyLazy = hidden.some((e) => e.lazy === true);
   const onlyClipped = reasons.every((r) => r === "clipped");
+  // A clipped element inside the vertical lazy band is loaded by loading="lazy" at once: lazy does not defer it there, so the fix is to
+  // render it on demand, never lazy (rc5: a carousel slide or marquee item, mantine-docs 2, primevue 1, svelte-dev 4, react-dev 10).
+  const inLazyBand = hidden.length > 0 && hidden.every((e) => e.inBand === true) && onlyClipped && !inPanel && !hover && !revealed;
   // A responsive twin: shown on load somewhere, and hidden by a rule that is not a carousel's clipping.
   const action: HiddenAction =
-    shownIn.length > 0 && !onlyClipped ? "responsive" : reasons.includes("clipped") || inPanel || hover || revealed ? "lazy" : "never-shown-on-load";
+    shownIn.length > 0 && !onlyClipped
+      ? "responsive"
+      : inLazyBand
+        ? "render-on-demand"
+        : reasons.includes("clipped") || inPanel || hover || revealed
+          ? "lazy"
+          : "never-shown-on-load";
   return {
     reasons,
     inPanel,
@@ -341,6 +352,7 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
       revealed: m.img.revealed === true,
       lazy: m.img.lazy === true,
       unstable: m.img.unstable === "unknown",
+      inBand: m.img.inBand === true,
     })),
     viewportCount,
   );
@@ -353,7 +365,7 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
 export function hiddenTotalsOf(records: ImageRecord[], viewportCount: number): HiddenPage | undefined {
   const hidden = records.flatMap((r) => (r.hidden !== undefined ? [r] : []));
   if (hidden.length === 0) return undefined;
-  const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "never-shown-on-load": 0 };
+  const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 };
   for (const r of hidden) cases[r.hidden!.action]++;
   // A file several records share (background layers of one image, or a repeated element) is one file: its bytes count once,
   // at the largest of its records. A record with no URL is its own file.

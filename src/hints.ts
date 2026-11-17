@@ -402,7 +402,10 @@ export function vectorLines(vector: VectorHint): string[] {
 export function hiddenSummaryLine(hidden: HiddenPage | undefined): string | undefined {
   if (hidden === undefined || hidden.images === 0) return undefined;
   const { responsive, lazy, "never-shown-on-load": never } = hidden.cases;
-  return `loaded but not shown: ${hidden.images} image(s), ${kb(hidden.bytesPerView)}/view (responsive ${responsive}, lazy ${lazy}, never shown on load ${never}); not in the savings`;
+  // The render-on-demand count is named only when there is one, so a run without a clipped carousel reads as before.
+  const demand = hidden.cases["render-on-demand"] ?? 0;
+  const demandPart = demand > 0 ? `, render on demand ${demand}` : "";
+  return `loaded but not shown: ${hidden.images} image(s), ${kb(hidden.bytesPerView)}/view (responsive ${responsive}, lazy ${lazy}${demandPart}, never shown on load ${never}); not in the savings`;
 }
 
 /** The hints an argument set asks for: filtered, sorted by bytes saved (largest first), then offset and limited. */
@@ -548,6 +551,11 @@ export function hiddenLines(hidden: HiddenFix): string[] {
   if (hidden.action === "responsive") {
     lines.push(
       `   responsive twin, shown on load at ${names(hidden.shownIn)}: serve one file per viewport. Replace the two elements with <picture><source media="${twinMediaOf(hidden)}" srcset="<the file shown there>"><img …></picture>, or delete the hidden copy if the design does not need it.`,
+    );
+  } else if (hidden.action === "render-on-demand") {
+    // Clipped inside the vertical lazy band: loading="lazy" loads it at once, so the only fix is to render it on demand. No lazy line.
+    lines.push(
+      `   a carousel slide, marquee item or other clipped box (${names(hidden.viewports)}): inside the vertical lazy band, where loading="lazy" loads it at once. Render it on demand (the carousel's lazy option, or mount each slide when it scrolls into view). Do not add loading="lazy".`,
     );
   } else if (hidden.action === "lazy") {
     const what = hidden.hover === true ? "a hover swap" : hidden.revealed === true ? "shown on interaction" : hidden.inPanel ? "a tab panel, a hidden subtree or a closed details" : "a carousel slide or other clipped box";
@@ -1310,7 +1318,7 @@ export function videoTotalsLine(videos: VideoRecord[]): string | undefined {
 function hiddenVideoTotalOf(videos: VideoRecord[]): { count: number; bytes: number; cases: Record<HiddenAction, number> } | undefined {
   const hidden = videos.flatMap((v, index) => (v.hidden !== undefined ? [{ key: v.src || `#${index}`, fix: v.hidden }] : []));
   if (hidden.length === 0) return undefined;
-  const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "never-shown-on-load": 0 };
+  const cases: Record<HiddenAction, number> = { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 };
   const perFile = new Map<string, number>();
   for (const { key, fix } of hidden) {
     cases[fix.action]++;
@@ -1342,7 +1350,7 @@ export function hiddenVideoPagesLine(results: PageResult[]): string | undefined 
   const totals: { count: number; bytes: number; cases: Record<HiddenAction, number> } = {
     count: 0,
     bytes: 0,
-    cases: { responsive: 0, lazy: 0, "never-shown-on-load": 0 },
+    cases: { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 },
   };
   for (const page of results) {
     if (page.status !== "ok") continue;
@@ -1714,7 +1722,7 @@ export function commentHints(results: PageResult[], limit = COMMENT_HINTS, maxQu
 export function hiddenPagesLine(results: PageResult[]): string | undefined {
   const pages = results.filter((r) => r.status === "ok" && r.hidden !== undefined);
   if (pages.length === 0) return undefined;
-  const totals: HiddenPage = { images: 0, bytesPerView: 0, cases: { responsive: 0, lazy: 0, "never-shown-on-load": 0 } };
+  const totals: HiddenPage = { images: 0, bytesPerView: 0, cases: { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 } };
   for (const page of pages) {
     const hidden = page.hidden as HiddenPage;
     totals.images += hidden.images;

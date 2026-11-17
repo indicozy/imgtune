@@ -85,7 +85,7 @@ describe("hiddenTotalsOf", () => {
 
   it("counts the hidden records, so the cases add up to the count, and sums their bytes per view", () => {
     const totals = hiddenTotalsOf([recordOf(fixOf("lazy", 1000)), recordOf(fixOf("never-shown-on-load", 500)), { ...recordOf(fixOf("lazy", 0)), hidden: undefined } as ImageRecord], 2);
-    expect(totals).toEqual({ images: 2, bytesPerView: 1500, cases: { responsive: 0, lazy: 1, "never-shown-on-load": 1 } });
+    expect(totals).toEqual({ images: 2, bytesPerView: 1500, cases: { responsive: 0, lazy: 1, "render-on-demand": 0, "never-shown-on-load": 1 } });
     expect(hiddenTotalsOf([{ ...recordOf(fixOf("lazy", 1)), hidden: undefined } as ImageRecord], 2)).toBeUndefined();
   });
 
@@ -93,13 +93,13 @@ describe("hiddenTotalsOf", () => {
     const shared = (fix: HiddenFix): ImageRecord => ({ ...recordOf(fix), current: { src: "https://cdn.example/bg.png", srcsetCandidates: [] } } as unknown as ImageRecord);
     const layers = Array.from({ length: 8 }, () => shared(fixOf("lazy", 1000)));
     const totals = hiddenTotalsOf([...layers, recordOf(fixOf("lazy", 300))], 2);
-    expect(totals).toEqual({ images: 9, bytesPerView: 1300, cases: { responsive: 0, lazy: 9, "never-shown-on-load": 0 } });
+    expect(totals).toEqual({ images: 9, bytesPerView: 1300, cases: { responsive: 0, lazy: 9, "render-on-demand": 0, "never-shown-on-load": 0 } });
   });
 
   it("prints the summary line with the cases, and the PR-comment line over the pages", () => {
-    const hidden = { images: 3, bytesPerView: 2048, cases: { responsive: 1, lazy: 1, "never-shown-on-load": 1 } };
+    const hidden = { images: 3, bytesPerView: 2048, cases: { responsive: 1, lazy: 1, "render-on-demand": 0, "never-shown-on-load": 1 } };
     expect(hiddenSummaryLine(hidden)).toBe("loaded but not shown: 3 image(s), 2 KB/view (responsive 1, lazy 1, never shown on load 1); not in the savings");
-    const page = (images: number) => ({ url: "https://example.test/", status: "ok", hidden: { images, bytesPerView: 1024, cases: { responsive: images, lazy: 0, "never-shown-on-load": 0 } } }) as never;
+    const page = (images: number) => ({ url: "https://example.test/", status: "ok", hidden: { images, bytesPerView: 1024, cases: { responsive: images, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 } } }) as never;
     expect(hiddenPagesLine([page(2), page(1)])).toMatch(/^loaded but not shown: 3 image\(s\), 2 KB\/view \(responsive 3/);
     expect(hiddenPagesLine([{ url: "u", status: "ok" } as never])).toBeUndefined();
   });
@@ -339,7 +339,9 @@ describe("scan of loaded-but-not-shown images", () => {
     expect(twinDesk?.perViewport.find((p) => p.viewport === "mobile")?.hidden).toBe("display");
     expect(named(result.images, "twinMob")?.hidden?.viewports).toEqual(["desktop"]);
     expect(named(result.images, "slide2")?.hidden?.reasons).toEqual(["clipped"]);
-    expect(named(result.images, "slide2")?.hidden?.action).toBe("lazy");
+    // slide2 and slide3 sit clipped sideways inside the carousel, at the top of the page (inside the lazy band): render on demand.
+    expect(named(result.images, "slide2")?.hidden?.action).toBe("render-on-demand");
+    expect(named(result.images, "slide3")?.hidden?.action).toBe("render-on-demand");
     expect(named(result.images, "slide1")?.hidden).toBeUndefined();
     expect(named(result.images, "tabImg")?.hidden?.action).toBe("lazy");
     expect(named(result.images, "tabImg")?.hidden?.inPanel).toBe(true);
@@ -382,8 +384,9 @@ describe("scan of loaded-but-not-shown images", () => {
     const result = await scan();
     // Ten image elements and one hidden background layer (bgNone was never downloaded, so it is not counted).
     expect(result.hidden?.images).toBe(11);
-    const cases = result.hidden?.cases ?? { responsive: 0, lazy: 0, "never-shown-on-load": 0 };
-    expect(cases.responsive + cases.lazy + cases["never-shown-on-load"]).toBe(result.hidden?.images);
+    const cases = result.hidden?.cases ?? { responsive: 0, lazy: 0, "render-on-demand": 0, "never-shown-on-load": 0 };
+    expect(cases.responsive + cases.lazy + cases["render-on-demand"] + cases["never-shown-on-load"]).toBe(result.hidden?.images);
+    expect(cases["render-on-demand"]).toBe(2);
     expect(result.hidden?.bytesPerView).toBeGreaterThan(0);
     expect(named(result.images, "opaImg")?.fix.bytes.saved).toBe(0);
     expect(named(result.images, "opaImg")?.fix.quality).toBeUndefined();
@@ -463,3 +466,43 @@ describe("an animated hidden image keeps its notShown bytes in the JSON (val3 re
   });
 });
 
+
+// rc5 (mantine-docs 2, primevue 1, svelte-dev 4, react-dev 10): a carousel slide or marquee item clipped sideways inside the vertical
+// lazy band is loaded by lazy anyway, so its action is "render on demand" and its hint has no lazy line.
+describe("hiddenFixCore: a clipped element inside the vertical lazy band (rc5)", () => {
+  const entry = (name: string, width: number, inBand?: boolean) => ({
+    viewport: { name, width },
+    bytes: 5000,
+    hidden: "clipped" as const,
+    inPanel: false,
+    hover: false,
+    lazy: false,
+    ...(inBand === undefined ? {} : { inBand }),
+  });
+
+  it("is render-on-demand when every hidden viewport has the clipped element inside the band", () => {
+    const fix = hiddenFixCore([entry("phone", 390, true), entry("desk", 1280, true), { ...entry("tablet", 768, true), hidden: undefined }], 3);
+    expect(fix?.action).toBe("render-on-demand");
+    const lines = hiddenLines(fix!).join("\n");
+    expect(lines).toContain("inside the vertical lazy band, where loading=\"lazy\" loads it at once");
+    // No instruction to add lazy (the "Do not add" sentence is the only mention).
+    expect(lines).not.toMatch(/add loading="lazy" only if|add loading="lazy", or/);
+    expect(lines).toContain('Do not add loading="lazy".');
+  });
+
+  it("stays lazy when the clipped slide is outside the band (lazy defers it there)", () => {
+    expect(hiddenFixCore([entry("phone", 390, false), entry("desk", 1280, false)], 2)?.action).toBe("lazy");
+    expect(hiddenFixCore([entry("phone", 390), entry("desk", 1280)], 2)?.action).toBe("lazy");
+  });
+
+  it("stays lazy when one hidden viewport is not a sideways slide in the band", () => {
+    expect(hiddenFixCore([entry("phone", 390, true), entry("desk", 1280, false)], 2)?.action).toBe("lazy");
+  });
+
+  it("counts render on demand in the summary line only when there is one", () => {
+    const cases = { responsive: 0, lazy: 0, "render-on-demand": 2, "never-shown-on-load": 0 };
+    expect(hiddenSummaryLine({ images: 2, bytesPerView: 10240, cases })).toBe(
+      "loaded but not shown: 2 image(s), 10 KB/view (responsive 0, lazy 0, render on demand 2, never shown on load 0); not in the savings",
+    );
+  });
+});

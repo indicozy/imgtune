@@ -1244,6 +1244,8 @@ export interface ObservedImage {
   hover?: true;
   /** The element is shown after an interaction (a tooltip, menu, dialog, popover, or a closed-state wrapper a component opens). */
   revealed?: true;
+  /** The element's box is inside the vertical lazy band at the snapshot (see LAZY_BAND_PX): loading="lazy" loads it at once there. */
+  inBand?: true;
   /**
    * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
    * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
@@ -1552,6 +1554,12 @@ export function addMediaResponse(
  */
 export const REVEAL_CAP = 60;
 
+/**
+ * The vertical distance from the viewport within which Chrome loads a loading="lazy" image at once (its fast-connection threshold).
+ * An image inside this band is loaded even when it is clipped: lazy does not defer it (see HiddenAction "render-on-demand").
+ */
+export const LAZY_BAND_PX = 1250;
+
 /** The wait between the snapshot and the second read of a hidden candidate (see readView): it must span a toggle period. */
 export const REVEAL_STABLE_MS = 1000;
 
@@ -1569,7 +1577,7 @@ function revealCappedOf(observations: ViewportObservation[]): number {
  */
 export async function readView(page: Page, light = false, withVideos = false, quick = false): Promise<PageView> {
   const seen = await page.evaluate(
-    async ({ depth, maxOwners, maxBackgrounds, maxValue, light, withVideos, revealCap, revealWait, revealSettle, reveal }) => {
+    async ({ depth, maxOwners, maxBackgrounds, maxValue, light, withVideos, revealCap, revealWait, revealSettle, reveal, lazyBand }) => {
       const num = (value: string): number => {
         const n = parseFloat(value);
         return Number.isFinite(n) ? n : 0;
@@ -1752,7 +1760,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           return false;
         }
       });
-      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined => {
+      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean; inBand: boolean } | undefined => {
         let displayNone = false;
         let opacityZero = false;
         let inPanel = false;
@@ -1793,7 +1801,9 @@ export async function readView(page: Page, light = false, withVideos = false, qu
         // a component opens. Such an element is shown after the user acts, so it gets "load on demand", never "remove it" (radix-website 2).
         // A [data-state] wrapper counts only when its state is a closed one (an open accordion or tab keeps its content shown).
         const revealedByInteraction = img.closest('dialog, [role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state="closed"], [data-state="hidden"], [data-state="inactive"], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
-        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction };
+        // The box's vertical distance from the viewport: inside lazy's band, loading="lazy" loads the element at once (rc5).
+        const inBand = rect.bottom > -lazyBand && rect.top < window.innerHeight + lazyBand;
+        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction, inBand };
       };
       // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
       const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
@@ -1867,6 +1877,8 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           ...(hidden !== undefined
             ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}), ...(hidden.revealed ? { revealed: true as const } : {}) }
             : {}),
+          // Read at the snapshot (the position the page loads at), not after the scroll pass that centres each candidate.
+          ...(hidden?.inBand === true ? { inBand: true as const } : {}),
           ...(hidden !== undefined ? { themeClasses: themeClassesOf(img) } : {}),
           layout: light ? undefined : layoutOf(img),
           ...(listGroup !== undefined ? { listGroup } : {}),
@@ -2114,7 +2126,7 @@ export async function readView(page: Page, light = false, withVideos = false, qu
       }
       return { nextjs, images, backgrounds, videos, revealCapped };
     },
-    { depth: LAYOUT_DEPTH, maxOwners: MAX_OWNERS, maxBackgrounds: MAX_BACKGROUND_ELEMENTS, maxValue: MAX_BACKGROUND_VALUE, light, withVideos, revealCap: REVEAL_CAP, revealWait: REVEAL_STABLE_MS, revealSettle: REVEAL_SETTLE_MS, reveal: !quick },
+    { depth: LAYOUT_DEPTH, maxOwners: MAX_OWNERS, maxBackgrounds: MAX_BACKGROUND_ELEMENTS, maxValue: MAX_BACKGROUND_VALUE, light, withVideos, revealCap: REVEAL_CAP, revealWait: REVEAL_STABLE_MS, revealSettle: REVEAL_SETTLE_MS, reveal: !quick, lazyBand: LAZY_BAND_PX },
   );
   const html = seen.images.length === 0 ? await page.content() : "";
   return { seen, html };
