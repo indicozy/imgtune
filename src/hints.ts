@@ -124,6 +124,8 @@ export interface Hint {
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
   /** The largest device px any viewport needs, for a URL whose width parameter is the target (see makeFileLine). */
   urlWidthPx?: number;
+  /** A larger variant's bytes per view, an estimate, for a below-need image with no wider real file: shown, never counted. */
+  belowNeedAdds?: number;
   /** The source file's width, when known, with or without a srcset: the below-need line names the source as the limit from it. */
   sourcePx?: number;
   /** "approx": the sharpness bytes are an upscale estimate (the wider file was not measured). Printed as "est.". */
@@ -275,6 +277,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     };
     if (record.fix.sharpnessApprox === true) hint.sharpnessApprox = true;
     if (record.fix.sourcePx !== undefined) hint.sourcePx = record.fix.sourcePx;
+    if (record.fix.belowNeedAdds !== undefined) hint.belowNeedAdds = record.fix.belowNeedAdds;
     const lcpViewports = record.lcpViewports ?? [];
     if (lcpViewports.length > 0) {
       hint.lcp = true;
@@ -702,7 +705,9 @@ export function renderHint(hint: Hint, rank: number): string[] {
       // A plain or Next image keeps the resize target next to the larger-variant advice (review 8).
       const target = hint.width !== undefined ? ` (resize target ${hint.width} px)` : "";
       const cap = source !== undefined ? `, up to the source's ${source} px` : "";
-      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap} (or raise the requested width)${target}`);
+      // The larger variant's bytes are an estimate the page does not realise yet: shown, not counted in the saving or the sharpness.
+      const adds = hint.belowNeedAdds !== undefined && hint.belowNeedAdds > 0 ? `; a larger variant would add about ${saveKb(hint.belowNeedAdds)} (est., not counted)` : "";
+      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap} (or raise the requested width)${target}${adds}`);
     }
   } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
     lines.push(`   width ${hint.width}px (device pixels needed)`);

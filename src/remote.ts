@@ -3009,6 +3009,8 @@ export interface Instance {
   /** "approx": the est. of this element is an approximation (see matchedQualityOf). Absent for an exact est. */
   estimate?: "approx";
   growth: number;
+  /** Below need with no wider real candidate: the bytes a larger variant would add, an estimate. Not counted in `growth`. */
+  belowNeedAdds?: number;
   /** "approx": the growth is an upscale estimate (no measured file is wider than the one served). Absent for a measured growth. */
   growthApprox?: true;
   group: string;
@@ -3431,7 +3433,6 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     const undersized = isUndersized(served.width, need, largest);
     if (undersized) instance.undersized = true;
     let rightBuffer: Buffer | undefined;
-    let measuredGrowth = false;
     if (right.url === img.currentSrc) {
       rightBuffer = response.buffer;
     } else {
@@ -3442,17 +3443,10 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     }
     if (rightBuffer) {
       const rightPixels = right.url === img.currentSrc ? served : await measure("decode: pixel size", () => pixelSize(rightBuffer as Buffer));
-      const rightBytes = rightBuffer.length;
-      // The bytes a fix adds to a too-small file: the wider candidate's own bytes when it is a real, wider file. A below-need file (belowNeed)
-      // is the largest the page offers, so there is no wider file to measure and the growth is an upscale estimate (approx).
-      if ((undersized || belowNeed !== undefined) && right.width > served.width) {
-        instance.growth = Math.max(0, rightBytes - response.bytes);
-        measuredGrowth = true;
-      }
       if (rightPixels?.format) {
         instance.right = {
           url: right.url,
-          bytes: rightBytes,
+          bytes: rightBuffer.length,
           width: rightPixels.width,
           height: rightPixels.height,
           format: formatName(rightPixels.format) ?? rightPixels.format,
@@ -3460,9 +3454,25 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
         };
       }
     }
-    if (!measuredGrowth && (belowNeed !== undefined || undersized)) {
-      instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, belowNeed !== undefined ? wanted : need) - response.bytes);
-      instance.growthApprox = true;
+    // The growth candidate: the smallest real candidate that covers the wanted width, or the largest when none does (the file the
+    // browser gets once a larger one is offered). Its own measured bytes are the growth when it is wider than the file served
+    // (bakerydemo-rc5: the rc5 figures are exactly these). Without a wider real candidate there is nothing measured to add.
+    const growthCandidate = rightCandidate(candidates, wanted);
+    if (growthCandidate.width > served.width) {
+      let growthBuffer: Buffer | undefined =
+        growthCandidate.url === right.url ? rightBuffer : obs.responses.get(growthCandidate.url)?.buffer;
+      growthBuffer ??= await measure("fetch: growth candidate", () => ctx.fetcher.get(growthCandidate.url, { allowPrivate: ctx.allowPrivate }));
+      if (growthBuffer !== undefined) {
+        instance.growth = Math.max(0, growthBuffer.length - response.bytes);
+      } else {
+        // A wider candidate the scan could not read: an upscale estimate (approx), as the only figure there is.
+        instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, growthCandidate.width) - response.bytes);
+        instance.growthApprox = true;
+      }
+    } else if (belowNeed !== undefined) {
+      // Below need with no wider real candidate: a larger variant would add about this many bytes. The fix is a new file the page does not
+      // serve, so the figure is the hint's estimate and is not counted in the growth (Fable/bakerydemo-rc6 1: counting it gave 12x too many).
+      instance.belowNeedAdds = Math.max(0, upscaledBytesOf(response.bytes, served.width, wanted) - response.bytes);
     }
     return instance;
   }

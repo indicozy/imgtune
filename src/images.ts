@@ -207,6 +207,11 @@ export interface ImageFix {
    * format saving on top of it (est.). sizes + resize + quality = saved; resize is absent except for those plain images.
    */
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number };
+  /**
+   * Below need with no wider real file: the bytes a larger variant would add per view, as an estimate. Shown in the hint, never counted
+   * in addedForSharpness (the fix is a new file the page does not serve).
+   */
+  belowNeedAdds?: number;
   /** "approx": addedForSharpness is an upscale estimate (no measured file is wider than the one served). Absent when measured. */
   sharpnessApprox?: true;
   /** The source file's width, when it is known (an Astro href's origWidth, or an original file's own width). See Instance.sourcePx. */
@@ -774,12 +779,15 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     }
     const addedForSharpness = scoped.reduce((sum, m) => sum + m.growth, 0) / viewportCount;
     const sharpnessApprox = scoped.some((m) => m.growth > 0 && m.growthApprox === true);
+    // A below-need image with no wider real file: the larger variant's bytes, an estimate for the hint only (never summed into the growth).
+    const belowNeedAdds = scoped.reduce((sum, m) => sum + (m.belowNeedAdds ?? 0), 0) / viewportCount;
     const fix: ImageFix = {
       bytes: plainNoSrcset || resizeOnly
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }
         : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
+    if (belowNeedAdds > 0) fix.belowNeedAdds = Math.round(belowNeedAdds);
     // The source's width, when it is known, on every record: a below-need hint says the source is the limit from it, with or without a srcset (astrowind-rc5 4).
     if (member.sourcePx !== undefined) fix.sourcePx = member.sourcePx;
     if (member.cdnQuality !== undefined) fix.cdnQuality = { ...member.cdnQuality };
