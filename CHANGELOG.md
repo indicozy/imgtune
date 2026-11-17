@@ -35,12 +35,14 @@
   pages). It is now the mean over the pages of each page's per-view total, a page with no finding counting 0, as the image
   totals are the mean over pages. A favicon stays once per site, and each listed finding appears once.
 
-- Minify estimate calibrated (validation 5, tldraw 1). The saving was the share that comments and whitespace take, about a fifth of
-  what a minifier saved on the tldraw bundles (23% and 29% strip, 43% and 53% measured). A JavaScript file's saved share is now
-  min(60%, 1.77 x strip share), fitted on 21 held-out files from outside the validation apps (median error 15%, 80th percentile 56%;
-  the tldraw files are out of sample at 7% and 3%). The estimate is roughly +-15%, wider in the tail. CSS keeps the strip share. The minify line takes that share of the
-  whole transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate still reads
-  the raw strip share, so no new file is reported. The title no longer says "a floor".
+- Minify estimate calibrated on held-out files (validation 5, tldraw 1; re-fit val6 review 3). The saving was the share that comments
+  and whitespace take, about a fifth of what a minifier saved on the tldraw bundles. A JavaScript file's saved share is now
+  min(60%, 1.31 x strip share), fitted on 23 held-out files outside the validation apps that the report gate would report, on
+  brotli-compressed transfer (the basis it is applied to). Median error 12% per file, 80th percentile 40%. Out of sample, the two
+  tldraw files are under-predicted by about 30%, so a real app bundle can save more than the estimate. Read it as an estimate, roughly
+  +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
+  transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
+  strip share, so no new file is reported.
 - `scan --locate-only` finds the source of an image the dev build cannot name, by a search of the project text. Before, an Astro,
   Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the
   flagged images on the validation apps: vuetify-docs, astrowind, bakerydemo, tldraw). A flagged image with no file after the join is

@@ -10,16 +10,16 @@ export const MINIFY_MIN_BYTES = 5 * 1024;
 /** A file is reported only when stripping comments and whitespace saves at least this share of its bytes (the raw strip share). */
 export const MINIFY_MIN_SAVING = 0.2;
 /**
- * The calibration: the saved share is the strip share times this multiplier, fitted on HELD-OUT data (not on the validation apps):
- * 21 readable JavaScript files of 5 to 240 KB from imgtune's own pnpm store, each minified with esbuild 0.25.0 (default minify).
- * The fit minimises the median error of min(cap, m * strip) against the measured saved share on the raw source bytes. Fitted
- * m = 1.77 and cap = 0.60: median error 15% per file, 80th percentile 56% (the tail is the files whose strip share is small,
- * where a real minifier saves much more). On brotli-compressed transfer the same model fits worse (median 20%, p80 83%).
- * Out of sample, the two validation tldraw files are 7% and 3% off (43% and 53% measured). Data and script:
- * /mnt/ai_models/imgtune-work/val5b-calib (calib.mjs, calibration.json, fit-output.txt). Read the estimate as roughly +-15%
- * in the middle of the range, and wider in the tail.
+ * The calibration: the saved share is the strip share times this multiplier, fitted on HELD-OUT files (none from the validation
+ * apps). The data: 23 readable JavaScript files of 5 to 240 KB from imgtune's own pnpm store that the report gate would report
+ * (strip share 0.20 or more), each minified with esbuild 0.25.0 (default minify). The basis is brotli-11 transfer, the basis the
+ * finding applies it to. Fit: saved = min(cap, m x strip) with m = 1.31 and cap = 0.60, minimising the median error. Result on
+ * that set: median error 12% per file, 80th percentile 40%. Out of sample, the two validation tldraw files (served compressed)
+ * are under-predicted by about 30% (30% against 43%, 38% against 53%): a real app bundle is minified further than the fit says.
+ * Read the estimate as roughly +-12% typically, and as much as 30 to 40% off for a bundle like tldraw. Data, script and fit
+ * output: /mnt/ai_models/imgtune-work/val5b-calib (calib.mjs, calibration.json, fit-output.txt).
  */
-export const MINIFY_SAVED_MULTIPLIER = 1.77;
+export const MINIFY_SAVED_MULTIPLIER = 1.31;
 /** The most a minifier is assumed to save on the calibrated estimate: the fitted cap (the held-out fit, see above). */
 export const MINIFY_SAVED_CAP = 0.6;
 
