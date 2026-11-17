@@ -324,3 +324,67 @@ describe("srcset resize fallback guards", () => {
     expect(rec?.fix.bytes.resize ?? 0).toBe(0);
   }, 120_000);
 });
+
+// markThemeAtStep in a real browser (Fable review 5): a crossfading image (an opacity toggle) is never a theme copy, and a real
+// prefers-color-scheme pair (display by the system setting) is one.
+describe("markThemeAtStep in a real browser", () => {
+  let base = "";
+  let server: Server | undefined;
+
+  beforeAll(async () => {
+    const png = await sharp({ create: { width: 300, height: 200, channels: 3, background: "#4a7", noise: { type: "gaussian", mean: 128, sigma: 60 } } })
+      .png()
+      .toBuffer();
+    const page = `<!doctype html><html><head><meta charset="utf-8"><title>theme pair</title><style>
+.logo-theme{display:none}
+@media (prefers-color-scheme: dark){.logo-theme{display:inline}}
+.fade{width:300px;height:200px;animation:fade 400ms steps(1) infinite}
+@keyframes fade{0%{opacity:0}50%{opacity:1}}
+</style></head><body><h1>Theme pair fixture</h1><p>Visible text for the page context.</p>
+<img class="logo-theme" src="/logo.png" alt="" width="300" height="200">
+<img class="fade" src="/fade.png" alt="" width="300" height="200">
+</body></html>`;
+    server = createServer((req, res) => {
+      const url = req.url ?? "";
+      if (url === "/" || url === "/page") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        return res.end(page);
+      }
+      if (url === "/logo.png" || url === "/fade.png") {
+        res.writeHead(200, { "content-type": "image/png" });
+        return res.end(png);
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", () => resolve()));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    server?.closeAllConnections();
+    await new Promise<void>((resolve) => server?.close(() => resolve()));
+  });
+
+  it("marks the system-setting pair as a system theme copy and never the crossfade", async () => {
+    const out = await mkdtemp(join(tmpdir(), "imgtune-theme-browser-"));
+    try {
+      const [result] = await runScan([`${base}/page`], {
+        outDir: out,
+        cwd: out,
+        aggressive: false,
+        quality: false,
+        viewports: [desktop],
+        log: () => undefined,
+        resources: false,
+      });
+      expect(result.status).toBe("ok");
+      const logo = (result.images ?? []).find((r) => r.current.src === `${base}/logo.png`);
+      expect(logo?.hidden?.themeCopy).toBe("system");
+      const fade = (result.images ?? []).find((r) => r.current.src === `${base}/fade.png`);
+      expect(fade?.hidden?.themeCopy).toBeUndefined();
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  }, 120_000);
+});

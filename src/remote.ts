@@ -2545,15 +2545,14 @@ async function markThemeAtStep(page: Page, images: ObservedImage[]): Promise<voi
     await page.emulateMedia({ colorScheme: "dark" });
     const dark = await readView(page, false, false, true);
     const shownInDark = new Set(dark.seen.images.filter((img) => img.hidden === undefined).map((img) => img.index));
-    const candidates = hidden.filter((img) => shownInDark.has(img.index));
-    if (candidates.length === 0) return;
-    // Back in the light scheme, a real copy is hidden again. An element shown on a second light read too was a timing state
-    // (a crossfade or carousel slide that moved between the reads), not a colour-scheme copy: its hidden reason is the first read's,
-    // so it is flagged unverified (unstable) rather than called never shown.
+    // An opacity-hidden element is a crossfade or a carousel slide, never a colour-scheme copy (a copy is hidden by display or clipping).
+    const candidates = hidden.filter((img) => shownInDark.has(img.index) && img.hidden !== "opacity");
+    // Back in the light scheme, a real copy is hidden again. An element shown on this second light read too toggled between the reads
+    // (a crossfade or carousel slide): it is shown, so it has no hidden state and can never get a "never shown" or "remove" fix.
     await page.emulateMedia({ colorScheme: "light" });
     const light = await readView(page, false, false, true);
     const shownInLightAgain = new Set(light.seen.images.filter((img) => img.hidden === undefined).map((img) => img.index));
-    for (const img of hidden) if (shownInLightAgain.has(img.index)) img.unstable = "unknown";
+    for (const img of hidden) if (shownInLightAgain.has(img.index)) delete img.hidden;
     for (const img of candidates) if (isThemeCopy(true, shownInLightAgain.has(img.index))) img.theme = true;
   } catch {
     // The dark read failed: nothing is marked, and the light verdict stands.
