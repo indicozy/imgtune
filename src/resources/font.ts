@@ -135,6 +135,17 @@ function fileName(url: string): string {
   }
 }
 
+/**
+ * The name a font finding gives its file: the file name when the URL ends in a font file, else the @font-face family (a third-party
+ * kit URL such as fonts.gstatic.com/l/font?kit=... has no file name: "font font" was the title, tldraw-rc8 1).
+ */
+function nameOf(url: string, family: string | undefined): string {
+  const file = fileName(url);
+  if (/\.(woff2?|ttf|otf|eot)$/i.test(file)) return file;
+  const named = family === undefined ? "" : fileSafe(family.trim());
+  return named !== "" ? named : file;
+}
+
 function formatLabel(format: FontFormat, body: Buffer): string {
   if (format === "woff2") return "WOFF2";
   if (format === "woff") return "WOFF";
@@ -331,8 +342,9 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
   const out: ResourceFinding[] = [];
   for (const item of items) {
     const { record: r, info, format, label } = item;
-    const name = fileName(r.url);
-    const displayFamily = printable(item.face?.family ?? info.families[0] ?? name, 60);
+    const family = item.face?.family ?? info.families[0];
+    const name = nameOf(r.url, family);
+    const displayFamily = printable(family ?? name, 60);
     // The bytes are what the page transferred (the wire size), not the decoded body the analysis read (val4 svelte-dev 6, 9).
     const bytes = transferredOf(r) ?? r.bytes;
     const id = `font:${hashOf(r.url)}`;

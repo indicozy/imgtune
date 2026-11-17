@@ -191,6 +191,25 @@ describe("font analyzer: findings", () => {
     expect(unused!.estimate).toBe(false);
   });
 
+  it("names a third-party kit file by its family, not the word 'font' (tldraw-rc8 1)", async () => {
+    const body = fixture("synthetic-sans-regular.woff2");
+    const url = "https://fonts.gstatic.com/l/font?kit=abc123XYZ&skey=def";
+    const out = await analyzer.analyze(
+      [record(url, body)],
+      ctx({
+        usedFonts: [{ family: "Synthetic Sans", weight: 400, style: "normal" }],
+        fontFaces: [{ family: "Synthetic Sans", weight: "400", style: "normal", status: "loaded", url }],
+      }),
+    );
+    expect(out.length).toBeGreaterThan(0);
+    for (const f of out) {
+      expect(f.title).not.toMatch(/^font font/);
+      expect(f.title).not.toContain("font font");
+      expect(f.fix.join(" ")).not.toContain("pyftsubset font ");
+    }
+    expect(out.some((f) => f.title.startsWith("font Synthetic_Sans:") || f.title.startsWith("font Synthetic Sans:"))).toBe(true);
+  });
+
   it("an unused face's bytes are what the page transferred, and it is marked for every viewport (val4 svelte-dev 6, 9)", async () => {
     const body = fixture("synthetic-sans-regular.woff2");
     const url = "https://page.example.test/fonts/unused.woff2";
