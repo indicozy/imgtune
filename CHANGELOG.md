@@ -2,6 +2,15 @@
 
 ## 0.4.0 (2026-11-16)
 
+- Fonts (validation 5, tldraw 5, astro-paper 1 and 2, excalidraw 1, svelte-dev 3, react-dev 5). Every fetched font file is a row:
+  a used file with no saving is listed with 0 saved (before it was left out, and a row missing from a scan reads as a removed file).
+  A file is used if any face mapped to its URL is used, so one variable file that serves several weights is not "not used" on
+  the strength of one weight. A face the browser loaded at a view uses the file there, so a preload is not moved to other viewports
+  for a file the stylesheet also fetches at them. A family name from a broken name table (a control byte, no letter or digit) is no
+  family.
+- A response the browser served from its cache transferred nothing on that load: its wire size is 0 (it was the declared size, so a
+  font removed from the page was still listed with its full size). Its file size is kept for the record.
+
 - A third-party file's minify line asks the vendor (validation 5, react-dev 8). Its title already said "third-party (ask the vendor)",
   but the action was "enable minification for X", a change to this repo. It now reads "ask the vendor to serve X minified (a third-party
   file: no change in this repo)". The file was checked: the Sandpack bundle is an unminified development build (comments and
