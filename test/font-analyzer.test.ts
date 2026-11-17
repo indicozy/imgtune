@@ -170,7 +170,8 @@ describe("font analyzer: findings", () => {
     expect(out).toHaveLength(1);
     expect(out[0].savedBytes).toBe(0);
     expect(out[0].bytes).toBe(body.length);
-    expect(out[0].title).toMatch(/used; no saving/);
+    // No rendered text to judge use from: the row says so, and does not say "used" (val6 review 8).
+    expect(out[0].title).toMatch(/not judged; no saving/);
   });
 
   it("an unused face (status unloaded, family not in the rendered text) is reported as wasted bytes", async () => {

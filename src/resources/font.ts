@@ -381,12 +381,14 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
 
     // A used file with no saving is still a row, with 0 saved: the after scan then shows every file the page loads (val5 tldraw 5,
     // astro-paper 2). A row missing from a scan reads as a removed file.
+    // "used" only when the use was judged: a face, the page text and the rendered families are needed (see unusedReason).
+    const judged = item.faces.length > 0 && !item.iconic && ctx.usedFonts.length > 0 && ctx.text.length >= MIN_TEXT_CHARS;
     const noSaving = (note: string): ResourceFinding => ({
       ...common,
       id,
       savedBytes: 0,
       estimate: false,
-      title: `font ${name}: ${label}, ${kb(bytes)}, used; no saving${note}`,
+      title: `font ${name}: ${label}, ${kb(bytes)}, ${judged ? "used" : "not judged"}; no saving${note}`,
       fix: [],
     });
     const candidates: { bytes: number; estimate: boolean; what: "woff2" | "subset" }[] = [];

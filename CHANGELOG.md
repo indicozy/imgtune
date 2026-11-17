@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A font row with no saving says "not judged" when its use could not be judged, and "used" only when it was.
+
 - In a diff check, a resource row with no saving claims no bytes: a new one is not "added" at its full size, and it cannot grow.
 
 - A CSS minify line says it is the strip share (CSS is not calibrated). Only the JavaScript line says "calibrated".
