@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calibratedSavedShare, looksUnminified, MINIFY_MIN_BYTES, MINIFY_MIN_SAVING, MINIFY_SAVED_CAP, minifiedSize, minifyVerdict, minifyWorthReporting } from "../../src/js/minify.js";
+import { calibratedSavedShare, looksUnminified, MINIFY_FORMULA, MINIFY_MIN_BYTES, MINIFY_MIN_SAVING, MINIFY_SAVED_CAP, minifiedSize, minifyCacheKey, minifyVerdict, minifyWorthReporting } from "../../src/js/minify.js";
 
 describe("looksUnminified", () => {
   it("flags indented, multi-line code", () => {
@@ -175,5 +175,12 @@ describe("looksUnminified: an already-minified bundle is not a minify finding (v
   it("reads a source file (short lines, indented) as unminified", () => {
     const source = Array.from({ length: 200 }, (_, i) => `  const value${i} = compute(${i}); // step ${i}`).join("\n");
     expect(looksUnminified(source)).toBe(true);
+  });
+});
+
+describe("minify cache key carries the formula (val6 review 2)", () => {
+  it("names the formula, so a verdict from an older formula is not read back", () => {
+    expect(minifyCacheKey("js", "abc")).toBe(`js:minify:${MINIFY_FORMULA}:js:abc`);
+    expect(minifyCacheKey("js", "abc")).not.toBe("js:minify:js:abc");
   });
 });

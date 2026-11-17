@@ -24,6 +24,17 @@ export const MINIFY_SAVED_MULTIPLIER = 1.77;
 export const MINIFY_SAVED_CAP = 0.6;
 
 /**
+ * The version of the minify formula, in the cache key of a verdict. A verdict stored under an older formula (the strip share, or
+ * an older calibration) is not read back: the key changes with the formula (val6 review 2).
+ */
+export const MINIFY_FORMULA = "calib-2";
+
+/** The cache key of a file's minify verdict (its text digest and kind), under the current formula. */
+export function minifyCacheKey(kind: "js" | "css", digest: string): string {
+  return `js:minify:${MINIFY_FORMULA}:${kind}:${digest}`;
+}
+
+/**
  * The saved share of a file whose strip share (comments and whitespace only) is `stripShare`. The multiplier is fitted on JavaScript
  * only: a CSS minifier does more than strip comments and whitespace, but it mangles no names and drops no dead code the way a JS
  * one does, so CSS keeps the strip share (no calibration is measured for it).

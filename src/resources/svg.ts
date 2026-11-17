@@ -101,6 +101,17 @@ export function embeddedRasterData(text: string): { format: string; data: Buffer
   return [...text.matchAll(EMBEDDED_RASTER)].map((m) => ({ format: (m[1] ?? "").toLowerCase(), data: Buffer.from((m[2] ?? "").replace(/\s+/g, ""), "base64") }));
 }
 
+/**
+ * The version of the SVG measurement in its cache key. The optimised length changed units (characters to bytes), so a value stored
+ * under an older version is not read back (val6 review 2).
+ */
+export const SVG_MEASURE_FORMULA = "bytes-2";
+
+/** The cache key of one SVG's measurement, under the current version. */
+export function svgMeasureKey(body: Buffer): string {
+  return `svg:measure:${SVG_MEASURE_FORMULA}:${digestOf(body)}`;
+}
+
 /** The measurement of one SVG: its optimised length and both brotli sizes, and the render's fidelity when the saving is worth a look. */
 async function measureSvg(body: Buffer, text: string): Promise<{ before: { bytes: number; estimate: boolean }; after: { bytes: number; estimate: boolean }; quality: number; optimisedBytes: number; saved: number }> {
   const optimised = optimizeSvg(text);
@@ -140,7 +151,7 @@ async function analyzeOne(record: ResourceRecord, body: Buffer): Promise<Resourc
 
   // The measurement (SVGO, both brotli sizes, the render) is heavy and depends only on the content: once per run, and not at
   // all once the run's resource budget is spent (then the file is not measured and claims no saving).
-  const measured = await heavyValue(`svg:measure:${digestOf(body)}`, () => measureSvg(body, text));
+  const measured = await heavyValue(svgMeasureKey(body), () => measureSvg(body, text));
   if (measured === undefined) return findings;
   const { before, after, quality, optimisedBytes } = measured;
   // The basis is what the server sends (val5 radix-website 2): brotli when the response is compressed, else the raw bytes. A

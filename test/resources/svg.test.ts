@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzer, fidelity, FIDELITY_BAR, optimizeSvg } from "../../src/resources/svg.js";
+import { analyzer, fidelity, FIDELITY_BAR, optimizeSvg, SVG_MEASURE_FORMULA, svgMeasureKey } from "../../src/resources/svg.js";
 import type { PageContext, ResourceRecord } from "../../src/resources/types.js";
 
 const PAGE = "https://example.test/";
@@ -127,5 +127,13 @@ describe("svg analyzer", () => {
 
   it("never throws on broken input", async () => {
     expect(await analyzer.analyze([record(PAGE + "bad.svg", Buffer.from("<svg><path d='"))], CTX)).toEqual([]);
+  });
+});
+
+describe("svg measure cache key carries the version (val6 review 2)", () => {
+  it("names the version, so a measurement in the old units is not read back", () => {
+    const key = svgMeasureKey(Buffer.from("<svg/>"));
+    expect(key).toContain(SVG_MEASURE_FORMULA);
+    expect(key.startsWith("svg:measure:bytes-")).toBe(true);
   });
 });
