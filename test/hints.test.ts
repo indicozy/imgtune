@@ -1483,6 +1483,14 @@ describe("a text-search locate is labelled in every view", () => {
     expect(renderGroup(group, 1).join("\n")).toContain("located by text search");
     expect(locationNote(hints[0])).toBe(" (text search)");
   });
+
+  it("a text-search file is the location: the hint names it and says owner unknown is not the case (val4 react-dev 6)", () => {
+    const r = onPage("t", "https://shop.example/shoes", "app/src/Card.tsx", 217, "160px", 1000);
+    r.locator = { ...r.locator, file: "app/src/Card.tsx", line: 217, via: "text-search", kind: "text", verified: false };
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).not.toContain("owner unknown");
+    expect(text).toContain("located by text search");
+  });
 });
 
 describe("renderHint: a third-party image with no width parameter (val3 bug 5)", () => {
