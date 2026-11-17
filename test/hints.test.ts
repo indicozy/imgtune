@@ -36,6 +36,7 @@ import {
   isServedShortSrcset,
   makeFileLine,
   urlParamsOf,
+  saveKb,
 } from "../src/hints.js";
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
@@ -1668,5 +1669,30 @@ describe("below-need wording when the source is the limit (rc5 astro-docs 1, bak
     r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 56, neededPx: 168, wantedPx: 168, servedBytes: 3000, undersized: true, loaded: true, servedPx: 96, belowNeed: { largestPx: 96, wantedPx: 168 } }] as ImageRecord["perViewport"];
     const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
     expect(text).toContain("add a larger variant, up to the source's 400 px (or raise the requested width)");
+  });
+});
+
+describe("small savings and hidden-only rows (rc5 astro-docs 2, 3)", () => {
+  it("prints a saving under 1 KB in bytes, not as 0 KB", () => {
+    expect(saveKb(154)).toBe("154 B");
+    expect(saveKb(224.3)).toBe("224 B");
+    expect(saveKb(0)).toBe("0 B");
+    expect(saveKb(2048)).toBe("2 KB");
+    expect(saveKb(15 * 1024)).toBe("15 KB");
+  });
+
+  it("says 'saves 154 B/view' for an image that saves 154 B", () => {
+    const r = record("tiny-save", { saved: 154 });
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("saves 154 B/view");
+    expect(text).not.toContain("saves 0 KB");
+  });
+
+  it("names a loaded-but-not-shown copy with no counted saving by its bytes, not as 'saves 0 KB'", () => {
+    const r = record("clipped-avatar", { saved: 0 });
+    r.hidden = { reasons: ["clipped"], inPanel: false, viewports: ["iphone-15"], of: 2, widths: { "iphone-15": 390 }, shownIn: ["desktop"], action: "lazy", perViewBytes: 1778.7 };
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("no saving counted: 2 KB/view loaded but not shown");
+    expect(text).not.toContain("saves 0 KB/view");
   });
 });

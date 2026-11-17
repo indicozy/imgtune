@@ -58,6 +58,11 @@
   +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
   transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
   strip share, so no new file is reported.
+- A saving under 1 KB is printed in bytes: "saves 154 B/view", not "saves 0 KB/view" (astro-docs-rc5 3). Whole KB above 1 KB, as before.
+- A loaded-but-not-shown copy with no counted saving or sharpness says "no saving counted: N KB/view loaded but not shown", not
+  "saves 0 KB/view, +0 KB sharpness" (astro-docs-rc5 2: the clipped avatars were listed with a zero saving). The copy stays in the list:
+  its bytes are a finding, and the owner decides whether the copy is needed.
+
 - A below-need image whose source is its largest file is not told to "add a larger variant". The variants stop at the source's own
   width, so such a hint now says the source is the limit (no larger variant can be made, a larger source is the only fix). Before,
   the astro-docs avatars (84 px source, 168 px needed at DPR 3) said "add a larger variant" while their make-it lines resized to

@@ -425,6 +425,11 @@ export function selectHints(hints: Hint[], args: Pick<HintsArgs, "page" | "compo
 
 const kb = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
 const kb1 = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
+/**
+ * A saving as the hint prints it: whole bytes under 1 KB, whole KB above. Rounding every figure to KB showed 154 B and 224 B as
+ * "saves 0 KB/view" (astro-docs-rc5 3).
+ */
+export const saveKb = (bytes: number): string => (Math.abs(bytes) < 1024 ? `${Math.round(bytes)} B` : kb(bytes));
 
 /** The mark after a hint's file:line: an owner call site, or an unverified source. */
 export function locationNote(hint: Hint): string {
@@ -512,12 +517,12 @@ export function groupSrcsetOf(group: { hints: Hint[] }): NonNullable<Hint["srcse
 export function savesText(hint: Hint): string {
   const { saved, sizes, quality, resize } = hint.bytes;
   if (resize !== undefined) {
-    const parts = [sizes !== undefined && sizes > 0 ? `sizes ${kb(sizes)}` : undefined, `resize ${kb(resize)}`, (quality ?? 0) > 0 ? `quality ${kb(quality ?? 0)}` : undefined];
-    return `saves ${kb(saved)}/view = ${parts.filter((p): p is string => p !== undefined).join(" + ")}`;
+    const parts = [sizes !== undefined && sizes > 0 ? `sizes ${saveKb(sizes)}` : undefined, `resize ${saveKb(resize)}`, (quality ?? 0) > 0 ? `quality ${saveKb(quality ?? 0)}` : undefined];
+    return `saves ${saveKb(saved)}/view = ${parts.filter((p): p is string => p !== undefined).join(" + ")}`;
   }
-  if (sizes === undefined) return `saves ${kb(saved)}/view`;
-  const qualityPart = hint.quality?.void === true ? "quality void after snap" : `quality ${kb(quality ?? 0)}`;
-  return `saves ${kb(saved)}/view = sizes ${kb(sizes)} + ${qualityPart}`;
+  if (sizes === undefined) return `saves ${saveKb(saved)}/view`;
+  const qualityPart = hint.quality?.void === true ? "quality void after snap" : `quality ${saveKb(quality ?? 0)}`;
+  return `saves ${saveKb(saved)}/view = sizes ${saveKb(sizes)} + ${qualityPart}`;
 }
 
 /** The media condition that splits a responsive twin's viewports: a min-width or max-width at the default widths. */
@@ -715,9 +720,16 @@ export function renderHint(hint: Hint, rank: number): string[] {
   if (hint.qualityNote !== undefined) lines.push(`   ${safeText(hint.qualityNote)}`);
   // An animated hint's saving is an estimate from the sample encodes, and its rung is that estimate, not the image measurement.
   const animated = hint.animated !== undefined;
-  lines.push(
-    `   ${savesText(hint)}${animated ? " est." : ""}, +${kb(hint.bytes.addedForSharpness)} sharpness${hint.sharpnessApprox === true ? " est." : ""} (separate)  rung ${animated ? "estimate" : hint.rung}`,
-  );
+  // A loaded-but-not-shown copy with no counted saving or sharpness: its bytes are the finding, not a saving, so the line says that
+  // instead of "saves 0 KB/view" (astro-docs-rc5 2, 3).
+  const noSaving = hint.bytes.saved <= 0 && hint.bytes.addedForSharpness <= 0;
+  if (hint.hidden !== undefined && noSaving && hint.bytes.notShown !== undefined) {
+    lines.push(`   no saving counted: ${saveKb(hint.bytes.notShown)}/view loaded but not shown (see above)  rung ${hint.rung}`);
+  } else {
+    lines.push(
+      `   ${savesText(hint)}${animated ? " est." : ""}, +${hint.bytes.addedForSharpness > 0 ? saveKb(hint.bytes.addedForSharpness) : kb(hint.bytes.addedForSharpness)} sharpness${hint.sharpnessApprox === true ? " est." : ""} (separate)  rung ${animated ? "estimate" : hint.rung}`,
+    );
+  }
   const make = makeFileLine(hint);
   if (make !== undefined) lines.push(`   ${make}`);
   if (hint.vector !== undefined && hint.vector.wins !== true) lines.push(...vector);
