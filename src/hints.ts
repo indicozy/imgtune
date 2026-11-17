@@ -482,7 +482,7 @@ export function isServedShortSrcset(srcset: Hint["srcset"] | undefined): boolean
 }
 
 /** The srcset advice of a plain image with no srcset: the variants to serve, and the srcset and sizes to add. */
-export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>): string {
+export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>, framework?: Hint["framework"]): string {
   const candidates = srcset.widths.map((w) => `… ${w}w`).join(", ");
   const sizes = srcset.sizes !== undefined ? safeText(srcset.sizes) : "the rendered CSS width per viewport";
   const head = `srcset: no srcset today; serve variants at ${srcsetWidthLabel(srcset.widths)}`;
@@ -499,7 +499,7 @@ export function srcsetLineOf(srcset: NonNullable<Hint["srcset"]>): string {
     // No known source: the served file is all there is to say, and the variants may need a larger request or more densities.
     return (
       `${head} and add srcset="${candidates}" sizes="${sizes}"; ` +
-      `served at ${srcset.served} px, the display needs up to ${srcset.display} px${dpr}: raise the requested width or add densities`
+      `served at ${srcset.served} px, the display needs up to ${srcset.display} px${dpr}: ${morePixelsAdvice(framework)}`
     );
   }
   return `${head} (largest needed ${srcset.largest} px) and add srcset="${candidates}" sizes="${sizes}"`;
@@ -708,7 +708,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
       const cap = source !== undefined ? `, up to the source's ${source} px` : "";
       // The larger variant's bytes are an estimate the page does not realise yet: shown, not counted in the saving or the sharpness.
       const adds = hint.belowNeedAdds !== undefined && hint.belowNeedAdds > 0 ? `; a larger variant would add about ${saveKb(hint.belowNeedAdds)} (est., not counted)` : "";
-      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap} (or raise the requested width)${target}${adds}`);
+      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap}; for more pixels without a larger rendered size, ${morePixelsAdvice(hint.framework)}${target}${adds}`);
     }
   } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
     lines.push(`   width ${hint.width}px (device pixels needed)`);
@@ -717,7 +717,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
     // No srcset or sizes line: the host's variants are the fix (see above).
   } else if (hint.srcset !== undefined) {
     // A limited srcset says the same as the below-need line (the largest variant is below the need): one line for that fact.
-    if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
+    if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset, hint.framework)}`);
   }
   // A sizes proposal is printed whatever the resize width: a listing card with a width target and a layout-formula sizes is one change
   // (bakerydemo-rc6 2: the width suppressed the sizes line that hints.json carried).
@@ -767,6 +767,21 @@ export function renderHint(hint: Hint, rank: number): string[] {
  * Whether the image's own URL already resizes or converts on request: Cloudinary, or a named adapter (imgix, Unsplash and the like,
  * whose loader is not a plain or unknown host), or a width or format parameter in the URL. Undefined for a plain file on a host.
  */
+
+/**
+ * How to get more pixels for a need above the largest file without changing the rendered size (astrowind-rc7 2). The framework's own
+ * props keep the layout: Astro's width sets the rendered size in layout="fixed" and "constrained", and next/image's width and height
+ * set the layout. A plain img keeps its width attribute. The framework is the one the make-it line uses (hint.framework).
+ */
+export function morePixelsAdvice(framework: Hint["framework"]): string {
+  if (framework === "astro") {
+    return `Astro <Image>/<Picture>: add densities={[1, 2, 3]} (or widths with sizes) and keep width, which sets the rendered size in layout="fixed" and "constrained"`;
+  }
+  if (framework === "next") {
+    return "next/image: pass a larger sizes prop, or let the loader pick from deviceSizes; keep width and height, which set the layout";
+  }
+  return "<img>: add srcset with 2x and 3x files and keep the width attribute";
+}
 
 /**
  * How an agent makes the new files a hint asks for (variant widths, a new format): the framework prop that builds them where the

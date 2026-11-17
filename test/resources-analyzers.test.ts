@@ -2,7 +2,12 @@
 // viewports, and the text rendering. No browser: the capture is tested in resources-scan.test.ts.
 import { describe, expect, it } from "vitest";
 import { randomBytes } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import sharp from "sharp";
+import { optimize } from "svgo";
 import { analyzer as compression, MIN_BYTES, SAMPLE_BYTES, TYPICAL_BROTLI_RATIO } from "../src/resources/compression.js";
 import { analyzer as favicon, decodableFrameOf, decodeIcoBmp, icoExportStep, largestPngFrame, roleOf } from "../src/resources/favicon.js";
 import { analyzeResources, labelFinding, REFETCH_MAX_BYTES, runPhaseWith } from "../src/resources/phase.js";
@@ -286,15 +291,17 @@ describe("favicon analyzer", () => {
     const [finding] = await favicon.analyze([recordOf({ url, contentType: "image/x-icon", body, bytes: body.length, resourceType: "other" })], contextOf());
     const first = finding?.fix[0] ?? "";
     expect(first).toContain("export the largest frame first (256x256, directory entry 0");
-    // The export writes the frame at 32 px, the size the estimate assumes (val5 vuetify-docs 1), and comes before the estimate.
-    expect(first).toContain("magick 'favicon.ico[0]' -resize 32x32 favicon-frame.png");
-    expect(first.indexOf("magick")).toBeLessThan(first.indexOf("estimate: sharp resize 32"));
+    // magick exports the frame at its own size (PNG32); sharp-cli does the 32 px resize the estimate assumes (val5 vuetify-docs 1,
+    // val6 astrowind 2). The export comes first.
+    expect(first).toContain("magick 'favicon.ico[0]' PNG32:favicon-frame.png");
+    expect(first).toContain("then npx sharp-cli@6.1.0 -i favicon-frame.png -o favicon-32.png -f png -c 9 --fit cover resize 32 32");
+    expect(first.indexOf("magick")).toBeLessThan(first.indexOf("npx sharp-cli"));
   });
 
   it("names a directory entry, and quotes a file name with spaces, in the ICO export step", () => {
     const step = icoExportStep("https://site.example/My%20icon.ico", { index: 1, width: 48, height: 48 });
     expect(step).toContain("directory entry 1");
-    expect(step).toContain("magick 'My icon.ico[1]' -resize 32x32 favicon-frame.png");
+    expect(step).toContain("magick 'My icon.ico[1]' PNG32:favicon-frame.png");
     expect(step).toContain("magick identify 'My icon.ico'");
   });
 
@@ -836,7 +843,7 @@ describe("ICO frame layout and selection", () => {
     expect(decodableFrameOf(icoOfFrames([{ px: 16, data: png16 }, { px: 16, data: bmp16 }]))).toMatchObject({ bitDepth: 32, width: 16 });
     expect(decodableFrameOf(icoOfFrames([{ px: 16, data: pal16 }, { px: 16, data: bmp16x24 }]))).toMatchObject({ bitDepth: 24 });
     // Larger area wins over depth: a 32 px PNG beats a 16 px 32-bit BMP.
-    expect(decodableFrameOf(icoOfFrames([{ px: 16, data: bmp16 }, { px: 32, data: png32 }]))).toEqual({ encoded: png32 });
+    expect(decodableFrameOf(icoOfFrames([{ px: 16, data: bmp16 }, { px: 32, data: png32 }]))).toEqual({ encoded: png32, fromIco: true });
   });
 });
 
@@ -858,3 +865,132 @@ function icoOfFrames(frames: { px: number; data: Buffer }[]): Buffer {
   }
   return Buffer.concat([header, ...entries, ...frames.map((f) => f.data)]);
 }
+
+/** The kilobyte figure a favicon hint prints for `bytes` (one decimal). */
+const kbOf = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
+
+/** The sharp-cli command a favicon hint names for a PNG, as the hint spells it (pinned version, PNG compression 9, cover). */
+const cliFor = (input: string, output: string, px: number): string =>
+  `npx sharp-cli@6.1.0 -i ${input} -o ${output} -f png -c 9 --fit cover resize ${px} ${px}`;
+
+/** The bytes sharp writes for a `px` square PNG of `input` at the hint's settings: the in-process half of each check. */
+const sharpPng = async (input: Buffer, px: number): Promise<number> =>
+  (await sharp(input).resize(px, px, { fit: "cover" }).png({ compressionLevel: 9 }).toBuffer()).length;
+
+describe("favicon hints name the command that writes the file (every source type)", () => {
+  it("a PNG favicon names the sharp-cli resize, and its estimate is sharp's bytes for that resize", async () => {
+    const body = await noisyPng(512);
+    const url = `${page}favicon.png`;
+    const ctx = contextOf({ icons: [{ rel: "icon", href: url, type: "image/png" }] });
+    const [f] = await favicon.analyze([recordOf({ url, contentType: "image/png", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(f.fix[0]).toContain(cliFor("favicon.png", "favicon-32.png", 32));
+    const expected = await sharpPng(body, 32);
+    expect(f.details?.rebuiltBytes).toBe(expected);
+    expect(f.fix[0]).toContain(`${kbOf(expected)} (from`);
+    for (const line of f.fix.filter((l) => !l.startsWith("point the"))) expect(line).toMatch(/npx |magick |node -e/);
+  });
+
+  it("a JPEG and a WebP favicon name the same sharp-cli resize, and the estimate is sharp's bytes for it", async () => {
+    for (const [format, file, type] of [
+      ["jpeg", "favicon.jpg", "image/jpeg"],
+      ["webp", "favicon.webp", "image/webp"],
+    ] as const) {
+      const base = sharp({ create: { width: 256, height: 256, channels: 3, background: "#4a7", noise: { type: "gaussian", mean: 128, sigma: 60 } } });
+      const img = await (format === "jpeg" ? base.jpeg({ quality: 90 }) : base.webp({ quality: 80 })).toBuffer();
+      const url = `${page}${file}`;
+      const [f] = await favicon.analyze(
+        [recordOf({ url, contentType: type, body: img, bytes: img.length, resourceType: "image" })],
+        contextOf({ icons: [{ rel: "icon", href: url, type }] }),
+      );
+      expect(f).toBeDefined();
+      expect(f.fix[0]).toContain(cliFor(file, "favicon-32.png", 32));
+      expect(f.details?.rebuiltBytes).toBe(await sharpPng(img, 32));
+    }
+  });
+
+  it("an ICO with a 32-bit BMP frame: magick exports the frame, sharp-cli resizes it, and the estimate is the bytes of that pair", async () => {
+    const px = 64;
+    const pixel = (x: number, y: number): number[] => [(x * 37 + y * 11) & 255, (x * 5) & 255, (y * 9) & 255, 255];
+    const body = icoOfFrames([{ px, data: dibOf(px, px, 32, pixel) }]);
+    const url = `${page}favicon.ico`;
+    const [f] = await favicon.analyze([recordOf({ url, contentType: "image/x-icon", body, bytes: body.length, resourceType: "other" })], contextOf());
+    expect(f.fix[0]).toContain("magick 'favicon.ico[0]' PNG32:favicon-frame.png");
+    expect(f.fix[0]).toContain(cliFor("favicon-frame.png", "favicon-32.png", 32));
+    expect(f.fix[0].indexOf("magick")).toBeLessThan(f.fix[0].indexOf("npx sharp-cli"));
+    // The export stands in for magick's PNG32 of the same RGBA pixels, written as a PNG.
+    const rgba = Buffer.alloc(px * px * 4);
+    for (let y = 0; y < px; y++) for (let x = 0; x < px; x++) rgba.set(pixel(x, y), (y * px + x) * 4);
+    const exported = await sharp(rgba, { raw: { width: px, height: px, channels: 4 } }).png().toBuffer();
+    expect(f.details?.rebuiltBytes).toBe(await sharpPng(exported, 32));
+  });
+
+  it("an ICO with an RGB PNG frame: the export is RGBA (as magick writes it), so the estimate reads it as RGBA", async () => {
+    const png = await noisyPng(256);
+    const body = icoOf(png, 256);
+    const url = `${page}favicon.ico`;
+    const [f] = await favicon.analyze([recordOf({ url, contentType: "image/x-icon", body, bytes: body.length, resourceType: "other" })], contextOf());
+    expect(f.fix[0]).toContain("magick 'favicon.ico[0]' PNG32:favicon-frame.png");
+    expect(f.fix[0]).toContain(cliFor("favicon-frame.png", "favicon-32.png", 32));
+    // magick's PNG32 is 8-bit sRGB RGBA: the same pixels as sharp's sRGB + alpha. The RGB frame alone would be a smaller file.
+    const exported = await sharp(png).toColourspace("srgb").ensureAlpha().png().toBuffer();
+    expect(f.details?.rebuiltBytes).toBe(await sharpPng(exported, 32));
+  });
+
+  it("an SVG that wraps a bitmap: the hint's extraction command writes the embedded PNG, then sharp-cli resizes it", async () => {
+    const png = await noisyPng(512);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512"><image width="512" height="512" href="data:image/png;base64,${png.toString("base64")}"/></svg>`;
+    const body = Buffer.from(svg.padEnd(12 * 1024, " "));
+    const url = `${page}favicon.svg`;
+    const ctx = contextOf({ icons: [{ rel: "icon", href: url, type: "image/svg+xml" }] });
+    const [f] = await favicon.analyze([recordOf({ url, contentType: "image/svg+xml", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(f.fix[0]).toContain(cliFor("favicon-bitmap.png", "favicon-32.png", 32));
+    // Run the extraction exactly as the hint spells it, in a scratch folder, and check the file it writes.
+    const extract = /\((node -e '[^']*' \S+ \S+)\)/.exec(f.fix[0])?.[1];
+    expect(extract).toBeDefined();
+    const dir = mkdtempSync(join(tmpdir(), "imgtune-favicon-"));
+    try {
+      writeFileSync(join(dir, "favicon.svg"), body);
+      execFileSync("/bin/sh", ["-c", extract ?? "false"], { cwd: dir });
+      const bitmap = readFileSync(join(dir, "favicon-bitmap.png"));
+      expect(bitmap.equals(png)).toBe(true);
+      expect(f.details?.rebuiltBytes).toBe(await sharpPng(bitmap, 32));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a plain vector SVG names svgo (with its measured size) and a 32 px sharp-cli PNG (with its measured size)", async () => {
+    const paths = Array.from(
+      { length: 120 },
+      (_, i) =>
+        `<path d="M${(i * 3.14159265).toFixed(6)} ${(i * 2.71828183).toFixed(6)} C${(i * 1.41421356).toFixed(6)} 10.000000 20.000000 ${(i * 0.57721566).toFixed(6)} 30.000000 40.000000" fill="#336${(i % 16).toString(16)}${(i % 7).toString(16)}9"/>`,
+    ).join("");
+    const text = `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">${paths}</svg>`;
+    const body = Buffer.from(text);
+    const url = `${page}favicon.svg`;
+    const ctx = contextOf({ icons: [{ rel: "icon", href: url, type: "image/svg+xml" }] });
+    const [f] = await favicon.analyze([recordOf({ url, contentType: "image/svg+xml", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(f).toBeDefined();
+    // svgo in process with the CLI's settings: the bytes `npx svgo@4.1.0 --precision=2` writes.
+    const svgo = Buffer.byteLength(optimize(text, { multipass: false, plugins: [{ name: "preset-default", params: { floatPrecision: 2 } }] }).data);
+    expect(f.details?.svgoBytes).toBe(svgo);
+    const svgoLine = f.fix.find((l) => l.includes("npx svgo@4.1.0"));
+    expect(svgoLine).toContain("npx svgo@4.1.0 --precision=2 favicon.svg -o favicon-min.svg");
+    expect(svgoLine).toContain(`${kbOf(svgo)} (from`);
+    const pngLine = f.fix.find((l) => l.startsWith("or a 32x32 PNG"));
+    expect(pngLine).toContain(cliFor("favicon.svg", "favicon-32.png", 32));
+    expect(f.details?.rebuiltBytes).toBe(await sharpPng(body, 32));
+    // The saving is the SVG analyzer's (svgo on the same file), so this row claims none.
+    expect(f.savedBytes).toBe(0);
+    for (const line of f.fix.filter((l) => !l.startsWith("point the"))) expect(line).toMatch(/npx /);
+  });
+
+  it("an apple-touch icon names the 180 px sharp-cli resize and writes apple-touch-icon-180.png", async () => {
+    const body = await noisyPng(512);
+    const url = `${page}apple.png`;
+    const ctx = contextOf({ icons: [{ rel: "apple-touch-icon", href: url }] });
+    const [f] = await favicon.analyze([recordOf({ url, contentType: "image/png", body, bytes: body.length, resourceType: "image" })], ctx);
+    expect(f.fix[0]).toContain(cliFor("apple.png", "apple-touch-icon-180.png", 180));
+    expect(f.details?.rebuiltBytes).toBe(await sharpPng(body, 180));
+  });
+});

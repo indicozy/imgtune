@@ -2,6 +2,16 @@
 
 ## 0.4.0 (2026-11-16)
 
+- Every favicon fix names the command that writes its file, from the source as the page serves it: a PNG, JPEG or WebP is a pinned
+  `npx sharp-cli@6.1.0` resize; an ICO is exported by magick at its own size (PNG32) and resized by sharp-cli; an SVG that wraps a bitmap
+  is extracted by a node one-liner and resized; a vector SVG names svgo (with its measured size) and a 32 px PNG. The estimate runs the same
+  settings in process (PNG compression 9, cover), so the printed size is the file the command writes (val5 vuetify-docs 1, val5 astro-bloomfolio 2,
+  val6 astrowind 2).
+
+- A below-need hint says how to get more pixels without a larger rendered size: Astro `<Image>`/`<Picture>` adds `densities` and keeps
+  `width`; next/image pass a larger `sizes` or let the loader pick from `deviceSizes`, keeping `width` and `height`; a plain `<img>` adds 2x and
+  3x srcset files and keeps the `width` attribute. Before, "raise the requested width" changed the rendered size on Astro (astrowind-rc7 2).
+
 - A sizes proposal is printed for a listing card that also has a resize width. Before, the width suppressed the "sizes X -> Y" line, so the
   readable hints dropped a change that hints.json carried (bakerydemo-rc6 2).
 
