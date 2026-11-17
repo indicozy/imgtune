@@ -181,6 +181,29 @@ describe("a vector (SVG) background layer keeps its file (princesspolly R2)", ()
   }, 120_000);
 });
 
+import { applyCdnPolicies, type Instance } from "../src/remote.js";
+
+describe("CDN policies leave a resize estimate alone (Fable review 3)", () => {
+  const instance = (over: Partial<Instance>): Instance =>
+    ({ kind: "srcset", bytes: 100_000, est: 0, estAggressive: 0, exact: 0, format: "jpeg", group: "g", qualityParam: "auto", ...over }) as Instance;
+
+  it("an f_auto jpeg with a resize estimate keeps the resize saving (the format policy only zeroes a quality claim)", () => {
+    const inst = instance({ formatAuto: true, resizeEst: true, est: 40_000, estAggressive: 40_000, qualityParam: "yes" });
+    applyCdnPolicies([inst], 1);
+    expect(inst.est).toBe(40_000);
+  });
+
+  it("a resize estimate in a q_auto group is not relabelled as the group's handled quality, and does not count toward it", () => {
+    const resized = instance({ resizeEst: true, est: 40_000, estAggressive: 40_000 });
+    const plain = instance({ est: 0, estAggressive: 0 });
+    applyCdnPolicies([resized, plain], 1);
+    expect(resized.est).toBe(40_000);
+    expect(resized.cdnQuality).toBeUndefined();
+    // The plain member of the group is judged on its own quality estimate (zero, so handled), and the resize is not in its sum.
+    expect(plain.cdnQuality?.saved).toBe(0);
+  });
+});
+
 // The srcset resize fallback's guards (Fable review 1): no survey, no animated file, a known format, and only when the served file is
 // wider than the candidate's width by the resize ratio.
 describe("srcset resize fallback guards", () => {

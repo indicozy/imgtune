@@ -3640,14 +3640,15 @@ export const CDN_AUTO_QUALITY_SHARE = 0.1;
 export function applyCdnPolicies(instances: Instance[], viewportCount: number): void {
   for (const inst of instances) {
     const lossless = inst.format === "jpeg" || inst.format === "png" || (inst.format === "gif" && inst.animated === undefined);
-    if (inst.formatAuto === true && inst.kind !== "skipped" && inst.kind !== "hidden" && lossless) {
+    // A resize estimate (resizeEst) is not a format or quality claim: the CDN's policies leave it alone.
+    if (inst.formatAuto === true && inst.kind !== "skipped" && inst.kind !== "hidden" && lossless && inst.resizeEst !== true) {
       inst.est = 0;
       inst.estAggressive = 0;
     }
   }
   const groups = new Map<string, Instance[]>();
   for (const inst of instances) {
-    if (inst.qualityParam !== "auto" || inst.kind === "skipped" || inst.kind === "hidden") continue;
+    if (inst.qualityParam !== "auto" || inst.kind === "skipped" || inst.kind === "hidden" || inst.resizeEst === true) continue;
     const list = groups.get(inst.group);
     if (list) list.push(inst);
     else groups.set(inst.group, [inst]);
