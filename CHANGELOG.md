@@ -318,6 +318,9 @@
 - Review fix: a media condition that holds at every scanned viewport (all, screen, (min-width: 0px), or sources that together cover
   each width) is not art direction. An img with no srcset whose src is not a media source's file is in scope.
 
+- Review fix: an unused font has its own id (`-unused`), so "not used" survives across views only where the face is unused at every
+  view. A cached copy (nothing transferred on the load) makes no unused or duplicate claim.
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

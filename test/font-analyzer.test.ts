@@ -202,6 +202,33 @@ describe("font analyzer: findings", () => {
     expect(unused?.details?.perViewport).toBe("all");
   });
 
+  it("an unused face has its own id ('-unused'), so 'not used' is kept only where it is unused at every view (review 5)", async () => {
+    const body = fixture("synthetic-sans-regular.woff2");
+    const url = "https://page.example.test/fonts/unused-id.woff2";
+    const out = await analyzer.analyze(
+      [record(url, body)],
+      ctx({
+        usedFonts: [{ family: "Other Family", weight: 400, style: "normal" }],
+        fontFaces: [{ family: "Synthetic Sans", weight: "400", style: "normal", status: "unloaded", url }],
+      }),
+    );
+    const unused = out.find((f) => f.title.includes("not used"));
+    expect(unused?.id).toMatch(/^font:[0-9a-f]{12}-unused$/);
+  });
+
+  it("a cached font (Content-Length 0, nothing transferred) makes no unused-bytes claim (review 5)", async () => {
+    const body = fixture("synthetic-sans-regular.woff2");
+    const url = "https://page.example.test/fonts/cached.woff2";
+    const out = await analyzer.analyze(
+      [record(url, body, { transferBytes: 0 })],
+      ctx({
+        usedFonts: [{ family: "Other Family", weight: 400, style: "normal" }],
+        fontFaces: [{ family: "Synthetic Sans", weight: "400", style: "normal", status: "unloaded", url }],
+      }),
+    );
+    expect(out.find((f) => f.title.includes("not used"))).toBeUndefined();
+  });
+
   it("a face the browser rendered with (status loaded) is never called unused", async () => {
     const body = fixture("synthetic-sans-regular.woff2");
     const url = "https://page.example.test/fonts/used.woff2";
