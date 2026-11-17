@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A response with no Content-Encoding whose wire size is unknown (zero or cached) is "unknown", so an SVG from it is saved on the brotli basis, not the raw one.
+
 - A font row with no saving says "not judged" when its use could not be judged, and "used" only when it was.
 
 - In a diff check, a resource row with no saving claims no bytes: a new one is not "added" at its full size, and it cannot grow.
