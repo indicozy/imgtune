@@ -124,6 +124,8 @@ export interface Hint {
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
   /** "approx": the sharpness bytes are an upscale estimate (the wider file was not measured). Printed as "est.". */
   sharpnessApprox?: true;
+  /** For a text-search location: "sizes" when the sizes attribute found the line, "name" for a URL, asset or rendition (see textSearchLine). */
+  textVia?: "sizes" | "name";
   /** The element is the page's largest contentful paint at some viewport (`lcpViewports`): sorted first (see lcp.ts). */
   lcp?: true;
   lcpViewports?: string[];
@@ -280,6 +282,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
       hint.sizesAuto = `auto, ${hint.sizes.proposed}`;
     }
     if (record.fix.formatHandled === true) hint.formatNote = `format handled by ${record.locator.loader} (f_auto)`;
+    if (record.locator.textVia !== undefined) hint.textVia = record.locator.textVia;
     if (record.locator.file !== undefined) {
       hint.file = record.locator.file;
       hint.line = record.locator.line;
@@ -702,7 +705,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
   if (hint.via === "prod-sourcemap") {
     lines.push("   located via the production source map: the component's definition; the image is inside it");
   } else if (hint.via === "text-search") {
-    lines.push("   located by text search (no framework source data on the page): the project's source names this image's URL or asset on this line; check the line before you edit it");
+    lines.push(`   ${textSearchLine(hint.textVia)}`);
   }
   if (hint.background === true) {
     lines.push("   css background: no sizes in CSS; serve a file at that width, or image-set() with the density or width variants");
@@ -994,12 +997,22 @@ export function renderTop(groups: HintGroup[]): string {
   return `${groups.map((group, i) => groupHeadLine(group, i + 1)).join("\n")}\n`;
 }
 
+/**
+ * The line that says how a text search found the image: by its URL, asset or rendition (the line names the image), or by its sizes
+ * attribute (the line writes the sizes this image renders with, so it is the element's own file).
+ */
+export function textSearchLine(textVia: Hint["textVia"]): string {
+  const head = "located by text search (no framework source data on the page): ";
+  if (textVia === "sizes") return `${head}the project's source writes this image's sizes attribute on this line; check the line before you edit it`;
+  return `${head}the project's source names this image's URL or asset on this line; check the line before you edit it`;
+}
+
 /** The text of a group: its call site, the combined sizes, each page's sizes and rendered widths, the ids, and the quality. */
 export function renderGroup(group: HintGroup, rank: number): string[] {
   const first = group.hints[0];
   const lines = [groupHeadLine(group, rank)];
   if (first.via === "text-search") {
-    lines.push("   located by text search (no framework source data on the page): the project's source names this image's URL or asset on this line; check the line before you edit it");
+    lines.push(`   ${textSearchLine(first.textVia)}`);
   }
   if (first.kind === "owner") {
     lines.push(

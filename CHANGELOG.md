@@ -62,6 +62,10 @@
   astrowind is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
   `index.astro`. When the sizes value occurs on exactly one source line, that line is the location (astrowind-rc5 1). A value
   written on more than one line, or too short to name one (`100vw`), falls back to the URL as before.
+- A sizes hint's file:line can be the file that writes the sizes attribute. The text search tries the image's URL, asset or
+  rendition first. The sizes value breaks a tie among those lines (narrowed by the owner files and the alt text, data files never
+  returned), or finds the line when the URL finds nothing. A URL with one line keeps that line, so the astrowind page case is not
+  changed when the URL is unique. The hint names the sizes attribute as the match.
 
 - A URL that takes a width parameter gets a make-it line that names the width too. An Unsplash avatar served at `w=64&dpr=2` for a
   75 device px need got "change the URL's parameters to fm=avif" and no w, and with the format already avif no line at all

@@ -54,6 +54,8 @@ export interface ImageLocator {
    * `prod-sourcemap` (a production build: the owner component's definition, through its chunk's source map).
    */
   via?: LocatorVia;
+  /** For a text search: the key that found the line, "sizes" for the sizes attribute, "name" for a URL, asset or rendition (see locate-text). */
+  textVia?: "sizes" | "name";
   line?: number;
   /**
    * The check of the resolved file:line (see LocatorKind). `image`: the line renders the image, so the source is verified.
