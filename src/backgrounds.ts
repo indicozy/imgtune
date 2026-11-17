@@ -308,40 +308,29 @@ function locatorOfBackground(
 }
 
 /**
- * Element groups that load the same served file (a shown copy with a URL) are one group: the sprite drawn by many elements
- * is one finding. A skipped copy shares a file without merging (it adds no bytes of its own).
+ * Element groups that load the same set of served files are one group: the sprite drawn by many elements is one finding. Groups
+ * that share only some of their files (a media swap, an image-set by DPR) stay apart, so one file's saving is never applied to
+ * another element's viewports (val4 review 2). A skipped copy shares a file without merging (it adds no bytes of its own).
  */
 function mergeBySharedFile(groups: Map<string, BackgroundInstance[]>): Map<string, BackgroundInstance[]> {
-  const parent = new Map<string, string>();
-  for (const key of groups.keys()) parent.set(key, key);
-  const root = (key: string): string => {
-    let k = key;
-    while (parent.get(k) !== k) k = parent.get(k) as string;
-    return k;
-  };
-  const firstGroupOfUrl = new Map<string, string>();
+  const signatureOf = (members: BackgroundInstance[]): string =>
+    [...new Set(members.filter((m) => m.url !== "" && m.skipped === undefined).map((m) => m.url))].sort().join("\n");
+  const out = new Map<string, BackgroundInstance[]>();
+  const bySignature = new Map<string, { key: string; count: number; members: BackgroundInstance[] }>();
   for (const [key, members] of groups) {
-    for (const m of members) {
-      if (m.url === "" || m.skipped !== undefined) continue;
-      const other = firstGroupOfUrl.get(m.url);
-      if (other === undefined) firstGroupOfUrl.set(m.url, key);
-      else {
-        const a = root(other);
-        const b = root(key);
-        if (a !== b) parent.set(b, a);
-      }
+    const signature = signatureOf(members);
+    if (signature === "") {
+      out.set(key, members);
+      continue;
     }
+    const entry = bySignature.get(signature);
+    if (entry) {
+      entry.count++;
+      entry.members.push(...members);
+    } else bySignature.set(signature, { key, count: 1, members: [...members] });
   }
-  const merged = new Map<string, BackgroundInstance[]>();
-  const groupCount = new Map<string, number>();
-  for (const [key, members] of groups) {
-    const r = root(key);
-    merged.set(r, [...(merged.get(r) ?? []), ...members]);
-    groupCount.set(r, (groupCount.get(r) ?? 0) + 1);
-  }
-  const named = new Map<string, BackgroundInstance[]>();
-  for (const [r, members] of merged) named.set((groupCount.get(r) ?? 1) > 1 ? `shared:${r}` : r, members);
-  return named;
+  for (const entry of bySignature.values()) out.set(entry.count > 1 ? `shared:${entry.key}` : entry.key, entry.members);
+  return out;
 }
 
 /** The member with the largest need among those that have one (the layer that sets the file's width). */
@@ -401,10 +390,14 @@ export function buildBackgroundRecords(input: {
     const shown = members.filter((m) => m.hidden === undefined);
     // The copy the record's layer, size and format come from: the reference viewport's shown copy, else the first shown one.
     const member = members.find((m) => m.viewport.name === refName && m.hidden === undefined) ?? shown[0] ?? members[0];
+    // The files this record shows (a media swap or an image-set draws more than one): the reference copy's file names the record.
+    const shownFiles = [...new Set(shown.filter((m) => m.url !== "" && m.skipped === undefined).map((m) => m.url))];
+    const primaryUrl = shownFiles.includes(member.url) ? member.url : (shownFiles[0] ?? member.url);
+    const primaryCopies = shown.filter((m) => m.url === primaryUrl);
     // The copy that sets the file's width: the widest need of any shown layer at any viewport.
-    const widest = widestOf(shown);
+    const widest = widestOf(primaryCopies) ?? widestOf(shown);
     const source = sources.get((widest ?? member).bg.index);
-    const url = member.url;
+    const url = primaryUrl;
     const perViewport: ImagePerViewport[] = [];
     for (const view of viewports) {
       const inView = members.filter((m) => m.viewport.name === view.name);
@@ -442,8 +435,14 @@ export function buildBackgroundRecords(input: {
     }
     const hiddenFix = hiddenFixCore(entries, viewportCount);
     // The file is resized once, to the widest need: its saving is that resize's, counted once for each page view where it is shown.
-    const shownViews = perViewport.filter(shownEntry).length;
-    const saved = widest !== undefined && shownViews > 0 ? (widest.est * shownViews) / viewportCount : 0;
+    // One saving per file: its widest shown copy's resize, for each page view that shows that file, summed over the files (val4 review 2).
+    const saved = shownFiles.reduce((sum, file) => {
+      const copies = shown.filter((m) => m.url === file && m.skipped === undefined);
+      const best = widestOf(copies);
+      if (best === undefined) return sum;
+      const views = new Set(copies.map((m) => m.viewport.name)).size;
+      return sum + (best.est * views) / viewportCount;
+    }, 0);
     const served = member.format;
     const animatedMember = members.find((m) => m.animated !== undefined);
     const lossless = losslessServed(served, animatedMember !== undefined);
@@ -454,6 +453,7 @@ export function buildBackgroundRecords(input: {
       `css background: layer ${member.layer + 1}, background-size "${sanitizeText(member.size, 60)}", drawn ${Math.round(member.displayedCss)} CSS px at the reference viewport`,
       "no sizes attribute in CSS: fix with a smaller file, or image-set() with the density or width variants the layer needs",
     ];
+    if (shownFiles.length > 1) notes.push(`${shownFiles.length} files for this element: each file's saving counts only the views that show it`);
     if (layerCount > 1 && widest !== undefined) {
       notes.push(`one file for ${layerCount} layers: width ${widest.needed} device px, the widest need (${widest.viewport.name}); the saving counts the file once`);
     }

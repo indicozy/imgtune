@@ -307,6 +307,10 @@
   member past the group's samples takes the group target, so its saving keeps a quality target; a withdrawn saving updates the vendor
   line and the format.
 
+- Review fix: a CSS background that draws more than one file (a media swap, an image-set by DPR) books each file's saving for the views
+  that show that file, not the widest file's saving for every view. Element groups merge only when they draw the same set of files, so one
+  file's saving never reaches another element's viewports. The record names the reference copy's file in its source and width.
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an
