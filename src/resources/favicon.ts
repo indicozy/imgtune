@@ -4,10 +4,39 @@
 // or an uncompressed BMP frame (8, 24 or 32 bit), decoded to pixels by decodeIcoBmp. Favicons are fetched once per site, so
 // every title says "per first visit".
 import sharp from "sharp";
+import { optimize } from "svgo";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceRecord } from "./types.js";
 import { cachedValue, digestOf } from "./cache.js";
 import { shellWord } from "../text.js";
-import { embeddedRasterData } from "./svg.js";
+import { MERGE_PATHS_MAX_BYTES, embeddedRasterData } from "./svg.js";
+
+/**
+ * The commands a favicon hint names, and the settings their estimate runs with. Every command is pinned to the version the
+ * estimate was matched against (an unpinned npx pulls the latest release, whose bytes nobody checked). The PNG is sharp's
+ * resize (fit cover) at compression 9, in both the command and the estimate; sharp-cli reads a PNG, JPEG, WebP or SVG directly.
+ */
+const SHARP_CLI = "npx sharp-cli@6.1.0";
+const SVGO_CLI = "npx svgo@4.1.0";
+const PNG_COMPRESSION = 9;
+/** The file the largest ICO frame is exported to (magick's PNG32, at the frame's own size). */
+const FRAME_FILE = "favicon-frame.png";
+/** The file an SVG that wraps a bitmap is extracted to. */
+const BITMAP_FILE = "favicon-bitmap";
+/** The optimised SVG a plain vector favicon is written to by svgo. */
+const SVG_OUT = "favicon-min.svg";
+/**
+ * Extracts the first embedded raster of an SVG (the data URI's base64, whitespace removed, as embeddedRasterData reads it) to the
+ * file named by the second argument. Node is the only dependency: it is on every machine that runs npm.
+ */
+const EXTRACT_SCRIPT = String.raw`node -e 'const fs=require("fs");const s=fs.readFileSync(process.argv[1],"utf8");const m=s.match(/data:image\/[a-z0-9.+-]+;base64,([^\x22\x27]*)/i);fs.writeFileSync(process.argv[2],Buffer.from(m[1].replace(/\s+/g,""),"base64"));'`;
+
+/** The sharp-cli command that writes `input` as a `px` square PNG to `output`: the command the PNG estimate runs in process. */
+export function sharpPngCommand(input: string, output: string, px: number): string {
+  return `${SHARP_CLI} -i ${shellWord(input)} -o ${shellWord(output)} -f png -c ${PNG_COMPRESSION} --fit cover resize ${px} ${px}`;
+}
+
+/** The file a favicon hint asks for: the favicon at 32 px, the apple-touch icon at 180 px. */
+const outputOf = (role: "favicon" | "apple-touch", px: number): string => (role === "apple-touch" ? `apple-touch-icon-${px}.png` : `favicon-${px}.png`);
 
 /** The elements that draw: an SVG with one of them is a drawing, even when it also embeds a bitmap (val6 review 6). */
 const DRAWING_ELEMENT = /<(path|rect|circle|ellipse|polygon|polyline|line|text|use)\b/i;
@@ -57,8 +86,11 @@ export interface RawFrame {
   bitDepth: number;
 }
 
-/** An image the re-encode can read: an encoded file (a PNG, or the body itself), or the pixels of a decoded ICO frame. */
-export type Frame = { encoded: Buffer } | RawFrame;
+/**
+ * An image the re-encode can read: an encoded file (a PNG, or the body itself), or the pixels of a decoded ICO frame. `fromIco`
+ * marks a PNG frame of an ICO: the command reads it as magick exports it (PNG32, sRGB 8-bit RGBA), so the estimate does the same.
+ */
+export type Frame = { encoded: Buffer; fromIco?: boolean } | RawFrame;
 
 interface IcoEntry {
   /** The frame's position in the ICO directory (0 is the first entry), as ImageMagick numbers the frames of a file. */
@@ -192,7 +224,7 @@ export function pickIcoFrame(ico: Buffer): PickedFrame | undefined {
   let best: { area: number; depth: number; picked: PickedFrame } | undefined;
   for (const entry of icoEntriesOf(ico)) {
     const frame: Frame | undefined = entry.data.subarray(0, 4).equals(PNG_MAGIC)
-      ? { encoded: entry.data }
+      ? { encoded: entry.data, fromIco: true }
       : decodeIcoBmp(entry.data, entry.width, entry.height);
     if (frame === undefined) continue;
     const area = entry.width * entry.height;
@@ -239,13 +271,14 @@ function iconNameOf(url: string): string {
  * The step that turns an ICO into a PNG the re-encode can read: the picked frame is exported first (sharp cannot read an ICO,
  * and imgtune writes no file). ImageMagick reads each frame of a file by its index, and `magick identify` lists them.
  */
-export function icoExportStep(url: string, picked: { index: number; width: number; height: number }, px = FAVICON_PX): string {
+export function icoExportStep(url: string, picked: { index: number; width: number; height: number }): string {
   const name = iconNameOf(url);
   const frame = shellWord(`${name}[${picked.index}]`);
-  // The export writes the frame at the size the estimate assumes: magick without a resize left a 48 px file (val5 vuetify-docs 1).
+  // magick writes the frame at its own size as 8-bit RGBA (PNG32). The resize is sharp's (sharpPngCommand), not magick's: magick
+  // resized to 48 px, and a resize with another encoder changed the bytes (val5 vuetify-docs 1, val6 astrowind 2).
   return (
     `export the largest frame first (${picked.width}x${picked.height}, directory entry ${picked.index}, the frame imgtune reads): ` +
-    `magick ${frame} -resize ${px}x${px} favicon-frame.png (ImageMagick; \`magick identify ${shellWord(name)}\` lists the frames)`
+    `magick ${frame} PNG32:${FRAME_FILE} (ImageMagick 7; on ImageMagick 6 use convert in its place; \`magick identify ${shellWord(name)}\` lists the frames)`
   );
 }
 
@@ -261,15 +294,36 @@ interface Reencode {
 async function reencode(frame: Frame, px: number): Promise<Reencode> {
   const isRaw = "raw" in frame;
   const source = isRaw ? frame.raw : frame.encoded;
-  const key = `favicon:png:${px}:${digestOf(source)}:${isRaw ? `${frame.width}x${frame.height}` : "encoded"}`;
+  // The version is in the key: a value stored by an older estimate (a different input for an ICO PNG frame) is not read back.
+  const kind = isRaw ? `${frame.width}x${frame.height}` : frame.fromIco ? "ico-rgba" : "encoded";
+  const key = `favicon:png:v2:${px}:${digestOf(source)}:${kind}`;
   return cachedValue(key, async () => {
     const dims = isRaw
       ? { width: frame.width, height: frame.height }
       : await sharp(frame.encoded).metadata().then((meta) => ({ width: meta.width ?? 0, height: meta.height ?? 0 }));
-    const input = isRaw ? sharp(frame.raw, { raw: { width: frame.width, height: frame.height, channels: 4 } }) : sharp(frame.encoded);
-    const out = await input.resize(px, px, { fit: "cover" }).png({ compressionLevel: 9 }).toBuffer();
+    const input = isRaw
+      ? sharp(frame.raw, { raw: { width: frame.width, height: frame.height, channels: 4 } })
+      : frame.fromIco
+        ? sharp(frame.encoded).toColourspace("srgb").ensureAlpha()
+        : sharp(frame.encoded);
+    const out = await input.resize(px, px, { fit: "cover" }).png({ compressionLevel: PNG_COMPRESSION }).toBuffer();
     return { bytes: out.length, width: px, height: px, sourceWidth: dims.width, sourceHeight: dims.height };
   });
+}
+
+/**
+ * The bytes `npx svgo@4.1.0 --precision=2` writes for an SVG: svgo's default preset at floatPrecision 2, one pass, the CLI's own
+ * settings (so the estimate and the command agree). Not run above MERGE_PATHS_MAX_BYTES, where mergePaths takes seconds.
+ */
+async function svgoBytesOf(body: Buffer): Promise<number | undefined> {
+  if (body.length > MERGE_PATHS_MAX_BYTES) return undefined;
+  try {
+    return await cachedValue(`favicon:svgo:v1:${digestOf(body)}`, async () =>
+      Buffer.byteLength(optimize(body.toString("utf8"), { multipass: false, plugins: [{ name: "preset-default", params: { floatPrecision: 2 } }] }).data),
+    );
+  } catch {
+    return undefined;
+  }
 }
 
 export const wantsRecord = (r: ResourceRecord): boolean =>
@@ -300,7 +354,9 @@ export const analyzer: ResourceAnalyzer = {
         // An SVG that only wraps a bitmap is re-encoded as that bitmap: svgo cannot shrink the bitmap (val5 astro-bloomfolio 2).
         const wrapped = isSvg ? bitmapWrapperOf(r.body.toString("utf8")) : undefined;
         const decoded = wrapped !== undefined || isSvg ? undefined : decodableOf(r, r.body);
-        const frame: Frame | undefined = wrapped !== undefined ? { encoded: wrapped.data } : decoded?.frame;
+        // A plain vector SVG is rasterised by sharp for the PNG option, as the sharp-cli command reads it.
+        const vector = isSvg && wrapped === undefined;
+        const frame: Frame | undefined = wrapped !== undefined ? { encoded: wrapped.data } : vector ? { encoded: r.body } : decoded?.frame;
         let measured: Reencode | undefined;
         if (frame !== undefined) {
           try {
@@ -310,27 +366,53 @@ export const analyzer: ResourceAnalyzer = {
           }
         }
         const source = measured !== undefined && measured.sourceWidth > 0 ? `${measured.sourceWidth}x${measured.sourceHeight}` : "not measured";
-        const saved = measured === undefined || small ? 0 : Math.max(0, r.bytes - measured.bytes);
+        // A vector favicon's saving is the SVG analyzer's (svgo on the same file), so this row claims none (as before).
+        const saved = measured === undefined || small || vector ? 0 : Math.max(0, r.bytes - measured.bytes);
+        const svgo = !small && vector ? await svgoBytesOf(r.body) : undefined;
+        const fileName = iconNameOf(r.url);
+        const outFile = outputOf(role, px);
+        const pngStep = (input: string): string => sharpPngCommand(input, outFile, px);
+        const estimateNote = `estimate: sharp-cli resize ${px}, fit cover, PNG compression ${PNG_COMPRESSION}`;
         const fix: string[] = [];
+        // Every line names the command that writes the file it asks for, from the source file as the page serves it. sharp cannot
+        // read an ICO, so an ICO starts with magick's export of the frame; sharp-cli does the resize in every case.
         if (!small && wrapped !== undefined) {
+          const bitmap = `${BITMAP_FILE}.${wrapped.format}`;
+          const extract = `${EXTRACT_SCRIPT} ${shellWord(fileName)} ${shellWord(bitmap)}`;
           fix.push(
-            measured !== undefined
-              ? `replace the SVG with a ${px}x${px} PNG (it only wraps an embedded ${wrapped.format} of ${source}; svgo cannot shrink the bitmap): ${kb(measured.bytes)} (from ${kb(r.bytes)})`
-              : `replace the SVG with a ${px}x${px} PNG (it only wraps an embedded ${wrapped.format}; not measured here)`,
+            `replace the SVG with a ${px}x${px} PNG (it only wraps an embedded ${wrapped.format}${measured !== undefined ? ` of ${source}` : ""}; svgo cannot shrink the bitmap): ` +
+              `extract the bitmap first (${extract}), then ${pngStep(bitmap)}` +
+              (measured !== undefined ? `: ${kb(measured.bytes)} (from ${kb(r.bytes)}, ${estimateNote})` : "; not measured here"),
           );
-        } else if (!small && isSvg) {
-          fix.push("serve it as an optimised SVG (svgo, default preset) or a 32 px PNG; an SVG icon scales at every size");
+        } else if (!small && vector) {
+          if (svgo !== undefined) {
+            fix.push(
+              `serve it as an optimised SVG (an SVG icon scales at every size): ${SVGO_CLI} --precision=2 ${shellWord(fileName)} -o ${SVG_OUT} ` +
+                `(svgo, default preset, floatPrecision 2): ${kb(svgo)} (from ${kb(r.bytes)})`,
+            );
+          } else {
+            fix.push(
+              `serve it as an optimised SVG (an SVG icon scales at every size): ${SVGO_CLI} --precision=2 ${shellWord(fileName)} -o ${SVG_OUT} ` +
+                `(svgo, default preset, floatPrecision 2; not measured here)`,
+            );
+          }
+          fix.push(
+            `or a ${px}x${px} PNG: ${pngStep(fileName)}` +
+              (measured !== undefined ? `: ${kb(measured.bytes)} (from ${kb(r.bytes)}, ${estimateNote})` : "; not measured here"),
+          );
         } else if (!small) {
-          // An ICO is read through its frame, so the command has to start from that frame: sharp cannot read an ICO.
-          const toPng = decoded?.ico !== undefined ? icoExportStep(r.url, decoded.ico, px) : undefined;
+          const icoFrame = decoded?.ico;
+          const chain =
+            icoFrame !== undefined
+              ? `${icoExportStep(r.url, icoFrame)}, then ${pngStep(FRAME_FILE)}`
+              : isIcoRecord(r, r.body)
+                ? `list the frames with magick identify ${shellWord(fileName)}, export the one to use with magick ${shellWord(`${fileName}[N]`)} PNG32:${FRAME_FILE} (ImageMagick 7; convert on ImageMagick 6), then ${pngStep(FRAME_FILE)}`
+                : pngStep(fileName);
           fix.push(
             measured !== undefined
-              ? toPng !== undefined
-                ? `replace with a ${px}x${px} PNG: ${toPng}: ${kb(measured.bytes)} (from ${kb(r.bytes)}, estimate: sharp resize ${px}, fit cover, PNG compression 9)`
-                : `replace with a ${px}x${px} PNG: re-encode it (sharp: resize ${px}, fit cover, PNG compression 9): ${kb(measured.bytes)} (from ${kb(r.bytes)})`
-              : `replace with a ${px}x${px} PNG: not measured here (an ICO with no PNG frame and no 8, 24 or 32-bit BMP frame, or not an image)`,
+              ? `replace with a ${px}x${px} PNG: ${chain}: ${kb(measured.bytes)} (from ${kb(r.bytes)}, ${estimateNote})`
+              : `replace with a ${px}x${px} PNG: ${chain}; not measured here (${isIcoRecord(r, r.body) ? "an ICO with no PNG frame and no 8, 24 or 32-bit BMP frame" : "not an image sharp can read"})`,
           );
-          if (role === "favicon") fix.push(`or an SVG favicon when the logo is vector: <link rel="icon" type="image/svg+xml" href="/icon.svg">`);
         }
         if (!small) fix.push(`point the <link rel="${role === "apple-touch" ? "apple-touch-icon" : "icon"}"> at the new file; it is fetched once per site, on a first visit`);
         findings.push({
@@ -351,6 +433,7 @@ export const analyzer: ResourceAnalyzer = {
             px,
             bytes: r.bytes,
             rebuiltBytes: measured?.bytes ?? null,
+            ...(svgo !== undefined ? { svgoBytes: svgo } : {}),
             ...(small ? { small: true } : {}),
             ...(wrapped !== undefined ? { wrapped: wrapped.format } : {}),
           },

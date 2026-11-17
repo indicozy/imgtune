@@ -1450,7 +1450,7 @@ describe("plain images with no srcset: resized variants, booked as resize", () =
 
   it("does not say the source is N px when the source is unknown: it names the served width and asks for a larger request", () => {
     const text = srcsetLineOf({ widths: [70, 112, 168], largest: 168, served: 96, display: 168, displayDpr: 3 });
-    expect(text).toContain("served at 96 px, the display needs up to 168 px at DPR 3: raise the requested width or add densities");
+    expect(text).toContain("served at 96 px, the display needs up to 168 px at DPR 3: <img>: add srcset with 2x and 3x files and keep the width attribute");
     expect(text).not.toContain("the source is");
     expect(text).not.toContain("so they do not cover");
     expect(isServedShortSrcset({ widths: [70], largest: 96, served: 96, display: 96 })).toBe(false);
@@ -1629,7 +1629,7 @@ describe("below-need and sizes slot wording (val4 react-dev 2, astro-docs 4)", (
       { viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 96, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } },
     ] as ImageRecord["perViewport"];
     const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
-    expect(text).toContain("   the largest variant is 56 px; the display needs up to 96 px at DPR 3: add a larger variant (or raise the requested width)");
+    expect(text).toContain("   the largest variant is 56 px; the display needs up to 96 px at DPR 3: add a larger variant; for more pixels without a larger rendered size, next/image: pass a larger sizes prop, or let the loader pick from deviceSizes; keep width and height, which set the layout");
     expect(text).not.toContain("width 56px (device pixels needed)");
   });
 
@@ -1659,7 +1659,7 @@ describe("below-need wording: one line, the resize target, and a hint of its own
     r.fix.width = 96;
     r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 56, servedBytes: 1388, undersized: true, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } }] as ImageRecord["perViewport"];
     const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
-    expect(text).toContain("add a larger variant (or raise the requested width) (resize target 96 px)");
+    expect(text).toContain("add a larger variant; for more pixels without a larger rendered size, next/image: pass a larger sizes prop, or let the loader pick from deviceSizes; keep width and height, which set the layout (resize target 96 px)");
   });
 
   it("a limited srcset with a below-need signal prints one line for the fact, not the srcset advice as well", () => {
@@ -1693,7 +1693,7 @@ describe("below-need wording when the source is the limit (rc5 astro-docs 1, bak
     r.fix.srcset = { widths: [96, 200], largest: 200, source: 400, served: 96, display: 168, displayDpr: 3 };
     r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 56, neededPx: 168, wantedPx: 168, servedBytes: 3000, undersized: true, loaded: true, servedPx: 96, belowNeed: { largestPx: 96, wantedPx: 168 } }] as ImageRecord["perViewport"];
     const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
-    expect(text).toContain("add a larger variant, up to the source's 400 px (or raise the requested width)");
+    expect(text).toContain("add a larger variant, up to the source's 400 px; for more pixels without a larger rendered size, next/image: pass a larger sizes prop, or let the loader pick from deviceSizes; keep width and height, which set the layout");
   });
 });
 
@@ -1745,5 +1745,39 @@ describe("a sizes proposal with a resize width is still printed (bakerydemo-rc6 
     expect(hint.sizes.proposed).toBe("(max-width: 640px) 100px, 180px");
     const text = renderHint(hint, 1).join("\n");
     expect(text).toContain("sizes 33vw -> (max-width: 640px) 100px, 180px (layout-formula)");
+  });
+});
+
+describe("more pixels without a larger rendered size, by framework (astrowind-rc7 2)", () => {
+  const widthRecord = () => {
+    const r = record("avatar-width", { saved: 0 });
+    r.fix.width = 144;
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 144, neededPx: 432, servedBytes: 1388, undersized: true, loaded: true, servedPx: 144, belowNeed: { largestPx: 144, wantedPx: 432 } }] as ImageRecord["perViewport"];
+    return hintsOf(page([r]))[0];
+  };
+
+  it("an Astro image adds densities and keeps width, which sets the rendered size", () => {
+    const text = renderHint({ ...widthRecord(), framework: "astro" }, 1).join("\n");
+    expect(text).toContain('densities={[1, 2, 3]}');
+    expect(text).toContain('keep width, which sets the rendered size in layout="fixed" and "constrained"');
+    expect(text).not.toContain("raise the requested width");
+  });
+
+  it("a next/image hint asks for sizes or deviceSizes and keeps width and height", () => {
+    const text = renderHint({ ...widthRecord(), framework: "next" }, 1).join("\n");
+    expect(text).toContain("next/image: pass a larger sizes prop, or let the loader pick from deviceSizes; keep width and height, which set the layout");
+    expect(text).not.toContain("densities");
+  });
+
+  it("a plain img adds 2x and 3x srcset files and keeps the width attribute", () => {
+    const text = renderHint({ ...widthRecord(), framework: undefined }, 1).join("\n");
+    expect(text).toContain("<img>: add srcset with 2x and 3x files and keep the width attribute");
+    expect(text).not.toContain("densities");
+  });
+
+  it("the served-short srcset line uses the same framework advice", () => {
+    expect(srcsetLineOf({ widths: [70, 112, 168], largest: 168, served: 96, display: 168, displayDpr: 3 }, "astro")).toContain(
+      'served at 96 px, the display needs up to 168 px at DPR 3: Astro <Image>/<Picture>: add densities={[1, 2, 3]}',
+    );
   });
 });
