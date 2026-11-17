@@ -209,6 +209,8 @@ export interface ImageFix {
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number };
   /** "approx": addedForSharpness is an upscale estimate (no measured file is wider than the one served). Absent when measured. */
   sharpnessApprox?: true;
+  /** The source file's width, when it is known (an Astro href's origWidth, or an original file's own width). See Instance.sourcePx. */
+  sourcePx?: number;
   /**
    * Set when the proposed sizes was dropped: its predicted outcome adds at least as many bytes as it saves (or saves none), so
    * it is not a saving. `sizes` is then absent (see sizes-outcome.ts).
@@ -771,6 +773,8 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
+    // The source's width, when it is known, on every record: a below-need hint says the source is the limit from it, with or without a srcset (astrowind-rc5 4).
+    if (member.sourcePx !== undefined) fix.sourcePx = member.sourcePx;
     if (member.cdnQuality !== undefined) fix.cdnQuality = { ...member.cdnQuality };
     if (member.formatAuto === true && lossless) fix.formatHandled = true;
     if (animatedMember?.animated !== undefined && hiddenFix?.shownIn.length !== 0) {

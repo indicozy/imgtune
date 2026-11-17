@@ -62,6 +62,9 @@
   astrowind is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
   `index.astro`. When the sizes value occurs on exactly one source line, that line is the location (astrowind-rc5 1). A value
   written on more than one line, or too short to name one (`100vw`), falls back to the URL as before.
+- A below-need image says the source is the limit whether or not it has a srcset: the record carries the source's width (`sourcePx`).
+  Before, only a srcset record had it, so an original whose 144 px file was needed at 432 px still got "add a larger variant".
+
 - The sharpness growth of an estimated upscale is capped at the source's width when it is known, and at three times the served width
   when it is not. Every growth that was not measured is marked "est." in the hints, the check report, the summary table, the
   comment and the JSON (`sharpnessGrowthApprox`). The per-image rows of a plain image without a srcset carry the same growth as its

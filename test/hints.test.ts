@@ -1704,3 +1704,17 @@ describe("small savings and hidden-only rows (rc5 astro-docs 2, 3)", () => {
     expect(text).not.toContain("saves 0 KB/view");
   });
 });
+
+describe("the source is the limit without a srcset (Fable review 5, astrowind-rc5 4)", () => {
+  it("says the source is the limit from the record's own source width, when there is no srcset", () => {
+    const r = record("avatar-144", { saved: 0 });
+    r.fix.sourcePx = 144;
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 144, neededPx: 144, wantedPx: 432, servedBytes: 9000, undersized: true, loaded: true, servedPx: 144, belowNeed: { largestPx: 144, wantedPx: 432 } }] as ImageRecord["perViewport"];
+    const hint = hintsOf(page([r]))[0];
+    expect(hint.srcset).toBeUndefined();
+    expect(hint.sourcePx).toBe(144);
+    const text = renderHint(hint, 1).join("\n");
+    expect(text).toContain("the source's own width (the source is 144 px): no larger variant can be made");
+    expect(text).not.toContain("add a larger variant");
+  });
+});

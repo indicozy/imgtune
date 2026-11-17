@@ -122,6 +122,8 @@ export interface Hint {
   /** `saved` = sizes + resize + quality (see ImageFix.bytes). `resize` is set only for a plain image with no srcset. */
   /** `notShown`: the bytes a loaded-but-not-shown element spends per view. Not a saving (the lazy or removal fix is not measured). */
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
+  /** The source file's width, when known, with or without a srcset: the below-need line names the source as the limit from it. */
+  sourcePx?: number;
   /** "approx": the sharpness bytes are an upscale estimate (the wider file was not measured). Printed as "est.". */
   sharpnessApprox?: true;
   /** For a text-search location: "sizes" when the sizes attribute found the line, "name" for a URL, asset or rendition (see textSearchLine). */
@@ -270,6 +272,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
       notes: record.evidence.notes,
     };
     if (record.fix.sharpnessApprox === true) hint.sharpnessApprox = true;
+    if (record.fix.sourcePx !== undefined) hint.sourcePx = record.fix.sourcePx;
     const lcpViewports = record.lcpViewports ?? [];
     if (lcpViewports.length > 0) {
       hint.lcp = true;
@@ -674,7 +677,7 @@ export function renderHint(hint: Hint, rank: number): string[] {
   }
   if (hint.belowNeed !== undefined) {
     const b = hint.belowNeed;
-    const source = hint.srcset?.source;
+    const source = hint.srcset?.source ?? hint.sourcePx;
     // The variants stop at the source's own width (srcsetWidthsOf caps them there): when the largest file is that width, no larger
     // variant can be made, and the make-it widths only save bytes. The line says so, so it does not ask for a larger variant (rc5
     // astro-docs 1, bakerydemo 3).
