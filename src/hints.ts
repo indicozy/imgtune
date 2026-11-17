@@ -15,7 +15,7 @@ import { srcsetWidthLabel, srcsetWidthsOf } from "./candidates.js";
 import { MAX_MAX_QUALITIES, MIN_MAX_QUALITIES, planQualityCap, qualitiesLine, type QualityCapPlan } from "./qualities-cap.js";
 import type { CandidateResult, MediaCodec } from "./media-encode.js";
 import { reasonText, type WidthPlan } from "./media-model.js";
-import { NEVER_SHOWN } from "./media-phase.js";
+import { NEVER_SHOWN, THIRD_PARTY_BLOCKED } from "./media-phase.js";
 import type { AnimatedFix, VideoRecord } from "./video-analysis.js";
 import { resourceLinesOf } from "./resources/report.js";
 import { VECTOR_BAR, VECTOR_LOOKS_MIN_BYTES, type VectorFix } from "./vector-art.js";
@@ -1262,6 +1262,8 @@ export function videoWhere(video: VideoRecord): string {
  * the same fraction of the bytes the page loads per view.
  */
 export function videoSavingOf(video: VideoRecord): { view: number; play: number } {
+  // A blocked host's video is not encoded: it has no saving, and its line says so (the totals and the lines agree).
+  if (video.notEncoded === THIRD_PARTY_BLOCKED) return { view: 0, play: 0 };
   if (video.steps === undefined || video.estimate === undefined) return { view: 0, play: 0 };
   const { audio, resolution, codec, quality } = video.steps;
   const play = audio + resolution + codec + quality;
@@ -1453,6 +1455,21 @@ function targetLines(video: VideoRecord, plan: WidthPlan): string[] {
  * levers; the target sources (or the widths table in audit); the evidence; and the saving. Without steps, the target and its
  * bytes only. Without an encode, the reason.
  */
+/**
+ * The host a video is hosted on, when its file is on another site than its page; undefined for the page's own site. A relative
+ * source is the page's own file.
+ */
+export function hostedOnOf(video: VideoRecord): string | undefined {
+  let absolute: string;
+  try {
+    absolute = new URL(video.src, video.page).href;
+  } catch {
+    return undefined;
+  }
+  if (isFirstParty(video.page, absolute)) return undefined;
+  return new URL(absolute).host;
+}
+
 /** The loading lever's line: the preload's bytes per view and the action (the markup's own attribute). */
 function loadingLineOf(video: VideoRecord): string {
   const loading = video.levers.loading as NonNullable<VideoRecord["levers"]["loading"]>;
@@ -1465,15 +1482,6 @@ function loadingLineOf(video: VideoRecord): string {
   return `   loading: ${attr} loads ${kb(loading.perViewBytes)}/view before play: ${action}`;
 }
 
-/** The host name of a URL, or the text itself when it does not parse. */
-function hostOfUrl(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
-}
-
 export function videoLines(video: VideoRecord, rank = 1): string[] {
   const lines = [`${rank}. ${safeText(video.id)}  ${JSON.stringify(safeText(videoWhere(video)))}  ${safeText(video.page)}`];
   lines.push(`   bytes: ${kb(video.bytes.perView)}/view (${viewBasisOf(video)}), ${kb(video.bytes.perPlay)}/play`);
@@ -1483,20 +1491,20 @@ export function videoLines(video: VideoRecord, rank = 1): string[] {
     lines.push(`   not encoded: ${reasonText(NEVER_SHOWN)}`);
     return lines;
   }
-  // A file on another site is the host's: its encode, codec, width, audio and poster are not in this repo, so only the markup's
-  // own levers (the preload) and the notes are offered (svelte-dev 5: the sveltejs.github.io file was called self-hosted).
-  if (!isFirstParty(video.page, video.src)) {
-    lines.push(`   file: third-party (${safeText(hostOfUrl(video.src))}), not in this repo: its encoding, codec and poster are the host's to set`);
-    if (video.levers.loading !== undefined) lines.push(loadingLineOf(video));
-    for (const note of video.levers.info) lines.push(`   info: ${safeText(note)}`);
-    return lines;
-  }
+  // A file on another site is labelled by its host, not as the site's own. Its encode is the same measurement; the hint is worded for a
+  // file this site does not serve itself (svelte-dev 5: a sveltejs.github.io file was called self-hosted).
+  const host = hostedOnOf(video);
+  if (host !== undefined) lines.push(`   hosted on ${safeText(host)}`);
   const est = video.estimate;
   if (est !== undefined && video.steps !== undefined) {
     const s = video.steps;
     lines.push(`   audio: drop the track (muted video): saves ${kb(s.audio)}/play est.`);
     lines.push(`   resolution: serve ${est.width}px: saves ${kb(s.resolution)}/play est.`);
-    lines.push(`   re-encode (${codecName(est.codec)} CRF ${est.quality}): saves ${kb(s.codec)}/play est.`);
+    lines.push(
+      host !== undefined
+        ? `   re-encode and re-upload it, or ask the host (${codecName(est.codec)} CRF ${est.quality}): saves ${kb(s.codec)}/play est.`
+        : `   re-encode (${codecName(est.codec)} CRF ${est.quality}): saves ${kb(s.codec)}/play est.`,
+    );
   }
   if (video.levers.loading !== undefined) lines.push(loadingLineOf(video));
   if (video.levers.codec !== undefined) lines.push("   codec: no AV1 source: serve AV1 first, H.264 fallback");
@@ -1527,11 +1535,7 @@ export function videoLines(video: VideoRecord, rank = 1): string[] {
 export function renderVideoHints(videos: VideoRecord[]): string {
   if (videos.length === 0) return "";
   const body = videos.flatMap((video, i) => videoLines(video, i + 1));
-  const thirdParty = videos.filter((video) => !isFirstParty(video.page, video.src)).length;
-  const selfHosted = videos.length - thirdParty;
-  const kind =
-    thirdParty === 0 ? "self-hosted files" : selfHosted === 0 ? "third-party files (not in this repo)" : `${selfHosted} self-hosted, ${thirdParty} third-party (not in this repo)`;
-  return `${videos.length} video(s) on the page(s), ${kind}:\n${body.join("\n")}\n`;
+  return `${videos.length} video(s) on the page(s):\n${body.join("\n")}\n`;
 }
 
 /**

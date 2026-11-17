@@ -330,6 +330,11 @@
   below-need line names the resize target on a plain image; a limited srcset with a below-need signal prints one line for that fact;
   an image with only the below-need signal has a hint.
 
+- Video on another site follows the third-party rules for images: by default it is measured and hinted; under
+  --block-third-party its host is blocked unless --allow-host names it. A blocked video is not encoded, takes no budget slot and
+  adds nothing to the totals (its line says so). A third-party video is labelled "hosted on <host>" and its encode is worded
+  "re-encode and re-upload it, or ask the host". The totals read the same encode figures the lines print (review 6, revised).
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

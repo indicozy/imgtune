@@ -26,6 +26,7 @@ import {
   renderVideoHints,
   videoLines,
   onePerFile,
+  videoSavingOf,
   videoTotalsLine,
   encoderRecipe,
   sourceCapLine,
@@ -39,6 +40,7 @@ import {
 import { renderMarkdown, renderPage, type PageResult } from "../src/remote.js";
 import { planQualityCap } from "../src/qualities-cap.js";
 import { clusterVideoWidths, reasonText } from "../src/media-model.js";
+import { THIRD_PARTY_BLOCKED } from "../src/media-phase.js";
 import type { AnimatedFix, VideoRecord } from "../src/video-analysis.js";
 import type { CandidateResult } from "../src/media-encode.js";
 import { candidateOf, okPage, otherPage, videoOf } from "./page-fixtures.js";
@@ -1001,7 +1003,7 @@ describe("video hints (levers, target, bytes, evidence)", () => {
     expect(text).toContain("loads 500 KB/view before play");
   });
 
-  it("calls a video on another site third-party, not self-hosted, and offers only the markup's preload lever (val4 svelte-dev 5)", () => {
+  it("labels a video on another site by its host, and words its encode for a file the site does not serve (val4 svelte-dev 5, review 6)", () => {
     const video = videoOf({
       page: "http://127.0.0.1:4306/",
       src: "https://sveltejs.github.io/assets/svelte-origins-preview.mp4",
@@ -1012,18 +1014,32 @@ describe("video hints (levers, target, bytes, evidence)", () => {
       steps: { audio: 100 * 1024, resolution: 500 * 1024, codec: 1000 * 1024, quality: 0 },
     });
     const text = [renderVideoHints([video]), ...videoLines(video, 1)].join("\n");
-    expect(text).toContain("1 video(s) on the page(s), third-party files (not in this repo):");
+    expect(text).toContain("1 video(s) on the page(s):");
     expect(text).not.toContain("self-hosted");
-    expect(text).toContain("file: third-party (sveltejs.github.io), not in this repo");
+    expect(text).toContain("hosted on sveltejs.github.io");
+    expect(text).toContain("re-encode and re-upload it, or ask the host (av1 CRF 32): saves");
+    expect(text).toContain("audio: drop the track (muted video): saves");
     expect(text).toContain("loads 500 KB/view before play");
-    expect(text).not.toContain("re-encode");
-    expect(text).not.toContain("AV1");
-    expect(text).not.toContain("poster:");
   });
 
-  it("says self-hosted for a video on the page's own site", () => {
+  it("a blocked host's video is not encoded: its line says so, and it has no saving in the totals", () => {
+    const video = videoOf({
+      page: "http://127.0.0.1:4306/",
+      src: "https://cdn.vendor.test/v.mp4",
+      // A blocked host is never fetched or encoded: no estimate and no steps, only the reason.
+      notEncoded: THIRD_PARTY_BLOCKED,
+    });
+    const text = videoLines(video, 1).join("\n");
+    expect(text).toContain("not encoded: the host is blocked (--block-third-party)");
+    expect(text).not.toContain("saves");
+    expect(videoSavingOf(video)).toEqual({ view: 0, play: 0 });
+    expect(videoTotalsLine([video])).toMatch(/saveable 0 KB\/view/);
+  });
+
+  it("says nothing about self-hosting for a video on the page's own site", () => {
     const video = videoOf({ page: "https://example.test/", src: "https://example.test/intro.mp4" });
-    expect(renderVideoHints([video])).toContain("1 video(s) on the page(s), self-hosted files:");
+    expect(renderVideoHints([video])).toContain("1 video(s) on the page(s):");
+    expect(renderVideoHints([video])).not.toContain("hosted on");
   });
 
   it("prints page-derived names as JSON strings, so a quote or a newline stays data", () => {
