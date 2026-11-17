@@ -325,22 +325,30 @@ export function sizeCheckSrcsetOf(img: { srcset: string; sources?: PictureSource
 }
 
 /**
- * Whether a URL already carries the change a hint would ask for: its width parameter is the width the layout needs (the largest over the
- * viewports) and its format parameter is the best format. Then there is nothing left to resize or convert: the hint is applied, not a saving
- * (radix-website-rc8 1: w=75&fm=avif was still listed as "change to w=75", with "saves 1 KB").
+ * Which parts of a hint's change a URL already carries, read separately (Fable review 3 on f6c1929): `resize` when its w parameter is the
+ * largest need over the viewports (no single width is left to resize to), `format` when its format parameter is the best format. A URL
+ * that carries only one part keeps the other part's saving.
  */
-export function urlCarriesProposal(src: string, loader: string, width: number | undefined, best: string | undefined): boolean {
-  if (width === undefined || !(width > 0) || urlParamsOf(loader, src) !== "params") return false;
+export interface CarriedParts {
+  resize: boolean;
+  format: boolean;
+}
+
+export function urlCarriedParts(src: string, loader: string, width: number | undefined, best: string | undefined): CarriedParts {
+  const none: CarriedParts = { resize: false, format: false };
+  if (urlParamsOf(loader, src) !== "params") return none;
   let url: URL;
   try {
     url = new URL(src);
   } catch {
-    return false;
+    return none;
   }
   const w = Number(url.searchParams.get("w"));
-  if (!(w > 0) || Math.round(width) !== w) return false;
   const format = url.searchParams.get("fm") ?? url.searchParams.get("format");
-  return best === undefined || format === best;
+  return {
+    resize: width !== undefined && width > 0 && w > 0 && Math.round(width) === w,
+    format: best === undefined || format === best,
+  };
 }
 
 /**

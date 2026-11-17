@@ -14,7 +14,7 @@ import {
   type SizesResult,
 } from "./layout.js";
 import { COMPONENT_NAME, loaderName, sanitizeText, urlPattern, type LocatorKind, type LocatorVia, type OwnerSource } from "./locate.js";
-import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, urlCarriesProposal, urlParamsOf, type ProposalPoint } from "./candidates.js";
+import { allSrcsetOf, plainGrowthOf, sizeCheckSrcsetOf, srcsetWidthsOf, undersizedProposal, urlCarriedParts, urlParamsOf, type ProposalPoint } from "./candidates.js";
 import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
@@ -214,6 +214,8 @@ export interface ImageFix {
   belowNeedAdds?: number;
   /** "approx": addedForSharpness is an upscale estimate (no measured file is wider than the one served). Absent when measured. */
   sharpnessApprox?: true;
+  /** The URL carries the resize part of the proposal but not the format: the format advice stays (no saving of its own). */
+  formatPending?: true;
   /** The source file's width, when it is known (an Astro href's origWidth, or an original file's own width). See Instance.sourcePx. */
   sourcePx?: number;
   /**
@@ -247,6 +249,17 @@ export interface ImageFix {
  */
 export function losslessServed(format: string | undefined, animated: boolean): boolean {
   return format === "jpeg" || format === "png" || (format === "gif" && !animated);
+}
+
+/**
+ * The byte fields once the URL carries the resize part: that part is zeroed and nothing else changes. The quality and the sizes parts stay,
+ * and so does the sharpness (Fable review 3 on f6c1929).
+ */
+export function withCarriedResize(bytes: ImageFix["bytes"]): ImageFix["bytes"] {
+  const resize = bytes.resize ?? 0;
+  if (!(resize > 0)) return bytes;
+  const resized = Math.min(resize, bytes.saved);
+  return { ...bytes, saved: bytes.saved - resized, resize: resize - resized };
 }
 
 /** The fix of a loaded-but-not-shown element, by case (see HiddenFix.action). */
@@ -626,6 +639,7 @@ export function hasFix(record: ImageRecord): boolean {
   return (
     record.fix.vendor !== undefined ||
     record.fix.bytes.saved > 0 ||
+    record.fix.formatPending === true ||
     (record.fix.sizes !== undefined && record.fix.sizes.value !== record.current.sizes) ||
     record.perViewport.some((p) => p.belowNeed !== undefined)
   );
@@ -857,10 +871,17 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }
         : { saved: savedEff, addedForSharpness, sizes: savedSizesEff, quality: savedEff - savedSizesEff },
     };
-    // A URL that already carries the proposed width and format is applied: its resize is not a saving left to make (radix-website-rc8 1).
+    // A URL that already carries part of the proposal is applied for that part only (radix-website-rc8 1, Fable review 3): the resize
+    // part is zeroed when its w is the largest need. The quality and the other viewports' savings stay; the format part has no bytes of its own
+    // here (a lossless file's format is the advice, never a saving), so a format not yet applied keeps its advice (formatPending).
     const proposedWidth = members.length > 0 ? Math.max(...members.map((m) => Math.max(0, wantedOf(m)))) : undefined;
-    if (urlCarriesProposal(member.img.currentSrc, locator.loader, proposedWidth, served)) {
-      fix.bytes = { saved: 0, addedForSharpness: 0, sizes: 0, quality: 0, resize: 0 };
+    const carried = urlCarriedParts(member.img.currentSrc, locator.loader, proposedWidth, best);
+    if (carried.resize && fix.bytes.resize !== undefined && fix.bytes.resize > 0) {
+      fix.bytes = withCarriedResize(fix.bytes);
+      // A mobile viewport that needs well under the URL's w is over-fetched: a single width cannot fix it, a srcset would, and it is not counted.
+      const overFetch = members.some((m) => proposedWidth !== undefined && wantedOf(m) > 0 && wantedOf(m) * 2 <= proposedWidth);
+      if (overFetch) notes.push("the URL's w is the largest need: smaller files for the smaller viewports need a srcset, and are not counted");
+      if (!carried.format && lossless && best !== served) fix.formatPending = true;
     }
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
     if (belowNeedAdds > 0) fix.belowNeedAdds = Math.round(belowNeedAdds);
@@ -880,7 +901,8 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       fix.noSaving = `sizes proposal left out: ${left}`;
       notes.push(`sizes proposal left out: ${left}`);
     }
-    if (plainNoSrcset && savedEff > 0) {
+    // The srcset advice follows the saving that remains after the carried parts are zeroed (Fable review 3).
+    if (plainNoSrcset && fix.bytes.saved > 0) {
       // The source width caps the variants when it is known; without it nothing is capped (the variants are the needs).
       const sourceWidth = member.sourcePx;
       const served = member.pixelWidth > 0 ? member.pixelWidth : undefined;
@@ -1031,7 +1053,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     record.fix.bytes.quality = 0;
     // The fields that name the saving follow it: the vendor line's saved bytes, and an AVIF format that was chosen for the saving.
     if (record.fix.vendor !== undefined) record.fix.vendor.saved = record.fix.bytes.saved;
-    if (record.fix.bytes.saved <= 0 && record.fix.format !== undefined && record.current.format !== undefined) record.fix.format = record.current.format;
+    if (record.fix.bytes.saved <= 0 && record.fix.format !== undefined && record.current.format !== undefined && record.fix.formatPending !== true) record.fix.format = record.current.format;
     record.evidence.notes.push("quality: no scored target for this image's group, so its quality saving is not claimed");
   }
   return records;
