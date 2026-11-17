@@ -4,16 +4,26 @@
 // The check is conservative: it only ever removes a hidden element from the never-shown and responsive advice. A pair is a
 // copy the page keeps for the other scheme, so the advice must not tell the agent to remove it.
 
-/** The display utilities a colour-scheme variant can switch: `dark:hidden`, `light:block` and the like (the own-class pattern). */
-const DISPLAY = "(hidden|block|flex|inline|inline-block|inline-flex|grid|contents|table|none)";
-// A variant whose display part is a utility or any class with `hidden` in it (`light:sl-hidden` in Starlight, `dark:tw-hidden`).
-const THEME_DISPLAY = new RegExp(`(^|:)(dark|light):(${DISPLAY}|[\\w-]*hidden)$`);
 /**
- * A named visibility switch: `uwu-visible` shows its copy only while <html> carries the `uwu` mode class (react-dev's logo; the
- * mode is set by a script, and the scan never sets it). Only the `-visible` form: a `mobile-hidden` helper is a breakpoint twin,
- * which the advice still names.
+ * The display values a colour-scheme variant can switch: `dark:hidden`, `light:block` and the like. A namespaced hidden is taken only
+ * for the two prefixes the common frameworks write (`light:sl-hidden` in Starlight, `dark:tw-hidden` in Tailwind); `dark:overflow-hidden`
+ * sets overflow, not display, and is not a pair.
  */
-const SWITCH_TOKEN = /^[a-z][\w]*-visible$/i;
+const DISPLAY = "(hidden|none|block|inline|inline-block|inline-flex|flex|grid|contents|table)";
+const THEME_DISPLAY = new RegExp(`(^|:)(dark|light):((?:sl-|tw-)?${DISPLAY})$`);
+/**
+ * A named visibility switch whose mode is known: `uwu-visible` shows its copy only while <html> carries the `uwu` mode class (react-dev's
+ * logo; the scan never sets it). The mode is a known colour or site mode (MODE_CLASSES), a `theme-*` class, or a class on <html> or
+ * <body> of this read. `overflow-visible`, `is-visible`, `focus-visible` and the breakpoint twins `mobile-visible` are not switches.
+ */
+const SWITCH_TOKEN = /^([a-z][\w-]*)-visible$/i;
+const MODE_CLASSES = new Set(["dark", "light", "uwu"]);
+const modeOf = (token: string, rootTokens: ReadonlySet<string>): boolean => {
+  const m = SWITCH_TOKEN.exec(token);
+  if (m === null) return false;
+  const mode = m[1].toLowerCase();
+  return MODE_CLASSES.has(mode) || mode.startsWith("theme") || rootTokens.has(mode);
+};
 /** The display utilities a plain class can set on the element itself. */
 const DISPLAY_TOKEN = /^(hidden|block|flex|inline|inline-block|inline-flex|grid|contents|table)$/;
 /** A class or attribute that marks a colour-scheme root (`.dark`, `.light`, a data-theme marker). */
@@ -37,7 +47,8 @@ const tokensOf = (classes: string | undefined): string[] => (classes ?? "").spli
  */
 export function isThemePair(classes: readonly string[] | undefined): boolean {
   if (classes === undefined || classes.length === 0) return false;
-  const switchToken = (t: string): boolean => THEME_DISPLAY.test(t) || SWITCH_TOKEN.test(t);
+  const rootTokens = new Set([...tokensOf(classes[THEME_ANCESTOR_DEPTH + 1]), ...tokensOf(classes[THEME_ANCESTOR_DEPTH + 2])]);
+  const switchToken = (t: string): boolean => THEME_DISPLAY.test(t) || modeOf(t, rootTokens);
   const own = tokensOf(classes[0]);
   if (own.some(switchToken)) return true;
   const wrappers = classes.slice(1, THEME_ANCESTOR_DEPTH + 1);

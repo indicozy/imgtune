@@ -61,7 +61,7 @@ describe("isThemePair (val3 bug 2, review 7)", () => {
 // val4/rc5 (starlight-rc5 5, react-dev-rc5 7): a theme variant whose display part is any class with `hidden`, and a named visibility
 // switch whose state class is on <html> (the scan never sets it).
 describe("isThemePair (rc5: theme logos)", () => {
-  it("accepts a colour-scheme variant of any hidden class (light:sl-hidden, dark:tw-hidden, light:hidden)", () => {
+  it("accepts a colour-scheme variant of a display value, or a framework-prefixed hidden (light:sl-hidden, dark:tw-hidden, light:hidden)", () => {
     expect(isThemePair(at("light:sl-hidden print:hidden"))).toBe(true);
     expect(isThemePair(at("dark:tw-hidden w-4"))).toBe(true);
     expect(isThemePair(at("light:hidden"))).toBe(true);
@@ -69,11 +69,29 @@ describe("isThemePair (rc5: theme logos)", () => {
     expect(isThemePair(at("print:hidden w-4", WRAPPER))).toBe(false);
   });
 
-  it("treats a named -visible switch on the element or a wrapper as a pair (react-dev uwu-visible)", () => {
+  it("treats a -visible switch as a pair only when its mode is known (react-dev uwu-visible, theme-* and a root class)", () => {
+    expect(isThemePair(at("theme-wide-visible"))).toBe(true);
+    // A -visible switch is a pair when its mode is a class on <html> in this read; another root class does not name it.
+    expect(isThemePair(at("desktop-visible", [], "desktop"))).toBe(true);
+    expect(isThemePair(at("desktop-visible", [], "desktop-mode"))).toBe(false);
     expect(isThemePair(at("uwu-visible mb-10 lg:mb-8 h-24 lg:h-32"))).toBe(true);
     expect(isThemePair(at("", ["flex items-center", "uwu-visible flex items-center justify-center h-full", "nav"]))).toBe(true);
     // A breakpoint helper is not a switch: the advice still names the responsive twin.
     expect(isThemePair(at("mobile-hidden", ["section"]))).toBe(false);
+  });
+
+  it("does not treat ordinary -visible utilities or breakpoint twins as a switch (hidden images stay findings)", () => {
+    expect(isThemePair(at("overflow-visible hidden", WRAPPER))).toBe(false);
+    expect(isThemePair(at("is-visible hidden", WRAPPER))).toBe(false);
+    expect(isThemePair(at("focus-visible hidden", WRAPPER))).toBe(false);
+    expect(isThemePair(at("mobile-visible hidden", WRAPPER))).toBe(false);
+    expect(isThemePair(at("desktop-visible", ["section"]))).toBe(false);
+    expect(isThemePair(at("", ["overflow-visible", "carousel", "section"]))).toBe(false);
+  });
+
+  it("does not take overflow-hidden for a display variant (dark:overflow-hidden is no pair)", () => {
+    expect(isThemePair(at("dark:overflow-hidden w-4", WRAPPER))).toBe(false);
+    expect(isThemePair(at("light:overflow-hidden", ["", "", "", ""]))).toBe(false);
   });
 
   it("treats a scheme root on <html> as a root whatever its value: class or data-theme, light or dark", () => {

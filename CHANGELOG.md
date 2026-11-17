@@ -94,8 +94,9 @@
   (react-dev-rc5 2 and 4).
 
 - A theme logo is not "remove it". A colour-scheme copy whose display class is any `hidden` variant (`light:sl-hidden` on Starlight's
-  dark logo, `dark:tw-hidden`) is a pair, and so is a named `-visible` switch (react-dev's `uwu-visible` logo, shown only while
-  <html> carries the `uwu` mode class). Before, the scan ran in light mode and could not flip those classes, so the logo got the
+  dark logo, `dark:tw-hidden`) is a pair, and so is a `-visible` switch whose mode is known (react-dev's `uwu-visible` logo, shown
+  only while <html> carries the `uwu` mode class; a `theme-*` class or a class on <html>/<body>). `overflow-visible`, `is-visible` and
+  the breakpoint twins are not switches, and `dark:overflow-hidden` is not a display variant. Before, the scan ran in light mode and could not flip those classes, so the logo got the
   "never shown on load: remove it" advice (starlight-rc5 5, react-dev-rc5 7). The pair check is unchanged for breakpoint twins
   (`mobile-hidden`), which still get the responsive-twin advice.
 
