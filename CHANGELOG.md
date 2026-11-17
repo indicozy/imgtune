@@ -2,6 +2,11 @@
 
 ## 0.4.0 (2026-11-16)
 
+- Minify estimate calibrated (validation 5, tldraw 1). The saving was the share that comments and whitespace take, about a fifth of
+  what a minifier saved on the tldraw bundles (23% and 29% strip, 43% and 53% measured). The saved share is now the strip share
+  times 1.85 (fitted on those two files, capped at 70%), labelled an estimate calibrated on measured minifier output. The report
+  gate still reads the raw strip share, so no new file is reported. The title no longer says "a floor".
+
 - `scan --locate-only` finds the source of an image the dev build cannot name, by a search of the project text. Before, an Astro,
   Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the
   flagged images on the validation apps: vuetify-docs, astrowind, bakerydemo, tldraw). A flagged image with no file after the join is

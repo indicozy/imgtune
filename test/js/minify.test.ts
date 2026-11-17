@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { looksUnminified, minifiedSize, minifyVerdict, minifyWorthReporting, MINIFY_MIN_BYTES, MINIFY_MIN_SAVING } from "../../src/js/minify.js";
+import { calibratedSavedShare, looksUnminified, MINIFY_MIN_BYTES, MINIFY_MIN_SAVING, MINIFY_SAVED_CAP, minifiedSize, minifyVerdict, minifyWorthReporting } from "../../src/js/minify.js";
 
 describe("looksUnminified", () => {
   it("flags indented, multi-line code", () => {
@@ -116,6 +116,40 @@ describe("minify thresholds", () => {
     expect(await minifyVerdict(pretty.slice(0, 1000), "js")).toBeUndefined();
     const minified = "a".repeat(6_000);
     expect(await minifyVerdict(minified, "js")).toBeUndefined();
+  });
+});
+
+describe("calibrated saved share (val5 tldraw 1)", () => {
+  // Measured on the tldraw validation build: src-BNe2pY5Z.js strip 22.8% -> 43.2% saved; commenting-DJZpCvI9.js 29.1% -> 53.2%.
+  it("reproduces both measured tldraw files within 10%", () => {
+    expect(Math.abs(calibratedSavedShare(0.228) - 0.432) / 0.432).toBeLessThan(0.1);
+    expect(Math.abs(calibratedSavedShare(0.291) - 0.532) / 0.532).toBeLessThan(0.1);
+  });
+
+  it("is zero for no strip and capped at MINIFY_SAVED_CAP", () => {
+    expect(calibratedSavedShare(0)).toBe(0);
+    expect(calibratedSavedShare(0.9)).toBe(MINIFY_SAVED_CAP);
+  });
+
+  it("keeps the report gate on the raw strip share: a 19% strip is not reported even though it calibrates high", async () => {
+    // One unindented line with a block comment of about 15% of the file: looksUnminified (comments over 2%) and a raw strip
+    // share under MINIFY_MIN_SAVING, so no verdict, even though the calibrated share of 15% would be about 28%.
+    const body = Array.from({ length: 300 }, (_, i) => `const v${i}=compute(${i})+offset;`).join("");
+    const pad = "x".repeat(Math.round((body.length * 0.15) / 0.85));
+    const text = `${body}/*${pad}*/`;
+    const strip = (Buffer.byteLength(text) - (await minifiedSize(text, "js"))!) / Buffer.byteLength(text);
+    expect(strip).toBeGreaterThan(0.1);
+    expect(strip).toBeLessThan(MINIFY_MIN_SAVING);
+    expect(calibratedSavedShare(strip)).toBeGreaterThan(MINIFY_MIN_SAVING);
+    expect(await minifyVerdict(text, "js")).toBeUndefined();
+  });
+
+  it("returns the calibrated saved share and a minified size that matches it", async () => {
+    const pretty = Array.from({ length: 300 }, (_, i) => `    const value${i} = compute(${i}) + offset; // step ${i}`).join("\n");
+    const verdict = await minifyVerdict(pretty, "js");
+    expect(verdict).toBeDefined();
+    expect(verdict!.savedShare).toBeCloseTo(calibratedSavedShare(verdict!.strippedShare), 10);
+    expect(verdict!.minifiedBytes).toBe(Math.round(verdict!.bytes * (1 - verdict!.savedShare)));
   });
 });
 

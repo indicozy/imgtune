@@ -1,13 +1,28 @@
 // Unminified JS and CSS: a cheap pre-filter (looksUnminified), a size estimate of the minified text (minifiedSize), and the
 // verdict that decides whether a file is reported (minifyVerdict). esbuild is not a dependency of this package and is not in
-// its lockfile, so the size is the built-in estimate: comments and whitespace are removed, and nothing is renamed or
-// dropped. That under-counts what a real minifier saves, so the estimate is a floor, and the finding is marked as one.
-// Pure apart from the async signature, which a measured minifier would need.
+// its lockfile, so the size is built in: comments and whitespace are removed (minifiedSize, the strip share), and the saved
+// share is then calibrated against measured minifier output (calibratedSavedShare). A real minifier also mangles names and
+// drops dead code, which the strip does not see, so the strip share alone is a floor (validation tldraw 1: 23% and 29% strip
+// shares, measured 43% and 53% saved). Pure apart from the async signature, which a measured minifier would need.
 
 /** A file smaller than this is never reported: the saving is too small to act on. */
 export const MINIFY_MIN_BYTES = 5 * 1024;
-/** A file is reported only when minifying saves at least this share of its bytes. */
+/** A file is reported only when stripping comments and whitespace saves at least this share of its bytes (the raw strip share). */
 export const MINIFY_MIN_SAVING = 0.2;
+/**
+ * The calibration: the saved share is the strip share times this multiplier. Fitted on the two tldraw files that were minified
+ * and measured on the transfer (validation-0.4, runs/tldraw): src-BNe2pY5Z.js strip 22.8% -> measured 43.2% (x1.89),
+ * commenting-DJZpCvI9.js strip 29.1% -> measured 53.2% (x1.83). The mean is 1.86; 1.85 is used. Two files from one app, so
+ * this is an estimate with a band of about +-10% on those files, not a law for every bundle.
+ */
+export const MINIFY_SAVED_MULTIPLIER = 1.85;
+/** The most a minifier is assumed to save on the calibrated estimate. A guess above the measured files; it caps the multiplier. */
+export const MINIFY_SAVED_CAP = 0.7;
+
+/** The calibrated saved share of a file whose strip share (comments and whitespace only) is `stripShare`. */
+export function calibratedSavedShare(stripShare: number): number {
+  return Math.min(MINIFY_SAVED_CAP, Math.max(0, stripShare) * MINIFY_SAVED_MULTIPLIER);
+}
 /** Thresholds of looksUnminified: a file under AVG_LINE characters per line, over WHITESPACE of whitespace, or over COMMENT of
  * block comments, is unminified. These are a pre-filter, not a verdict: the measured saving decides the finding. */
 export const UNMINIFIED = { averageLine: 100, whitespace: 0.2, comments: 0.02 } as const;
@@ -193,21 +208,27 @@ export function minifyWorthReporting(bytes: number, minifiedBytes: number): bool
   return (bytes - minifiedBytes) / bytes >= MINIFY_MIN_SAVING;
 }
 
-/** A file's minify result: its size, the estimated minified size, and the share saved. */
+/**
+ * A file's minify result: its size, the estimated minified size (the calibrated one), the strip share the gate reads, and the
+ * calibrated saved share the finding applies.
+ */
 export interface MinifyVerdict {
   bytes: number;
   minifiedBytes: number;
+  strippedShare: number;
   savedShare: number;
 }
 
 /**
  * The minify verdict for one file, or undefined when it is not reported: the file must look unminified (looksUnminified), be
- * big enough and save enough (minifyWorthReporting). The saving is the estimate (see the module comment).
+ * big enough and save enough on the raw strip share (minifyWorthReporting). The saving is the calibrated estimate.
  */
 export async function minifyVerdict(text: string, kind: "js" | "css"): Promise<MinifyVerdict | undefined> {
   const bytes = Buffer.byteLength(text, "utf8");
   if (bytes < MINIFY_MIN_BYTES || !looksUnminified(text)) return undefined;
-  const minifiedBytes = await minifiedSize(text, kind);
-  if (minifiedBytes === undefined || !minifyWorthReporting(bytes, minifiedBytes)) return undefined;
-  return { bytes, minifiedBytes, savedShare: (bytes - minifiedBytes) / bytes };
+  const strippedBytes = await minifiedSize(text, kind);
+  if (strippedBytes === undefined || !minifyWorthReporting(bytes, strippedBytes)) return undefined;
+  const strippedShare = (bytes - strippedBytes) / bytes;
+  const savedShare = calibratedSavedShare(strippedShare);
+  return { bytes, minifiedBytes: Math.round(bytes * (1 - savedShare)), strippedShare, savedShare };
 }

@@ -251,13 +251,12 @@ function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare: numb
     bytes: c.transferBytes,
     savedBytes: saved,
     estimate: true,
-    // The share is of the whole source (whitespace and comments only, a floor: a real minifier also shortens names and drops dead
-    // code, so it saves more, about 1.5 to 2 times this share on the files measured). The KB figure applies the share to the bytes
-    // the unused line leaves, so the title's share and the KB figure are not the same base.
-    title: `${file} is not minified: ${kib(verdict.bytes)} source, whitespace and comments are ${pct(verdict.savedShare)} of it (a floor, estimate)`,
+    // The share is calibrated against measured minifier output (minify.ts: MINIFY_SAVED_MULTIPLIER), so it is an estimate, not a
+    // floor. The KB figure applies the share to the bytes the unused line leaves; the title's share is of the whole file.
+    title: `${file} is not minified: ${kib(verdict.bytes)} source, a minifier would make it about ${pct(verdict.savedShare)} smaller (estimate, calibrated on measured minifier output)`,
     fix: [
       `enable minification for ${file}`,
-      `expected: about ${kib(saved)} less transfer (estimate, a floor: the share applied to the bytes the unused line leaves)`,
+      `expected: about ${kib(saved)} less transfer (estimate: the calibrated share applied to the bytes the unused line leaves)`,
     ],
     details: { sourceBytes: verdict.bytes, minifiedBytes: verdict.minifiedBytes },
   };
