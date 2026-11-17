@@ -1094,7 +1094,8 @@ export function groupHeadLine(group: HintGroup, rank: number): string {
       : JSON.stringify(first.component[0] ?? first.selector);
   const name = first.file !== undefined && first.component[0] !== undefined ? ` (${JSON.stringify(first.component[0])})` : "";
   const sizes = group.hints.every((h) => h.bytes.sizes !== undefined) ? group.hints.reduce((sum, h) => sum + (h.bytes.sizes ?? 0), 0) : undefined;
-  const resize = group.hints.every((h) => h.bytes.resize !== undefined) ? group.hints.reduce((sum, h) => sum + (h.bytes.resize ?? 0), 0) : undefined;
+  // A mixed group (some hints carry a resize, others a quality saving) still names the resize: the sum over the hints that have it.
+  const resize = group.hints.some((h) => h.bytes.resize !== undefined) ? group.hints.reduce((sum, h) => sum + (h.bytes.resize ?? 0), 0) : undefined;
   let split = sizes !== undefined ? ` = sizes ${kb(sizes)} + quality ${kb(group.saved - sizes)}` : "";
   if (resize !== undefined) {
     const sized = sizes ?? 0;
