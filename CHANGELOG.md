@@ -2,7 +2,7 @@
 
 ## 0.4.0 (2026-11-16)
 
-- Fonts (validation 5, tldraw 5, astro-paper 1 and 2, excalidraw 1, svelte-dev 3, react-dev 5). Every fetched font file is a row:
+- Fonts (validation 5, tldraw 5, astro-paper 1 and 2, react-dev 5). Every fetched font file is a row:
   a used file with no saving is listed with 0 saved (before it was left out, and a row missing from a scan reads as a removed file).
   A file is used if any face mapped to its URL is used, so one variable file that serves several weights is not "not used" on
   the strength of one weight. A face the browser loaded at a view uses the file there, so a preload is not moved to other viewports
@@ -30,10 +30,10 @@
   totals are the mean over pages. A favicon stays once per site, and each listed finding appears once.
 
 - Minify estimate calibrated (validation 5, tldraw 1). The saving was the share that comments and whitespace take, about a fifth of
-  what a minifier saved on the tldraw bundles (23% and 29% strip, 43% and 53% measured). The saved share is now the strip share
-  times 1.85 (fitted on those two files, capped at 70%), labelled an estimate calibrated on measured minifier output. The report
-  gate still reads the raw strip share, so no new file is reported. The title no longer says "a floor".
-
+  what a minifier saved on the tldraw bundles (23% and 29% strip, 43% and 53% measured). A JavaScript file's saved share is now the
+  strip share times 1.85 (fitted on those two files, capped at 70%). CSS keeps the strip share. The minify line takes that share of the
+  whole transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate still reads
+  the raw strip share, so no new file is reported. The title no longer says "a floor".
 - `scan --locate-only` finds the source of an image the dev build cannot name, by a search of the project text. Before, an Astro,
   Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the
   flagged images on the validation apps: vuetify-docs, astrowind, bakerydemo, tldraw). A flagged image with no file after the join is

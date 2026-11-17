@@ -19,9 +19,14 @@ export const MINIFY_SAVED_MULTIPLIER = 1.85;
 /** The most a minifier is assumed to save on the calibrated estimate. A guess above the measured files; it caps the multiplier. */
 export const MINIFY_SAVED_CAP = 0.7;
 
-/** The calibrated saved share of a file whose strip share (comments and whitespace only) is `stripShare`. */
-export function calibratedSavedShare(stripShare: number): number {
-  return Math.min(MINIFY_SAVED_CAP, Math.max(0, stripShare) * MINIFY_SAVED_MULTIPLIER);
+/**
+ * The saved share of a file whose strip share (comments and whitespace only) is `stripShare`. The multiplier is fitted on JavaScript
+ * only: a CSS minifier does more than strip comments and whitespace, but it mangles no names and drops no dead code the way a JS
+ * one does, so CSS keeps the strip share (no calibration is measured for it).
+ */
+export function calibratedSavedShare(stripShare: number, kind: "js" | "css"): number {
+  const strip = Math.max(0, stripShare);
+  return kind === "js" ? Math.min(MINIFY_SAVED_CAP, strip * MINIFY_SAVED_MULTIPLIER) : strip;
 }
 /** Thresholds of looksUnminified: a file under AVG_LINE characters per line, over WHITESPACE of whitespace, or over COMMENT of
  * block comments, is unminified. These are a pre-filter, not a verdict: the measured saving decides the finding. */
@@ -229,6 +234,6 @@ export async function minifyVerdict(text: string, kind: "js" | "css"): Promise<M
   const strippedBytes = await minifiedSize(text, kind);
   if (strippedBytes === undefined || !minifyWorthReporting(bytes, strippedBytes)) return undefined;
   const strippedShare = (bytes - strippedBytes) / bytes;
-  const savedShare = calibratedSavedShare(strippedShare);
+  const savedShare = calibratedSavedShare(strippedShare, kind);
   return { bytes, minifiedBytes: Math.round(bytes * (1 - savedShare)), strippedShare, savedShare };
 }

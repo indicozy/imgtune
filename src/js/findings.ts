@@ -196,9 +196,10 @@ function basenameOf(url: string): string {
  * page's inline blocks (its URL is the page's), so its saving is a share of the document's transfer bytes (see page-input.ts).
  * A framework runtime file (isFrameworkRuntime) is informational: no saving, the unused bytes are named in the details.
  */
-function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: boolean, pageUrl: string): ResourceFinding {
+function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: boolean, pageUrl: string, base: number): ResourceFinding {
   const file = fileOf(c.url);
-  const saved = unusedShare * c.transferBytes;
+  // The unused share applies to what the minify line leaves (base): the two lines add up to at most the file's transfer.
+  const saved = unusedShare * base;
   const basis = frameworkBasisOf(c, pageUrl);
   if (basis !== undefined) {
     // With a map the modules say it is the framework; with no map the file name only suggests it, so the title says "likely".
@@ -239,11 +240,10 @@ const TINY_SAVING_BYTES = 1024;
 const TINY_SAVING_SHARE = 0.05;
 const tinySaving = (saved: number, c: ChunkInput): boolean => saved < TINY_SAVING_BYTES || saved < TINY_SAVING_SHARE * c.transferBytes;
 
-/** The minify finding of one file: the estimated saving applied to its transfer bytes. */
-function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare: number, key: string): ResourceFinding {
+/** The minify finding of one file: the calibrated saved share of its whole transfer (the unused line takes its share of the rest). */
+function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, key: string): ResourceFinding {
   const file = fileOf(c.url);
-  // The minify saving is of the bytes the unused line does not claim, so a file's two lines add up to at most its bytes.
-  const saved = verdict.savedShare * c.transferBytes * (1 - claimedShare);
+  const saved = verdict.savedShare * c.transferBytes;
   return {
     id: `${c.kind}:minify:${hash(key)}`,
     kind: c.kind,
@@ -256,7 +256,7 @@ function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare: numb
     title: `${file} is not minified: ${kib(verdict.bytes)} source, a minifier would make it about ${pct(verdict.savedShare)} smaller (estimate, calibrated on measured minifier output)`,
     fix: [
       `enable minification for ${file}`,
-      `expected: about ${kib(saved)} less transfer (estimate: the calibrated share applied to the bytes the unused line leaves)`,
+      `expected: about ${kib(saved)} less transfer (estimate: the calibrated share of the whole transfer; the unused line takes its share of the rest)`,
     ],
     // minify: true lets labelFinding word the action for a third-party file (the vendor's build, val5 react-dev 8).
     details: { sourceBytes: verdict.bytes, minifiedBytes: verdict.minifiedBytes, minify: true },
@@ -428,20 +428,24 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
     for (const c of pages[i].chunks) {
       const key = idKeyOf.get(c) ?? c.url;
       const flagged = judged[i] && flaggedKeys.has(keyOf.get(c.url) ?? c.url);
-      // The share of the file's bytes already claimed by its file line (the minify line claims the rest).
+      // The minify saving is of the whole transfer (the measured share, val5 tldraw 1); the unused line then takes its share of the
+      // bytes the minifier leaves, so the two lines add up to at most the file's transfer.
+      const minifySaved = !flagged && c.minify !== undefined ? c.minify.savedShare * c.transferBytes : 0;
+      const base = c.transferBytes - minifySaved;
+      // The share of the file's bytes already claimed by its file line (the minify line is skipped when the file is all unused).
       let claimedShare = flagged ? 1 : 0;
       if (c.totalBytes > 0 && !flagged) {
         const unusedShare = (c.totalBytes - c.usedBytes) / c.totalBytes;
         if (unusedShare >= FILE_UNUSED_MIN) {
           const inline = c.url === pages[i].pageUrl;
-          const file = fileFinding(c, unusedShare, key, inline, pages[i].pageUrl);
+          const file = fileFinding(c, unusedShare, key, inline, pages[i].pageUrl, base);
           // A CSS file's or an inline block's tiny saving is not a finding (see tinySaving); a first-party JS file's line stands as before.
           if (!((c.kind === "css" || inline) && tinySaving(file.savedBytes, c))) perPage[i].push(file);
           claimedShare = unusedShare;
         }
       }
       if (c.minify !== undefined && claimedShare < 1) {
-        const minify = minifyFinding(c, c.minify, claimedShare, key);
+        const minify = minifyFinding(c, c.minify, key);
         if (!tinySaving(minify.savedBytes, c)) perPage[i].push(minify);
       }
     }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEV_BUILD_NOTE, jsCssFindings, jsCssTextRows, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
 import type { ModuleUnused } from "../../src/js/attribute.js";
 import type { ResourceFinding, ResourceKind } from "../../src/resources/types.js";
-import { minifyVerdict } from "../../src/js/minify.js";
+import { calibratedSavedShare, minifyVerdict } from "../../src/js/minify.js";
 
 const SITE = "https://www.site.test";
 const APP = `${SITE}/_next/static/chunks/app.js`;
@@ -333,7 +333,20 @@ describe("duplicates, polyfills, minify and vendors", () => {
     // The title gives the calibrated share (val5 tldraw 1: measured saved shares, not a strip-only floor).
     expect(found?.title).toMatch(/a minifier would make it about \d+% smaller \(estimate, calibrated on measured minifier output\)/);
     expect(found?.title).not.toMatch(/a floor/);
-    expect(found?.fix[1]).toMatch(/estimate: the calibrated share applied to the bytes the unused line leaves/);
+    expect(found?.fix[1]).toMatch(/estimate: the calibrated share of the whole transfer; the unused line takes its share of the rest/);
+  });
+
+  it("the minify line takes the calibrated share of the whole transfer, and the unused line the rest (val5 tldraw 1)", async () => {
+    // tldraw src-BNe2pY5Z.js: 1,006,025 B transfer, 63% unused, strip 22.8%. Measured minify saving 434,390 B (43.2%).
+    const minify = { bytes: 4_381 * 1024, minifiedBytes: 0, strippedShare: 0.228, savedShare: calibratedSavedShare(0.228, "js") };
+    const found = await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/app.js`, minify, totalBytes: 1000, usedBytes: 370, transferBytes: 1_006_025 })])]);
+    const minifyRow = found.find((f) => f.id.includes(":minify:"));
+    const unusedRow = found.find((f) => f.kind === "js" && !f.id.includes(":minify:"));
+    expect(minifyRow?.savedBytes ?? 0).toBeGreaterThan(434_390 * 0.9);
+    expect(minifyRow?.savedBytes ?? 0).toBeLessThan(434_390 * 1.1);
+    // The unused line takes 63% of what the minifier leaves, so the two lines add up to at most the transfer.
+    expect(unusedRow?.savedBytes ?? 0).toBeCloseTo(0.63 * (1_006_025 - (minifyRow?.savedBytes ?? 0)), 0);
+    expect((minifyRow?.savedBytes ?? 0) + (unusedRow?.savedBytes ?? 0)).toBeLessThanOrEqual(1_006_025);
   });
 
   it("does not report a small unminified file", async () => {

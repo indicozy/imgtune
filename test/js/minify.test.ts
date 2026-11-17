@@ -122,13 +122,18 @@ describe("minify thresholds", () => {
 describe("calibrated saved share (val5 tldraw 1)", () => {
   // Measured on the tldraw validation build: src-BNe2pY5Z.js strip 22.8% -> 43.2% saved; commenting-DJZpCvI9.js 29.1% -> 53.2%.
   it("reproduces both measured tldraw files within 10%", () => {
-    expect(Math.abs(calibratedSavedShare(0.228) - 0.432) / 0.432).toBeLessThan(0.1);
-    expect(Math.abs(calibratedSavedShare(0.291) - 0.532) / 0.532).toBeLessThan(0.1);
+    expect(Math.abs(calibratedSavedShare(0.228, "js") - 0.432) / 0.432).toBeLessThan(0.1);
+    expect(Math.abs(calibratedSavedShare(0.291, "js") - 0.532) / 0.532).toBeLessThan(0.1);
+  });
+
+  it("keeps the strip share for CSS: no multiplier is measured for it", () => {
+    expect(calibratedSavedShare(0.228, "css")).toBe(0.228);
+    expect(calibratedSavedShare(0.9, "css")).toBe(0.9);
   });
 
   it("is zero for no strip and capped at MINIFY_SAVED_CAP", () => {
-    expect(calibratedSavedShare(0)).toBe(0);
-    expect(calibratedSavedShare(0.9)).toBe(MINIFY_SAVED_CAP);
+    expect(calibratedSavedShare(0, "js")).toBe(0);
+    expect(calibratedSavedShare(0.9, "js")).toBe(MINIFY_SAVED_CAP);
   });
 
   it("keeps the report gate on the raw strip share: a 19% strip is not reported even though it calibrates high", async () => {
@@ -140,7 +145,7 @@ describe("calibrated saved share (val5 tldraw 1)", () => {
     const strip = (Buffer.byteLength(text) - (await minifiedSize(text, "js"))!) / Buffer.byteLength(text);
     expect(strip).toBeGreaterThan(0.1);
     expect(strip).toBeLessThan(MINIFY_MIN_SAVING);
-    expect(calibratedSavedShare(strip)).toBeGreaterThan(MINIFY_MIN_SAVING);
+    expect(calibratedSavedShare(strip, "js")).toBeGreaterThan(MINIFY_MIN_SAVING);
     expect(await minifyVerdict(text, "js")).toBeUndefined();
   });
 
@@ -148,7 +153,7 @@ describe("calibrated saved share (val5 tldraw 1)", () => {
     const pretty = Array.from({ length: 300 }, (_, i) => `    const value${i} = compute(${i}) + offset; // step ${i}`).join("\n");
     const verdict = await minifyVerdict(pretty, "js");
     expect(verdict).toBeDefined();
-    expect(verdict!.savedShare).toBeCloseTo(calibratedSavedShare(verdict!.strippedShare), 10);
+    expect(verdict!.savedShare).toBeCloseTo(calibratedSavedShare(verdict!.strippedShare, "js"), 10);
     expect(verdict!.minifiedBytes).toBe(Math.round(verdict!.bytes * (1 - verdict!.savedShare)));
   });
 });
