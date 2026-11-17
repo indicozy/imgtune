@@ -527,7 +527,13 @@ function sizesOf(measured: { viewportWidth: number; renderedWidth: number; chain
 /** An image record that has something to fix: bytes saved, or a sizes value that differs from the current one. */
 export function hasFix(record: ImageRecord): boolean {
   // A vendor image has a fix (the host's), though no saving of ours.
-  return record.fix.vendor !== undefined || record.fix.bytes.saved > 0 || (record.fix.sizes !== undefined && record.fix.sizes.value !== record.current.sizes);
+  // A largest file below the need is a fix of its own: the hint names the larger variant (belowNeed, val4 review 8).
+  return (
+    record.fix.vendor !== undefined ||
+    record.fix.bytes.saved > 0 ||
+    (record.fix.sizes !== undefined && record.fix.sizes.value !== record.current.sizes) ||
+    record.perViewport.some((p) => p.belowNeed !== undefined)
+  );
 }
 
 /**

@@ -39,3 +39,14 @@ describe("markDuplicateSizes", () => {
     expect(instances[3].undersized).toBe(false);
   });
 });
+
+describe("a srcset duplicate follows its representative's rule (review 8)", () => {
+  it("a duplicate of a srcset copy that serves the largest candidate is below-need, not undersized", () => {
+    const srcset = "https://example.test/avatar.jpg 56w";
+    const rep = { viewport: PHONE, element: 0, kind: "srcset", needed: 56, pixelWidth: 56, bytes: 1388 } as unknown as Instance;
+    const dup = { viewport: PHONE, element: 1, kind: "skipped", skipped: "duplicate", duplicateOf: 0, needed: 96, pixelWidth: 0, bytes: 0, undersized: false, img: { srcset, renderedWidth: 48, sizes: undefined } } as unknown as Instance;
+    markDuplicateSizes([rep, dup]);
+    expect(dup.undersized).toBe(false);
+    expect(dup.belowNeed).toEqual({ largestPx: 56, wantedPx: 96 });
+  });
+});

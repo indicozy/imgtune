@@ -328,6 +328,10 @@
   route-like HTML or JSON response, or a `_`-prefixed JSON payload, gets both lines: the static setting if it is a file, the
   response middleware or host setting if it is a server response.
 
+- Review fix: a srcset duplicate follows its representative (below-need, not undersized, when it serves the largest candidate); the
+  below-need line names the resize target on a plain image; a limited srcset with a below-need signal prints one line for that fact;
+  an image with only the below-need signal has a hint.
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

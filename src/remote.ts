@@ -4042,6 +4042,17 @@ export function markDuplicateSizes(instances: Instance[]): void {
     const rep = instances.find((i) => i.viewport.name === dup.viewport.name && i.element === dup.duplicateOf);
     if (rep === undefined || rep.pixelWidth <= 0 || dup.needed <= 0) continue;
     dup.pixelWidth = rep.pixelWidth;
+    if (rep.kind === "srcset") {
+      // The same rule as the representative (a srcset copy): undersized only when a larger candidate exists, else the below-need signal.
+      const largest = Math.max(0, ...parseSrcset(allSrcsetOf(dup.img), "http://imgtune.invalid/").map((c) => c.width));
+      if (largest > 0) {
+        const capped = Math.min(dup.needed, largest);
+        dup.undersized = isUndersized(rep.pixelWidth, capped, largest);
+        const below = belowNeedOf(largest, dup.needed);
+        if (below !== undefined) dup.belowNeed = below;
+        continue;
+      }
+    }
     dup.undersized = rep.pixelWidth < UNDERSIZED_RATIO * dup.needed;
   }
 }

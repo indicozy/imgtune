@@ -654,13 +654,18 @@ export function renderHint(hint: Hint, rank: number): string[] {
   }
   if (hint.belowNeed !== undefined) {
     const b = hint.belowNeed;
-    lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant (or raise the requested width)`);
+    // A plain or Next image keeps the resize target next to the larger-variant advice (review 8).
+    const target = hint.width !== undefined ? ` (resize target ${hint.width} px)` : "";
+    lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant (or raise the requested width)${target}`);
   } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
     lines.push(`   width ${hint.width}px (device pixels needed)`);
   }
   if (hint.vendor !== undefined) {
     // No srcset or sizes line: the host's variants are the fix (see above).
-  } else if (hint.srcset !== undefined) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
+  } else if (hint.srcset !== undefined) {
+    // A limited srcset says the same as the below-need line (the largest variant is below the need): one line for that fact.
+    if (!(hint.belowNeed !== undefined && isLimitedSrcset(hint.srcset))) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
+  }
   else if (hint.width === undefined && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
     lines.push(`   sizes ${safeText(hint.sizes.current ?? "none")} -> ${safeText(hint.sizes.proposed ?? "-")} (${hint.sizes.basis ?? "-"})`);
     if (hint.sizesSlot !== undefined) lines.push(sizesSlotLine(hint.sizesSlot));

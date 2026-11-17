@@ -1611,3 +1611,28 @@ describe("below-need and sizes slot wording (val4 react-dev 2, astro-docs 4)", (
     expect(text).not.toContain("84 device px");
   });
 });
+
+describe("below-need wording: one line, the resize target, and a hint of its own (review 8)", () => {
+  it("a plain image names the resize target beside the larger-variant advice", () => {
+    const r = record("plain-below", { saved: 0 });
+    r.fix.width = 96;
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 56, servedBytes: 1388, undersized: true, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("add a larger variant (or raise the requested width) (resize target 96 px)");
+  });
+
+  it("a limited srcset with a below-need signal prints one line for the fact, not the srcset advice as well", () => {
+    const r = record("limited", { saved: 0 });
+    r.fix.srcset = { widths: [56], largest: 56, source: 56, served: 56, display: 96, displayDpr: 3 };
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 56, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("the largest variant is 56 px");
+    expect(text).not.toContain("srcset: no srcset today");
+  });
+
+  it("an image with only the below-need signal has a fix (hasFix)", () => {
+    const r = record("only-below", { saved: 0 });
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 56, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } }] as ImageRecord["perViewport"];
+    expect(hasFix(r)).toBe(true);
+  });
+});
