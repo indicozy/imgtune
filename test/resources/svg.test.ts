@@ -99,6 +99,17 @@ describe("svg analyzer", () => {
     expect(f!.fix.join("\n")).toContain("raw");
   });
 
+  it("checks the render when the raw share passes the bar, even if the brotli share does not (val6 review 4)", async () => {
+    // A long repeated comment: svgo removes it (a large raw saving), but brotli already packed it to a few bytes (a small brotli saving).
+    const comment = `<!-- ${"editor export note, repeated. ".repeat(900)} -->`;
+    const body = Buffer.from(verboseSvg().replace("<g id=\"grid\">", `${comment}<g id="grid">`));
+    const out = await analyzer.analyze([record(PAGE + "grid.svg", body)], CTX);
+    const f = out.find((x) => x.id.startsWith("svg:") && !x.id.includes(":raster"));
+    expect(f).toBeDefined();
+    expect(f!.details?.basis).toBe("raw");
+    expect(f!.savedBytes).toBeGreaterThan(body.length * 0.2);
+  });
+
   it("saves the brotli bytes when the response is compressed", async () => {
     const body = Buffer.from(verboseSvg());
     const compressed = { ...record(PAGE + "grid.svg", body), contentEncoding: "br" };

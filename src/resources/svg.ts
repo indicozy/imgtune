@@ -105,7 +105,7 @@ export function embeddedRasterData(text: string): { format: string; data: Buffer
  * The version of the SVG measurement in its cache key. The optimised length changed units (characters to bytes), so a value stored
  * under an older version is not read back (val6 review 2).
  */
-export const SVG_MEASURE_FORMULA = "bytes-2";
+export const SVG_MEASURE_FORMULA = "bytes-3";
 
 /** The cache key of one SVG's measurement, under the current version. */
 export function svgMeasureKey(body: Buffer): string {
@@ -118,9 +118,13 @@ async function measureSvg(body: Buffer, text: string): Promise<{ before: { bytes
   const before = brotliSize(body);
   const after = brotliSize(Buffer.from(optimised));
   const saved = before.bytes - after.bytes;
-  // A saving under the bar is not worth the render: the fidelity is not computed (quality 0 reads as no claim).
-  const quality = saved < before.bytes * MIN_SAVING_SHARE ? 0 : await fidelity(body, Buffer.from(optimised));
-  return { before, after, quality, optimisedBytes: Buffer.byteLength(optimised), saved };
+  // The render is checked when either basis could pass the bar: the raw share (an uncompressed file is saved in raw bytes, see
+  // analyzeOne) or the brotli share. A saving under the bar on both is not worth the render (quality 0 reads as no claim).
+  const optimisedBytes = Buffer.byteLength(optimised);
+  const rawShare = body.length > 0 ? (body.length - optimisedBytes) / body.length : 0;
+  const brotliShare = before.bytes > 0 ? saved / before.bytes : 0;
+  const quality = Math.max(rawShare, brotliShare) < MIN_SAVING_SHARE ? 0 : await fidelity(body, Buffer.from(optimised));
+  return { before, after, quality, optimisedBytes, saved };
 }
 
 async function analyzeOne(record: ResourceRecord, body: Buffer): Promise<ResourceFinding[]> {

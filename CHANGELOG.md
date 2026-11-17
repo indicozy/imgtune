@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- An SVG's render is checked when either basis (raw or brotli) passes the saving bar, so an uncompressed SVG with a large raw saving is no longer dropped silently.
+
 - The minify and SVG-measure caches are keyed by a formula version, so a verdict stored under an older formula is not read back.
 
 - A dev-server page no longer loses its unused-JavaScript saving to a minify share it never reports: the minify claim is made only when its line is emitted.
