@@ -261,7 +261,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, type PictureSource } from "./candidates.js";
+import { UNDERSIZED_RATIO, belowNeedOf, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, type PictureSource } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2902,6 +2902,8 @@ export interface Instance {
    * baseline); for a srcset it is the layout need before the cap at the largest candidate. Absent for a skipped or hidden element.
    */
   wanted?: number;
+  /** The largest file the page offers is below the uncapped need (see belowNeedOf in candidates.ts). Absent when it covers the need. */
+  belowNeed?: { largestPx: number; wantedPx: number };
   /** The source's width, when it is known: an Astro href's origWidth, the file itself when it is an original, or a fetched original. */
   sourcePx?: number;
   /**
@@ -3332,6 +3334,8 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     const right = rightCandidate(candidates, need);
     instance.kind = "srcset";
     instance.needed = need;
+    const belowNeed = belowNeedOf(largest, Math.ceil(img.renderedWidth * dpr));
+    if (belowNeed !== undefined) instance.belowNeed = belowNeed;
     let rightBuffer: Buffer | undefined;
     if (right.url === img.currentSrc) {
       rightBuffer = response.buffer;
@@ -3368,6 +3372,9 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   instance.kind = "plain";
   instance.wanted = needed;
   instance.undersized = served.width < UNDERSIZED_RATIO * needed;
+  // A plain file is its own largest candidate: below the need, a larger variant is the only fix (the same signal as a srcset).
+  const plainBelow = belowNeedOf(served.width, needed);
+  if (plainBelow !== undefined) instance.belowNeed = plainBelow;
   const sourcePx = await plainSourceWidth(ctx, img, served.width);
   if (sourcePx !== undefined) instance.sourcePx = sourcePx;
   instance.needed = sourcePx !== undefined ? Math.min(needed, sourcePx) : needed;

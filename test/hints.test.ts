@@ -1577,3 +1577,36 @@ describe("makeFileLine: a URL that resizes on request names the parameter, not a
   });
 });
 
+
+describe("below-need and sizes slot wording (val4 react-dev 2, astro-docs 4)", () => {
+  it("a largest file below the need says so, with the largest variant and the need at its DPR, and drops the 'device pixels needed' width", () => {
+    const r = record("avatar", { saved: 0 });
+    r.fix.width = 56;
+    r.perViewport = [
+      { viewport: "iphone-se", dpr: 2, renderedCssPx: 32, neededPx: 64, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 64 } },
+      { viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 96, servedBytes: 1388, undersized: false, loaded: true, servedPx: 56, belowNeed: { largestPx: 56, wantedPx: 96 } },
+    ] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("   the largest variant is 56 px; the display needs up to 96 px at DPR 3: add a larger variant (or raise the requested width)");
+    expect(text).not.toContain("width 56px (device pixels needed)");
+  });
+
+  it("keeps the 'device pixels needed' width line when the largest file covers the need", () => {
+    const r = record("ok", { saved: 0 });
+    r.fix.width = 96;
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 32, neededPx: 96, servedBytes: 1388, undersized: false, loaded: true, servedPx: 96 }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("   width 96px (device pixels needed)");
+    expect(text).not.toContain("the largest variant is");
+  });
+
+  it("a resolved sizes slot is printed in device px, with the CSS px and the DPR it comes from (49 CSS px at DPR 2 is 98)", () => {
+    const r = record("slot", { saved: 1000, sizes: "(max-width: 600px) 40vw", proposed: "(max-width: 600px) 49px" });
+    r.perViewport = [
+      { viewport: "iphone-se", dpr: 2, renderedCssPx: 49, neededPx: 84, wantedPx: 98, servedBytes: 15000, undersized: true, loaded: true, servedPx: 84, sizesResolvedPx: 49 },
+    ] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("   slot at iphone-se: 49 CSS px x DPR 2 = 98 device px (wanted 98 device px)");
+    expect(text).not.toContain("84 device px");
+  });
+});

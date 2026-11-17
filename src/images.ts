@@ -130,6 +130,11 @@ export interface ImagePerViewport {
   neededPx: number;
   /** Device pixels the layout wants at this viewport, whole (the scan's `wanted`). The undersized rule judges the served file against it. */
   wantedPx?: number;
+  /**
+   * The largest file the page offers is below the display's need (up to the uncapped need, at this viewport's DPR). Not the
+   * undersized flag: that is the browser picking a too-small candidate when a larger one exists (val4 react-dev 2).
+   */
+  belowNeed?: { largestPx: number; wantedPx: number };
   /** Pixel width of the served file, when it was decoded. */
   servedPx?: number;
   servedBytes: number;
@@ -630,6 +635,7 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       if (inst.kind === "hidden" && inst.img.hidden !== undefined) entry.hidden = inst.img.hidden;
       if (inst.pixelWidth > 0) entry.servedPx = inst.pixelWidth;
       if (inst.wanted !== undefined) entry.wantedPx = inst.wanted;
+      if (inst.belowNeed !== undefined) entry.belowNeed = { ...inst.belowNeed };
       const wanted = inst.wanted ?? inst.needed;
       if (inst.pixelWidth > 0 && wanted > 0) entry.overFetchRatio = round2(inst.pixelWidth / wanted);
       if (sizesPx !== undefined) entry.sizesResolvedPx = round1(sizesPx);

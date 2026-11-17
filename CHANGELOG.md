@@ -294,6 +294,14 @@
 - A minified bundle is not reported as unminified: the comment share counts block comments only. A `//` pattern read the rest of a
   minified line as comment (react-dev 3: a 577 KB bundle read as 13% comment; its block comments are 0.005%).
 
+- A largest file below the display's need is a signal of its own (`belowNeed`), not the undersized flag, which keeps its meaning (the
+  browser picked a too-small candidate when a larger one exists). The hint says "the largest variant is N px; the display needs up to M
+  px at DPR D: add a larger variant (or raise the requested width)" in place of "width N px (device pixels needed)" (react-dev 2).
+  Open, react-dev 2: a hidden (clipped) copy of an avatar is not checked for the signal, because a hidden copy is not measured for size.
+- A resolved sizes slot is printed with its device pixels beside the layout's wanted device pixels: "slot at <viewport>: 49 CSS px x DPR 2
+  = 98 device px (wanted 98 device px)" (astro-docs 4). The sizes line stays the same.
+- Open, astro-docs 5: the Discord resize estimate is 36% high (predicted 1983 B per view, measured 1267.7 B). The cause is not yet found.
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

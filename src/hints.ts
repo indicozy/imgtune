@@ -97,6 +97,10 @@ export interface Hint {
   measured?: SizePoint[];
   selector: string;
   sizes: { current?: string; proposed?: string; basis?: string };
+  /** The resolved sizes slot at the reference viewport (see sizesSlotOf): CSS px, DPR, and the device px it gives. */
+  sizesSlot?: { viewport: string; cssPx: number; dpr: number; devicePx: number; wantedPx?: number };
+  /** The largest file is below the need at some viewport: the largest file, and the most device px the display needs. */
+  belowNeed?: { largestPx: number; wantedPx: number; dpr: number; viewport: string };
   width?: number;
   quality?: {
     current: number;
@@ -297,6 +301,10 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     });
     if (measured.length > 0) hint.measured = measured;
     if (record.fix.width !== undefined) hint.width = record.fix.width;
+    const slot = sizesSlotOf(record);
+    if (slot !== undefined) hint.sizesSlot = slot;
+    const below = belowNeedOfRecord(record);
+    if (below !== undefined) hint.belowNeed = below;
     if (record.fix.srcset !== undefined) hint.srcset = { ...record.fix.srcset };
     if (record.fix.vendor !== undefined) hint.vendor = { ...record.fix.vendor };
     if ((record.locator.loader ?? "").startsWith("next")) hint.framework = "next";
@@ -645,12 +653,18 @@ export function renderHint(hint: Hint, rank: number): string[] {
         `Ask the vendor, or use its resize parameters. The saving below is counted in the totals.`,
     );
   }
-  if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) lines.push(`   width ${hint.width}px (device pixels needed)`);
+  if (hint.belowNeed !== undefined) {
+    const b = hint.belowNeed;
+    lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant (or raise the requested width)`);
+  } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
+    lines.push(`   width ${hint.width}px (device pixels needed)`);
+  }
   if (hint.vendor !== undefined) {
     // No srcset or sizes line: the host's variants are the fix (see above).
   } else if (hint.srcset !== undefined) lines.push(`   ${srcsetLineOf(hint.srcset)}`);
   else if (hint.width === undefined && (hint.animated === undefined || hint.sizes.proposed !== undefined)) {
     lines.push(`   sizes ${safeText(hint.sizes.current ?? "none")} -> ${safeText(hint.sizes.proposed ?? "-")} (${hint.sizes.basis ?? "-"})`);
+    if (hint.sizesSlot !== undefined) lines.push(sizesSlotLine(hint.sizesSlot));
   }
   if (hint.sizesAuto !== undefined) lines.push(`   alternative: sizes="${safeText(hint.sizesAuto)}" (Chrome, Edge, Firefox 150+; Safari falls back to ${safeText(hint.sizes.proposed ?? "-")})`);
   if (hint.via === "prod-sourcemap") {
@@ -1082,6 +1096,38 @@ export function animatedTargetsOf(animated: AnimatedFix): AnimatedTargets {
   const h264 = smallestCandidate(animated.estimate, "h264-mp4");
   const video = av1 !== undefined && (animated.target?.main === "video" || (avif === undefined && webp === undefined));
   return { avif, webp, av1, h264, video, main: video ? av1 : (avif ?? webp) };
+}
+
+/**
+ * The resolved sizes slot in device pixels, at the reference viewport: the widest measured need's viewport that has a resolved
+ * slot. The CSS px the slot resolves to times the DPR is the device px, the same unit as neededPx and wantedPx (val4 astro-docs 4).
+ */
+export function sizesSlotOf(record: ImageRecord): Hint["sizesSlot"] | undefined {
+  const withSlot = record.perViewport.filter((p) => p.sizesResolvedPx !== undefined && p.sizesResolvedPx > 0);
+  if (withSlot.length === 0) return undefined;
+  const pick = withSlot.reduce((best, p) => ((p.wantedPx ?? p.neededPx) > (best.wantedPx ?? best.neededPx) ? p : best));
+  const cssPx = pick.sizesResolvedPx as number;
+  return {
+    viewport: pick.viewport,
+    cssPx,
+    dpr: pick.dpr,
+    devicePx: Math.round(cssPx * pick.dpr),
+    ...(pick.wantedPx !== undefined ? { wantedPx: pick.wantedPx } : {}),
+  };
+}
+
+/** The sizes slot line: the CSS px the slot resolves to, and the device px that gives, against the layout's wanted px. */
+export function sizesSlotLine(slot: NonNullable<Hint["sizesSlot"]>): string {
+  const wanted = slot.wantedPx !== undefined ? ` (wanted ${slot.wantedPx} device px)` : "";
+  return `   slot at ${safeText(slot.viewport)}: ${slot.cssPx} CSS px x DPR ${slot.dpr} = ${slot.devicePx} device px${wanted}`;
+}
+
+/** The below-need signal of a record at its worst viewport: the largest file, and the widest uncapped need with its DPR. */
+export function belowNeedOfRecord(record: ImageRecord): Hint["belowNeed"] | undefined {
+  const rows = record.perViewport.filter((p) => p.belowNeed !== undefined);
+  if (rows.length === 0) return undefined;
+  const worst = rows.reduce((best, p) => (p.belowNeed!.wantedPx > best.belowNeed!.wantedPx ? p : best));
+  return { largestPx: worst.belowNeed!.largestPx, wantedPx: worst.belowNeed!.wantedPx, dpr: worst.dpr, viewport: worst.viewport };
 }
 
 /** The bytes per view an animated image saves: its bytes per view less the main target's encode, floored at 0 (est.). */

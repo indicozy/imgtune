@@ -8,6 +8,15 @@ import { parseSrcset, type Candidate } from "./srcset-parse.js";
 /** A srcset candidate that is this far below the need (and below the largest) is an undersized file. */
 export const UNDERSIZED_RATIO = 0.9;
 
+/**
+ * The largest file the page offers is below what the display needs (the uncapped need, rendered CSS width x dpr). A separate
+ * signal from `undersized`: a srcset cannot be the fix for it, only a larger variant can (val4 react-dev 2). Undefined when the
+ * largest file covers the need.
+ */
+export function belowNeedOf(largestPx: number, wantedPx: number): { largestPx: number; wantedPx: number } | undefined {
+  return largestPx > 0 && largestPx < UNDERSIZED_RATIO * wantedPx ? { largestPx, wantedPx } : undefined;
+}
+
 /** Device pixels the image needs: rendered CSS width x dpr, capped at the largest candidate. */
 export function neededWidth(renderedWidth: number, dpr: number, largest: number): number {
   return Math.min(Math.ceil(renderedWidth * dpr), largest);
