@@ -163,6 +163,58 @@ describe("srcset candidate that cannot be read (mercury shape)", () => {
   }, 120_000);
 });
 
+describe("vector background layers merge per file (Fable review 10b)", () => {
+  let base = "";
+  let server: Server | undefined;
+
+  beforeAll(async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="11" height="11"><path d="M0 0h11v11H0z" fill="#333"/></svg>';
+    const cells = Array.from({ length: 12 }, () => '<div class="chev"></div>').join("");
+    const page = `<!doctype html><html><head><meta charset="utf-8"><title>svg merge</title>
+<style>.chev{width:24px;height:24px;background:url(/shared.svg) no-repeat center/contain}</style></head>
+<body><h1>SVG merge fixture</h1><p>Visible text for the page context.</p>${cells}</body></html>`;
+    server = createServer((req, res) => {
+      const url = req.url ?? "";
+      if (url === "/" || url === "/page") {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        return res.end(page);
+      }
+      if (url === "/shared.svg") {
+        res.writeHead(200, { "content-type": "image/svg+xml" });
+        return res.end(svg);
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", () => resolve()));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    server?.closeAllConnections();
+    await new Promise<void>((resolve) => server?.close(() => resolve()));
+  });
+
+  it("one SVG on twelve elements is one record", async () => {
+    const out = await mkdtemp(join(tmpdir(), "imgtune-svgmerge-"));
+    try {
+      const [result] = await runScan([`${base}/page`], {
+        outDir: out,
+        cwd: out,
+        aggressive: false,
+        quality: false,
+        viewports: [desktop],
+        log: () => undefined,
+        resources: false,
+      });
+      const records = (result.images ?? []).filter((r) => r.current.src === `${base}/shared.svg`);
+      expect(records).toHaveLength(1);
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  }, 120_000);
+});
+
 describe("a vector (SVG) background layer keeps its file (princesspolly R2)", () => {
   let base = "";
   let server: Server | undefined;

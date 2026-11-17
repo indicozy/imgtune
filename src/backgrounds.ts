@@ -313,8 +313,9 @@ function locatorOfBackground(
  * another element's viewports (val4 review 2). A skipped copy shares a file without merging (it adds no bytes of its own).
  */
 function mergeBySharedFile(groups: Map<string, BackgroundInstance[]>): Map<string, BackgroundInstance[]> {
+  // A vector layer (skipped: "vector") keeps its file and bytes (see measureBackground), so it merges by its file like any other layer.
   const signatureOf = (members: BackgroundInstance[]): string =>
-    [...new Set(members.filter((m) => m.url !== "" && m.skipped === undefined).map((m) => m.url))].sort().join("\n");
+    [...new Set(members.filter((m) => m.url !== "" && (m.skipped === undefined || m.skipped === "vector")).map((m) => m.url))].sort().join("\n");
   const out = new Map<string, BackgroundInstance[]>();
   const bySignature = new Map<string, { key: string; count: number; members: BackgroundInstance[] }>();
   for (const [key, members] of groups) {
