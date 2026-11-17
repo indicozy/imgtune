@@ -563,7 +563,17 @@ function twinMediaOf(hidden: HiddenFix): string {
  * The lines of a loaded-but-not-shown image: where it is hidden, its bytes per view (kept apart from the saving), and the fix
  * for its case (see HiddenFix.action). Page-derived viewport names are printed as JSON strings.
  */
+/** The hint of a colour-scheme copy (HiddenFix.themeCopy): the copy is loaded and shown only in the other scheme. Never "remove". */
+export const THEME_COPY_HINT =
+  'loaded but shown only in the other colour scheme. If the theme follows the system setting, serve both through `<picture>` with `media="(prefers-color-scheme: dark)"` so only one loads. If the theme is a class toggle, keep it.';
+export const THEME_CLASS_COPY_HINT = "loaded but shown only in the other colour scheme (a class toggle): keep it; informational, not in the totals.";
+
+export function themeCopyLines(hidden: HiddenFix): string[] {
+  return [`   ${hidden.themeCopy === "system" ? THEME_COPY_HINT : THEME_CLASS_COPY_HINT} (${hidden.viewports.join(", ") || "no viewport"})`];
+}
+
 export function hiddenLines(hidden: HiddenFix): string[] {
+  if (hidden.themeCopy !== undefined) return themeCopyLines(hidden);
   const names = (list: string[]): string => list.map((v) => JSON.stringify(safeText(v))).join(", ");
   const reasons = [
     ...hidden.reasons,

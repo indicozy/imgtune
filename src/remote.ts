@@ -2534,6 +2534,10 @@ function responsesOfStep(
  * Only a step with a hidden element pays for it. The scheme is set back to light before the step goes on, even when the dark read
  * fails, and a failed dark read marks nothing. The never-shown verdict is made later, from every step's marks (hiddenFixCore).
  */
+export function isThemeCopy(shownInDark: boolean, shownInLightAgain: boolean): boolean {
+  return shownInDark && !shownInLightAgain;
+}
+
 async function markThemeAtStep(page: Page, images: ObservedImage[]): Promise<void> {
   const hidden = images.filter((img) => img.hidden !== undefined);
   if (hidden.length === 0) return;
@@ -2541,7 +2545,16 @@ async function markThemeAtStep(page: Page, images: ObservedImage[]): Promise<voi
     await page.emulateMedia({ colorScheme: "dark" });
     const dark = await readView(page, false, false, true);
     const shownInDark = new Set(dark.seen.images.filter((img) => img.hidden === undefined).map((img) => img.index));
-    for (const img of hidden) if (shownInDark.has(img.index)) img.theme = true;
+    const candidates = hidden.filter((img) => shownInDark.has(img.index));
+    if (candidates.length === 0) return;
+    // Back in the light scheme, a real copy is hidden again. An element shown on a second light read too was a timing state
+    // (a crossfade or carousel slide that moved between the reads), not a colour-scheme copy: its hidden reason is the first read's,
+    // so it is flagged unverified (unstable) rather than called never shown.
+    await page.emulateMedia({ colorScheme: "light" });
+    const light = await readView(page, false, false, true);
+    const shownInLightAgain = new Set(light.seen.images.filter((img) => img.hidden === undefined).map((img) => img.index));
+    for (const img of hidden) if (shownInLightAgain.has(img.index)) img.unstable = "unknown";
+    for (const img of candidates) if (isThemeCopy(true, shownInLightAgain.has(img.index))) img.theme = true;
   } catch {
     // The dark read failed: nothing is marked, and the light verdict stands.
   } finally {
@@ -3043,6 +3056,15 @@ export interface Instance {
    * saving, sizes or quality of its own.
    */
   kind: "srcset" | "plain" | "skipped" | "hidden";
+  /**
+   * A hidden file that is a colour-scheme copy (kind "hidden"): "system" when the system colour scheme shows the other copy
+   * (markThemeAtStep), "class" when a class toggles it (isThemePair). Its bytes are loaded; the hint says so, and only a system copy counts in the totals.
+   */
+  themeCopy?: "system" | "class";
+  /** The saving is a local resize estimate, because the srcset candidate it would be measured against could not be read (see unreadableCandidate). */
+  resizeEst?: boolean;
+  /** The srcset candidate (its url) that could not be read: the record's saving is then the resize estimate (resizeEst). */
+  unreadableCandidate?: string;
   skipped?: string;
   /** The served file is undersized: it has growth, and no saving of its own. */
   undersized?: boolean;
@@ -3364,7 +3386,10 @@ async function measureBackground(
   if (!chosen) return skip("not loaded");
   const response = obs.responses.get(chosen.url) as ResponseRecord;
   const served = response.pixels;
-  if (response.contentType?.toLowerCase().includes("svg") || served?.format === "svg") return skip("vector");
+  // A vector layer keeps its file's bytes and src (the record names the file); it is not a saving.
+  if (response.contentType?.toLowerCase().includes("svg") || served?.format === "svg") {
+    return { ...instance, url: chosen.url, bytes: response.bytes, pixelWidth: served?.width ?? 0, format: "svg", skipped: "vector" };
+  }
   if (!served) return skip("not decodable");
   const natural = { width: served.width / chosen.resolution, height: served.height / chosen.resolution };
   const displayed = displayedCssWidth(size, { width: bg.width, height: bg.height }, natural);
@@ -3437,9 +3462,10 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
 
   // A theme image is shown in the dark colour scheme (see markThemeAtStep): hidden here in the light one, and not a never-shown
   // element, so it gets no "remove it" fix. Its light bytes are not a saving.
-  if (img.theme === true) return skip("theme: shown in the dark colour scheme");
-  // A colour-scheme pair the emulated scheme cannot flip (a class switch, dark:hidden): the same rule, decided from the classes.
-  if (img.hidden !== undefined && isThemePair(img.themeClasses)) return skip("theme: a colour-scheme pair (dark: or light: classes)");
+  // A theme copy is loaded and kept as a record: hidden here, its bytes reported as a theme copy (HiddenFix.themeCopy), not skipped.
+  // A colour-scheme pair the emulated scheme cannot flip (a class switch, dark:hidden) is a class copy, informational only.
+  const themeCopy: "system" | "class" | undefined =
+    img.theme === true ? "system" : img.hidden !== undefined && isThemePair(img.themeClasses) ? "class" : undefined;
   // A hidden element is measured whatever its box: its file was downloaded, and that is what the page spends (see hidden).
   if (img.renderedWidth < MIN_RENDERED_PX && img.hidden === undefined) return skip("under 16 px");
   if (!img.currentSrc || img.currentSrc.startsWith("data:")) return skip("data URI");
@@ -3449,6 +3475,7 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   if (img.hidden !== undefined) {
     // Loaded but not shown at this viewport: the bytes, and nothing to fix in the file itself (no sizes, no quality, no saving).
     instance.kind = "hidden";
+    if (themeCopy !== undefined) instance.themeCopy = themeCopy;
     Object.assign(instance, { bytes: response.bytes, pixelWidth: served?.width ?? 0, format: served?.format ? formatName(served.format) : undefined });
     const hiddenAnimated = animationOfBuffer(response.buffer as Buffer);
     if (hiddenAnimated !== undefined) instance.animated = hiddenAnimated;
@@ -3497,6 +3524,16 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
           format: formatName(rightPixels.format) ?? rightPixels.format,
           buffer: rightBuffer,
         };
+      }
+    } else {
+      // The candidate's file cannot be read (not fetched, or a replay miss): its saving is not measured, and a silent zero would hide it.
+      // A local resize of the served file to the candidate's width is the estimate instead (est., approx). It is flagged resizeEst, so
+      // images.ts books it as a resize, not as a quality claim (which has no scored target here).
+      const resized = await measure("unreadable candidate resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, right.width));
+      if (resized) {
+        Object.assign(instance, approxEst(Math.max(0, response.bytes - resized.bytes), resized.approx));
+        instance.resizeEst = true;
+        instance.unreadableCandidate = right.url;
       }
     }
     // The growth candidate: the smallest real candidate that covers the wanted width, or the largest when none does (the file the
