@@ -188,3 +188,16 @@ describe("diffItemsOf: pages that did not measure", () => {
     expect(base[0].page).toBe(PAGE);
   });
 });
+
+describe("diffItemsOf: an app in a sub-folder of the repository", () => {
+  // The locate step names a source relative to the app folder (src/Hero.tsx); the diff compares repo paths, so the item's file and
+  // its public/ asset are named in the repo base (docs/src/Hero.tsx, docs/public/hero.jpg).
+  it("names an item's source and its public/ asset in the repo base", () => {
+    const [item] = diffItemsOf(pageOf({ images: [imageRecord() as never] }), {
+      page: PAGE,
+      repoFiles: new Set(["docs/public/hero.jpg", "docs/src/Hero.tsx"]),
+      appDir: "docs",
+    });
+    expect(item).toMatchObject({ file: "docs/src/Hero.tsx", assetPath: "docs/public/hero.jpg" });
+  });
+});

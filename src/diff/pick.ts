@@ -8,13 +8,20 @@ import { posix } from "node:path";
 import { matchRoute, learnedValues, seedUrlsOf, type AppRoute } from "../app-routes.js";
 import type { ChangedFile } from "./git-diff.js";
 import { importersOf, type ReverseGraph } from "./imports.js";
+import { appPathOf } from "./paths.js";
 import { isIgnored, siteWideReason } from "./site-wide.js";
 
 /** The reason a changed file reached no page. */
-export type UnmappedWhy = "no page" | "not a page file" | "dynamic route, no known URL" | "unresolved import";
+export type UnmappedWhy = "no page" | "not a page file" | "dynamic route, no known URL" | "unresolved import" | "outside the app folder";
 
 export interface PickInput {
+  /** The changed files, repo-relative (the --diff-ignore globs are matched against this path too). */
   changed: ChangedFile[];
+  /**
+   * The app folder, repo-relative ("" when the app is the repository). The app's own rules (route files, layouts, public/, the
+   * site-wide names) are matched on the path relative to it; every path the pick keeps is repo-relative.
+   */
+  appDir?: string;
   /** Extra ignore globs (--diff-ignore); the default list always applies. */
   ignore: string[];
   graph: ReverseGraph;
@@ -65,8 +72,9 @@ const USE_SERVER = /^\s*(['"])use server\1/m;
 const JSX_TAG = /<[A-Za-z][\w.:-]*[\s/>]/;
 
 /** A file that is a layout of its folder: a segment file, or a root layout (App Router or Pages Router). */
-function isLayoutLike(path: string): boolean {
-  return SEGMENT_FILE.test(path) || siteWideReason(path) === "root layout";
+function isLayoutLike(path: string, appDir: string): boolean {
+  const local = appPathOf(path, appDir);
+  return local !== undefined && (SEGMENT_FILE.test(local) || siteWideReason(local) === "root layout");
 }
 
 /** A route's pattern has a parameter segment (`*`, `**`, `**?`). */
@@ -111,6 +119,8 @@ interface Context {
   /** The URLs of the list that each route file is the best match for. */
   urlsByFile: Map<string, string[]>;
   samplePerPattern: number;
+  /** The app folder (repo-relative); the app's own path rules see the path relative to it. */
+  appDir: string;
 }
 
 /** The URLs of a route: the static URL, or the sampled URLs of a dynamic pattern, else its seeds. */
@@ -130,10 +140,10 @@ function hitsOfRoute(route: AppRoute, reason: string, ctx: Context, out: Mapped)
   if (dynamicNoUrl) out.dynamic = true;
 }
 
-/** Whether a changed file is a server-only file: a route handler, an API file, or a "use server" file with no JSX. */
-function isServerOnly(path: string, text: string | undefined): boolean {
-  if (ROUTE_HANDLER.test(path) && /^(?:src\/)?app\//.test(path)) return true;
-  if (API_FILE.test(path)) return true;
+/** Whether a changed file is a server-only file: a route handler, an API file, or a "use server" file with no JSX. `local` is its app path. */
+function isServerOnly(local: string, text: string | undefined): boolean {
+  if (ROUTE_HANDLER.test(local) && /^(?:src\/)?app\//.test(local)) return true;
+  if (API_FILE.test(local)) return true;
   return text !== undefined && USE_SERVER.test(text) && !JSX_TAG.test(text);
 }
 
@@ -143,17 +153,18 @@ function coveredRoutes(layoutPath: string, routes: AppRoute[]): AppRoute[] {
   return routes.filter((r) => r.file.startsWith(prefix));
 }
 
-/** The URL path of a public/ file: the path after `public/`, with a leading slash. */
+/** The URL path of a public/ file (app-relative): the path after `public/`, with a leading slash. */
 function assetUrlPath(path: string): string {
   return `/${path.slice("public/".length)}`;
 }
 
-/** What a public/ file's mapping needs: the base scan, the file reader, the file set, the ignore globs and the per-file mapping. */
+/** What a public/ file's mapping needs: the base scan, the file reader, the file set, the ignore globs, the app folder and the per-file mapping. */
 interface AssetSources {
   baseAssets: Map<string, Set<string>> | undefined;
   readFile: ((p: string) => Promise<string>) | undefined;
   files: string[];
   ignore: string[];
+  appDir: string;
   mapOne: (file: string) => Mapped;
 }
 
@@ -164,7 +175,7 @@ interface AssetSources {
  */
 async function mapAsset(path: string, src: AssetSources): Promise<Mapped> {
   const out: Mapped = { hits: [], dynamic: false };
-  const urlPath = assetUrlPath(path);
+  const urlPath = assetUrlPath(appPathOf(path, src.appDir) ?? path);
   if (src.baseAssets) {
     for (const url of src.baseAssets.get(urlPath) ?? []) out.hits.push({ url, reason: `asset ${urlPath} loaded by the base scan` });
     return out;
@@ -194,7 +205,7 @@ function mapFile(path: string, ctx: Context, graph: ReverseGraph, index: Map<str
     hitsOfRoute(route, `route file ${path}`, ctx, out);
     return out;
   }
-  if (isLayoutLike(path)) {
+  if (isLayoutLike(path, ctx.appDir)) {
     for (const covered of coveredRoutes(path, ctx.routes)) hitsOfRoute(covered, `${path} covers route file ${covered.file}`, ctx, out);
     return out;
   }
@@ -203,18 +214,19 @@ function mapFile(path: string, ctx: Context, graph: ReverseGraph, index: Map<str
     for (const url of indexed) out.hits.push({ url, reason: `indexed file ${path}` });
     return out;
   }
-  const stop = (f: string) => routeFiles.has(f) || isLayoutLike(f) || (index?.has(f) ?? false);
+  const stop = (f: string) => routeFiles.has(f) || isLayoutLike(f, ctx.appDir) || (index?.has(f) ?? false);
   const reached = importersOf(path, graph, stop);
   if (STYLE_FILE.test(path)) {
     for (const f of reached) {
-      if (siteWideReason(f) === "root layout") return { hits: [], dynamic: false, siteWide: `global CSS imported by root layout ${f}` };
+      const local = appPathOf(f, ctx.appDir);
+      if (local !== undefined && siteWideReason(local) === "root layout") return { hits: [], dynamic: false, siteWide: `global CSS imported by root layout ${f}` };
     }
   }
   for (const f of reached) {
     const reason = `imports ${path} via ${f}`;
     const r = routeFiles.get(f);
     if (r) hitsOfRoute(r, reason, ctx, out);
-    else if (isLayoutLike(f)) for (const covered of coveredRoutes(f, ctx.routes)) hitsOfRoute(covered, reason, ctx, out);
+    else if (isLayoutLike(f, ctx.appDir)) for (const covered of coveredRoutes(f, ctx.routes)) hitsOfRoute(covered, reason, ctx, out);
     else for (const url of index?.get(f) ?? []) out.hits.push({ url, reason });
   }
   return out;
@@ -254,6 +266,7 @@ function selectWithinCap(candidates: { url: string; type: string; bytes: number 
  */
 export async function pickPages(input: PickInput): Promise<PickResult> {
   const { changed, ignore, graph, routes, urls, index, readFile, baseAssets, baseBytes } = input;
+  const appDir = input.appDir ?? "";
   const maxPages = input.maxPages ?? DEFAULT_MAX_PAGES;
   const origin = originOf(urls);
   const order = new Map(urls.map((u, i) => [u, i] as const));
@@ -264,7 +277,7 @@ export async function pickPages(input: PickInput): Promise<PickResult> {
     const hit = matchRoute(url, routes);
     if (hit) urlsByFile.set(hit.file, [...(urlsByFile.get(hit.file) ?? []), url]);
   }
-  const ctx: Context = { origin, routes, urls, urlsByFile, samplePerPattern: input.samplePerPattern };
+  const ctx: Context = { origin, routes, urls, urlsByFile, samplePerPattern: input.samplePerPattern, appDir };
 
   let indexTotal = 0;
   if (index) {
@@ -286,8 +299,10 @@ export async function pickPages(input: PickInput): Promise<PickResult> {
   for (const file of changed) {
     const path = file.path;
     if (isIgnored(path, ignore)) continue;
+    // The app's path of the file (undefined outside the app folder: the app's own rules do not apply to it).
+    const local = appPathOf(path, appDir);
 
-    const reason = siteWideReason(path);
+    const reason = local === undefined ? undefined : siteWideReason(local);
     if (reason !== undefined) {
       siteWide.push({ file: path, reason });
       continue;
@@ -298,12 +313,13 @@ export async function pickPages(input: PickInput): Promise<PickResult> {
       continue;
     }
 
-    const mapped = path.startsWith("public/")
+    const mapped = local?.startsWith("public/")
       ? await mapAsset(path, {
           baseAssets,
           readFile,
           files: graph.files,
           ignore,
+          appDir,
           mapOne: (file) => mapFile(file, ctx, graph, index, routeFiles),
         })
       : mapFile(path, ctx, graph, index, routeFiles);
@@ -326,8 +342,9 @@ export async function pickPages(input: PickInput): Promise<PickResult> {
       let why: UnmappedWhy;
       if (unresolvedFiles.has(path)) why = "unresolved import";
       else if (mapped.dynamic) why = "dynamic route, no known URL";
-      else if (SCRIPT_FILE.test(path) && isServerOnly(path, await readOrUndefined(readFile, path))) why = "not a page file";
-      else if (API_FILE.test(path) || ROUTE_HANDLER.test(path) || !FRONT_END_FILE.test(path)) why = "not a page file";
+      else if (local === undefined) why = "outside the app folder";
+      else if (SCRIPT_FILE.test(path) && isServerOnly(local, await readOrUndefined(readFile, path))) why = "not a page file";
+      else if (API_FILE.test(local) || ROUTE_HANDLER.test(local) || !FRONT_END_FILE.test(local)) why = "not a page file";
       else why = "no page";
       unmapped.push({ file: path, why });
     }
