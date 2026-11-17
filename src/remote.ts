@@ -415,6 +415,26 @@ export function viewportTotals(images: ImageFinding[], imageBytes: number): View
   return totals;
 }
 
+/**
+ * A viewport's per-view totals read from the image records, so the headline and the hints print the same bytes (val4 review 3).
+ * A record's saving is already its mean over the viewports, so every viewport row carries the same saving; the image bytes are
+ * the viewport's own. Exact is a record's sizes saving, the estimate is the rest of its saving, growth its added bytes. The
+ * aggressive estimate (--aggressive only) stays the per-copy sum.
+ */
+export function recordViewTotals(records: ImageRecord[], viewport: string, imageBytes: number, approx: boolean, estAggressive: number): ViewportTotals {
+  const totals: ViewportTotals = { imageBytes, exact: 0, est: 0, estAggressive, growth: 0, fixableBytes: 0 };
+  for (const r of records) {
+    const sizes = r.fix.bytes.sizes ?? 0;
+    const saved = r.fix.bytes.saved;
+    totals.exact += sizes;
+    totals.est += Math.max(0, saved - sizes);
+    totals.growth += r.fix.bytes.addedForSharpness;
+    if (saved > 0) totals.fixableBytes += r.perViewport.find((p) => p.viewport === viewport)?.servedBytes ?? 0;
+  }
+  if (approx) totals.estApprox = true;
+  return totals;
+}
+
 export interface PageNumbers {
   meanImageBytes: number;
   exactPct: number;
@@ -4121,30 +4141,6 @@ export async function analysePage(
     sources: bgSources,
   });
 
-  const perViewport: Record<string, ViewportReport> = {};
-  const totals: ViewportTotals[] = [];
-  for (const obs of observations) {
-    const own = instances.filter((i) => i.viewport.name === obs.viewport.name);
-    const imageBytes = [...obs.responses.values()].reduce((sum, r) => sum + r.bytes, 0);
-    const vt = viewportTotals(
-      own.map((i) => ({ bytes: i.bytes, exact: i.exact, est: i.est, estAggressive: i.estAggressive, growth: i.growth, approx: i.estimate === "approx" })),
-      imageBytes,
-    );
-    totals.push(vt);
-    perViewport[obs.viewport.name] = {
-      imageBytes,
-      exactSaved: vt.exact,
-      estSaved: vt.est,
-      estAggressiveSaved: ctx.aggressive ? vt.estAggressive : undefined,
-      sharpnessGrowth: vt.growth,
-      ...(obs.lcp !== undefined ? { lcp: obs.lcp.kind } : {}),
-      images: own.map(toReport),
-      ...(obs.backgrounds !== undefined
-        ? { backgrounds: backgroundTotals(backgroundRecords, obs.viewport.name, observations.length) }
-        : {}),
-    };
-  }
-
   const elements = new Set(instances.map((i) => i.element));
   count("images", elements.size);
   const byLoader: Record<string, number> = {};
@@ -4160,8 +4156,6 @@ export async function analysePage(
     if (mine.some((i) => i.kind !== "skipped" && i.kind !== "hidden" && i.qualityRatio === undefined)) naElements.add(e);
   }
 
-  const numbers = measure("aggregate", () => pageNumbers(totals));
-  const { aggressiveExactEstPct, ...withoutAggressive } = numbers;
   const images = buildImageRecords({
     pageUrl: ctx.pageUrl,
     harness: ctx.harness,
@@ -4177,6 +4171,31 @@ export async function analysePage(
   await measure("sizes outcome", () =>
     applySizesOutcome(images, widths, observations.length, async (url) => (await ctx.fetcher.get(url, { allowPrivate: ctx.allowPrivate }))?.length),
   );
+  // The per-view figures are read from the records (the bytes the hints print): see recordViewTotals. The detail rows of each
+  // viewport (images) keep the per-copy measurements.
+  const perViewport: Record<string, ViewportReport> = {};
+  const totals: ViewportTotals[] = [];
+  for (const obs of observations) {
+    const own = instances.filter((i) => i.viewport.name === obs.viewport.name);
+    const imageBytes = [...obs.responses.values()].reduce((sum, r) => sum + r.bytes, 0);
+    const approx = own.some((i) => i.estimate === "approx" && i.est > 0);
+    const vt = recordViewTotals(images, obs.viewport.name, imageBytes, approx, own.reduce((sum, i) => sum + i.estAggressive, 0));
+    totals.push(vt);
+    perViewport[obs.viewport.name] = {
+      imageBytes,
+      exactSaved: vt.exact,
+      estSaved: vt.est,
+      estAggressiveSaved: ctx.aggressive ? vt.estAggressive : undefined,
+      sharpnessGrowth: vt.growth,
+      ...(obs.lcp !== undefined ? { lcp: obs.lcp.kind } : {}),
+      images: own.map(toReport),
+      ...(obs.backgrounds !== undefined
+        ? { backgrounds: backgroundTotals(backgroundRecords, obs.viewport.name, observations.length) }
+        : {}),
+    };
+  }
+  const numbers = measure("aggregate", () => pageNumbers(totals));
+  const { aggressiveExactEstPct, ...withoutAggressive } = numbers;
   // The page's loaded-but-not-shown numbers are counted over the same records the report lists (images and background layers).
   const hiddenTotals = hiddenTotalsOf([...images, ...backgroundRecords], observations.length);
   const videoSources = await resolveVideoSources(ctx, input);

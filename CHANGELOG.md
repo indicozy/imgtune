@@ -311,6 +311,10 @@
   that show that file, not the widest file's saving for every view. Element groups merge only when they draw the same set of files, so one
   file's saving never reaches another element's viewports. The record names the reference copy's file in its source and width.
 
+- Review fix: the page headline and the per-viewport rows are read from the image records, so they print the same bytes as the hints
+  (scope and quality withdrawal applied). Exact is a record's sizes share, the estimate the rest of its saving. Detail rows per copy
+  keep their own measurements, and the --aggressive estimate and the sizes-group report still sum per copy (see the open notes).
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an
