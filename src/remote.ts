@@ -82,7 +82,7 @@ import {
 import { analyzeResources } from "./resources/phase.js";
 import { analyzersFor } from "./resources/index.js";
 import type { RangeInfo } from "./media-encode.js";
-import { noteRealSize, recordCachedSizes, type RealSize } from "./cached-sizes.js";
+import { noteRealSize, recordCachedResources, recordCachedSizes, type RealSize } from "./cached-sizes.js";
 import { recordedBodiesOf, replayActive, replayFetcher, replayHarPath, REPLAY_RANDOM_SCRIPT, transferSizesOfHar, type RecordedBody } from "./replay.js";
 import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
@@ -2899,14 +2899,7 @@ async function readGroup(
           await measure("resource bodies", () => settleWithin(resourceReads, RESOURCE_BODY_SETTLE_MS));
           // A cache hit has no body and a 0 size: it takes its URL's real size from the group's first fetch (react-dev-rc8 2).
           recordCachedSizes(fetched.values(), realImageSizes);
-          for (const record of others.values()) {
-            if (record.bytes > 0) continue;
-            const known = realResourceSizes.get(record.url);
-            if (known === undefined) continue;
-            record.bytes = known.bytes;
-            record.transferBytes = known.bytes;
-            record.cached = true;
-          }
+          recordCachedResources(others.values(), realResourceSizes);
           mediaDeadline ??= Date.now() + BODY_READ_TIMEOUT_MS;
           await measure("media reads", () => settleWithin(mediaReads, Math.max(0, mediaDeadline! - Date.now())));
           // A media response still streaming at the settle counts the bytes that arrived; it is not waited for.
