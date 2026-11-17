@@ -3529,7 +3529,12 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
       // The candidate's file cannot be read (not fetched, or a replay miss): its saving is not measured, and a silent zero would hide it.
       // A local resize of the served file to the candidate's width is the estimate instead (est., approx). It is flagged resizeEst, so
       // images.ts books it as a resize, not as a quality claim (which has no scored target here).
-      const resized = await measure("unreadable candidate resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, right.width));
+      // The same guards as the plain and background estimates: not in a survey, not an animated file (its saving is an encode), a known
+      // format, and only when the served file is wider than the candidate's width by the resize ratio (else there is nothing to resize).
+      const resizable = ctx.estimates !== false && animated === undefined && served.format !== undefined && served.width > PLAIN_RESIZE_RATIO * right.width;
+      const resized = resizable
+        ? await measure("unreadable candidate resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, right.width))
+        : undefined;
       if (resized) {
         Object.assign(instance, approxEst(Math.max(0, response.bytes - resized.bytes), resized.approx));
         instance.resizeEst = true;

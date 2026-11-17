@@ -180,3 +180,113 @@ describe("a vector (SVG) background layer keeps its file (princesspolly R2)", ()
     }
   }, 120_000);
 });
+
+// The srcset resize fallback's guards (Fable review 1): no survey, no animated file, a known format, and only when the served file is
+// wider than the candidate's width by the resize ratio.
+describe("srcset resize fallback guards", () => {
+  let base = "";
+  let server: Server | undefined;
+  let still: Buffer | undefined;
+  let animated: Buffer | undefined;
+  let narrow: Buffer | undefined;
+
+  const picture = (file: string, sizes: string, css: string, srcset: string) =>
+    `<!doctype html><html><head><meta charset="utf-8"><title>guard</title></head><body>
+<h1>Guard fixture</h1><p>Visible text for the page context.</p>
+<picture><source srcset="${srcset}" sizes="${sizes}"><img src="${file}" alt="" width="1320" height="1000" sizes="${sizes}" style="${css}"></picture>
+</body></html>`;
+
+  beforeAll(async () => {
+    still = await sharp({ create: { width: 1320, height: 1000, channels: 3, background: "#4a7", noise: { type: "gaussian", mean: 128, sigma: 60 } } })
+      .png()
+      .toBuffer();
+    narrow = await sharp({ create: { width: 600, height: 500, channels: 3, background: "#4a7", noise: { type: "gaussian", mean: 128, sigma: 60 } } })
+      .png()
+      .toBuffer();
+    const frame = (color: string) => sharp({ create: { width: 480, height: 360, channels: 3, background: color } }).png().toBuffer();
+    animated = await sharp([await frame("#f00"), await frame("#0f0")], { join: { animated: true } }).webp().toBuffer();
+    const pages: Record<string, string> = {
+      "/survey": picture("/w.png", "1320px", "width:300px;height:auto", "/w.png?d=0.5 660w, /w.png 1320w"),
+      "/animated": picture("/anim.webp", "1320px", "width:300px;height:auto", "/anim.webp?d=0.5 660w, /anim.webp 1320w"),
+      // The browser picks the 600w file for a 300px slot; the layout needs 900px, so the candidate it would need (990w) is unreadable.
+      "/wider": picture("/wide.png", "300px", "width:900px;height:auto", "/wide.png 600w, /wide.png?d=1 990w"),
+      "/picture": picture("/w.png", "1320px", "width:300px;height:auto", "/w.png?d=0.5 660w, /w.png 1320w"),
+    };
+    server = createServer((req, res) => {
+      const url = req.url ?? "";
+      // Exact URLs only: a variant with a query (the advertised candidate) is not served, so it is unreadable.
+      if (pages[url] !== undefined) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+        return res.end(pages[url]);
+      }
+      if (url === "/w.png") {
+        res.writeHead(200, { "content-type": "image/png" });
+        return res.end(still);
+      }
+      if (url === "/wide.png") {
+        res.writeHead(200, { "content-type": "image/png" });
+        return res.end(narrow);
+      }
+      if (url === "/anim.webp") {
+        res.writeHead(200, { "content-type": "image/webp" });
+        return res.end(animated);
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", () => resolve()));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    server?.closeAllConnections();
+    await new Promise<void>((resolve) => server?.close(() => resolve()));
+  });
+
+  const scanOne = async (path: string, over: { survey?: boolean } = {}) => {
+    const out = await mkdtemp(join(tmpdir(), "imgtune-guard-"));
+    try {
+      const [result] = await runScan([`${base}${path}`], {
+        outDir: out,
+        cwd: out,
+        aggressive: false,
+        quality: false,
+        viewports: [desktop],
+        log: () => undefined,
+        resources: false,
+        ...over,
+      });
+      return result;
+    } finally {
+      await rm(out, { recursive: true, force: true });
+    }
+  };
+
+  it("the control page does book the resize estimate (the guards are the only difference)", async () => {
+    const result = await scanOne("/picture");
+    const rec = (result.images ?? []).find((r) => r.current.src === `${base}/w.png`);
+    expect(rec).toBeDefined();
+    expect(rec?.fix.bytes.resize ?? 0).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("a survey (no estimates) books no resize estimate for an unreadable candidate", async () => {
+    const result = await scanOne("/survey", { survey: true });
+    const rec = (result.images ?? []).find((r) => r.current.src === `${base}/w.png`);
+    expect(rec?.fix.bytes.resize ?? 0).toBe(0);
+    expect(rec?.evidence.notes.join("\n") ?? "").not.toContain("srcset candidate not readable");
+  }, 120_000);
+
+  it("an animated WebP books no resize estimate (its saving is an encode)", async () => {
+    const result = await scanOne("/animated");
+    const rec = (result.images ?? []).find((r) => r.current.src === `${base}/anim.webp`);
+    expect(rec).toBeDefined();
+    expect(rec?.fix.bytes.resize ?? 0).toBe(0);
+  }, 120_000);
+
+  it("a served file that is not wider than the candidate by the ratio books no resize estimate", async () => {
+    const result = await scanOne("/wider");
+    const rec = (result.images ?? []).find((r) => r.current.src === `${base}/wide.png`);
+    expect(rec).toBeDefined();
+    expect(rec?.fix.bytes.resize ?? 0).toBe(0);
+  }, 120_000);
+});
