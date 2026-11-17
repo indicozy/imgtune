@@ -120,8 +120,9 @@ describe("minify thresholds", () => {
 });
 
 describe("calibrated saved share (val5 tldraw 1)", () => {
-  // Measured on the tldraw validation build: src-BNe2pY5Z.js strip 22.8% -> 43.2% saved; commenting-DJZpCvI9.js 29.1% -> 53.2%.
-  it("reproduces both measured tldraw files within 10%", () => {
+  // Out of sample: the fit (m, cap) used held-out files only. The tldraw validation files (src-BNe2pY5Z.js strip 22.8% -> 43.2% saved;
+  // commenting-DJZpCvI9.js 29.1% -> 53.2%) are a check, not a fit target.
+  it("reproduces both out-of-sample tldraw files within 10%", () => {
     expect(Math.abs(calibratedSavedShare(0.228, "js") - 0.432) / 0.432).toBeLessThan(0.1);
     expect(Math.abs(calibratedSavedShare(0.291, "js") - 0.532) / 0.532).toBeLessThan(0.1);
   });

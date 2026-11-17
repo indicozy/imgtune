@@ -10,14 +10,18 @@ export const MINIFY_MIN_BYTES = 5 * 1024;
 /** A file is reported only when stripping comments and whitespace saves at least this share of its bytes (the raw strip share). */
 export const MINIFY_MIN_SAVING = 0.2;
 /**
- * The calibration: the saved share is the strip share times this multiplier. Fitted on the two tldraw files that were minified
- * and measured on the transfer (validation-0.4, runs/tldraw): src-BNe2pY5Z.js strip 22.8% -> measured 43.2% (x1.89),
- * commenting-DJZpCvI9.js strip 29.1% -> measured 53.2% (x1.83). The mean is 1.86; 1.85 is used. Two files from one app, so
- * this is an estimate with a band of about +-10% on those files, not a law for every bundle.
+ * The calibration: the saved share is the strip share times this multiplier, fitted on HELD-OUT data (not on the validation apps):
+ * 21 readable JavaScript files of 5 to 240 KB from imgtune's own pnpm store, each minified with esbuild 0.25.0 (default minify).
+ * The fit minimises the median error of min(cap, m * strip) against the measured saved share on the raw source bytes. Fitted
+ * m = 1.77 and cap = 0.60: median error 15% per file, 80th percentile 56% (the tail is the files whose strip share is small,
+ * where a real minifier saves much more). On brotli-compressed transfer the same model fits worse (median 20%, p80 83%).
+ * Out of sample, the two validation tldraw files are 7% and 3% off (43% and 53% measured). Data and script:
+ * /mnt/ai_models/imgtune-work/val5b-calib (calib.mjs, calibration.json, fit-output.txt). Read the estimate as roughly +-15%
+ * in the middle of the range, and wider in the tail.
  */
-export const MINIFY_SAVED_MULTIPLIER = 1.85;
-/** The most a minifier is assumed to save on the calibrated estimate. A guess above the measured files; it caps the multiplier. */
-export const MINIFY_SAVED_CAP = 0.7;
+export const MINIFY_SAVED_MULTIPLIER = 1.77;
+/** The most a minifier is assumed to save on the calibrated estimate: the fitted cap (the held-out fit, see above). */
+export const MINIFY_SAVED_CAP = 0.6;
 
 /**
  * The saved share of a file whose strip share (comments and whitespace only) is `stripShare`. The multiplier is fitted on JavaScript
