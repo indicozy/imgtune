@@ -317,7 +317,22 @@ describe("buildImageRecords: the batch-4 agreement rules (val4 astro-docs 2, 4; 
     expect(record.perViewport[0].undersized).toBe(true);
   });
 
-  it("a quality saving with no scored quality target is not claimed: the image keeps only its sizes saving (react-dev 4)", () => {
+  // The react-dev 20629188550f shape (before scan): the reference viewport's copy is a skipped duplicate, and the measured copy at
+  // iphone-se is a plain file (800 px served, 303 px needed). The saving is a resize, not a quality change (val4 review 1).
+  it("a resize saving is kept when the reference copy is a skipped duplicate (react-dev 20629188550f)", () => {
+    const measured = plain(PHONE_A, 151, "https://example.test/react_conf_hallway.webp", 16966);
+    const plainCopy = { ...measured, viewport: PHONE_A, element: 28, pixelWidth: 800, needed: 303, wanted: 303, bytes: 41758, url: "https://example.test/react_conf_hallway.webp", img: { ...measured.img, srcset: "" } as unknown as ObservedImage } as Instance;
+    const duplicate = { viewport: PHONE_B, element: 28, img: measured.img, url: "https://example.test/react_conf_hallway.webp", bytes: 0, pixelWidth: 0, renderedWidth: 159, needed: 477, kind: "skipped", skipped: "duplicate", duplicateOf: 28, exact: 0, est: 0, estAggressive: 0, growth: 0, group: "", loader: "plain-img", qualityParam: "none", format: "webp" } as unknown as Instance;
+    const observations = [PHONE_A, PHONE_B].map((viewport) => ({ viewport, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    const record = buildImageRecords({ pageUrl: PAGE, observations: observations as never[], instances: [duplicate, plainCopy], refName: "phone-b", resolved: new Map(), currentQuality: () => ({ quality: 75, assumed: true }), nextjs: false })[0];
+    expect(record.fix.bytes.resize).toBeGreaterThan(0);
+    expect(record.fix.bytes.quality).toBe(0);
+    expect(record.fix.bytes.saved).toBe(record.fix.bytes.resize);
+    expect(record.fix.width).toBe(303);
+    expect(record.fix.quality).toBeUndefined();
+  });
+
+  it("a quality saving with no scored target is not claimed: the image keeps only its sizes saving (react-dev 4)", () => {
     const base = plain(PHONE_A, 88, "https://example.test/diagram.png", 5000);
     const srcset = { ...base, kind: "srcset", img: { ...base.img, srcset: "https://example.test/diagram.png 400w" } as unknown as ObservedImage } as Instance;
     const observations = [{ viewport: PHONE_A, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }];
@@ -326,5 +341,15 @@ describe("buildImageRecords: the batch-4 agreement rules (val4 astro-docs 2, 4; 
     expect(record.fix.bytes.quality).toBe(0);
     expect(record.fix.bytes.saved).toBe(record.fix.bytes.sizes ?? 0);
     expect(record.evidence.notes.join("\n")).toMatch(/quality saving is not claimed/);
+  });
+
+  it("a srcset member past the group's samples keeps its quality saving, with the group's target (val4 review 1)", () => {
+    const base = plain(PHONE_A, 88, "https://example.test/diagram.png", 5000);
+    // qualityInfo.target is the group's target (remote.ts estimateQualities gives it to members past the samples).
+    const member = { ...base, kind: "srcset", qualityRatio: { 2: 0.7 }, qualityInfo: { current: 75, qualityAssumed: true, sampled: false, target: 82 }, img: { ...base.img, srcset: "https://example.test/diagram.png 400w" } as unknown as ObservedImage, format: "png" } as unknown as Instance;
+    const observations = [{ viewport: PHONE_A, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }];
+    const record = buildImageRecords({ pageUrl: PAGE, observations: observations as never[], instances: [member], refName: "phone-a", resolved: new Map(), currentQuality: () => ({ quality: 75, assumed: true }), nextjs: false })[0];
+    expect(record.fix.quality?.perFormat.png).toBe(82);
+    expect(record.fix.bytes.quality).toBeGreaterThan(0);
   });
 });

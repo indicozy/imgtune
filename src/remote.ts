@@ -3507,6 +3507,10 @@ async function estimateQualities(ctx: AnalysisContext, all: Instance[], refName:
     }
     const group2 = median(ratios2);
     const group4 = median(ratios4);
+    // The group's target: the highest target its samples found. A member past the samples takes it, so its saving has a target
+    // (val4 review 1): without it the group estimate's saving is booked as a quality saving with no quality to name.
+    const targets = samples.map((m) => outcomeOf.get(m)?.info?.target).filter((t): t is number => t !== undefined);
+    const groupTarget = targets.length > 0 ? Math.max(...targets) : undefined;
     for (const member of members) {
       if (member.qualityRatio || !referenceUrl(member.url, ctx.pageUrl)) continue;
       const mark = sweepMark(member);
@@ -3516,7 +3520,7 @@ async function estimateQualities(ctx: AnalysisContext, all: Instance[], refName:
       if (group2 !== undefined) {
         member.qualityRatio = ctx.aggressive && group4 !== undefined ? { [SCAN_DELTA]: group2, [SCAN_AGGRESSIVE_DELTA]: group4 } : { [SCAN_DELTA]: group2 };
       }
-      member.qualityInfo = { current: current.quality, qualityAssumed: current.assumed, sampled: false, ...mark };
+      member.qualityInfo = { current: current.quality, qualityAssumed: current.assumed, sampled: false, ...mark, ...(group2 !== undefined && groupTarget !== undefined ? { target: groupTarget } : {}) };
     }
   }
 }

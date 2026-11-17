@@ -606,7 +606,10 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
   // Quality targets per element (per served format, the max over its viewports), kept for the group rule.
   const targets = new Map<ImageRecord, Map<string, number>>();
   for (const [key, members] of byKey) {
-    const member = members.find((m) => m.viewport.name === refName) ?? members[0];
+    // The record's reference copy is a measured one (not a skipped duplicate, a hidden copy or a copy with no file), so its width,
+    // format and kind are the file's (val4 review 1): the reference viewport first, then any measured copy.
+    const isMeasured = (m: Instance): boolean => m.kind !== "skipped" && m.kind !== "hidden";
+    const member = members.find((m) => m.viewport.name === refName && isMeasured(m)) ?? members.find(isMeasured) ?? members.find((m) => m.viewport.name === refName) ?? members[0];
     const source = resolved.get(member.img);
     const locator = locatorOf(member, pageUrl, source);
     const src = member.img.currentSrc || parseSrcset(member.img.srcset, pageUrl)[0]?.url || "";
@@ -695,7 +698,8 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const lossless = losslessServed(served, animatedMember !== undefined);
     // A plain image with no right candidate has only a same-format resize estimate: its saving is booked as a resize (below), and the
     // AVIF proposal for a lossless file stays the advice it always was. The saving is never booked as the format change (val3 bugs 6b, 7).
-    const resizeOnly = member.kind === "plain" && member.right === undefined;
+    // Over every copy, not the reference one alone: a plain copy and no copy with a right candidate means the saving is a resize.
+    const resizeOnly = members.some((m) => m.kind === "plain") && !members.some((m) => m.right !== undefined);
     const best = lossless ? (saved > 0 ? "avif" : served) : served;
 
     // A hidden fix first: an element never shown on load gets no animated encode either (its bytes are not a saving).
@@ -866,6 +870,9 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     if (quality <= 0 || record.fix.quality !== undefined || record.kind === "css-background") continue;
     record.fix.bytes.saved = Math.max(0, record.fix.bytes.saved - quality);
     record.fix.bytes.quality = 0;
+    // The fields that name the saving follow it: the vendor line's saved bytes, and an AVIF format that was chosen for the saving.
+    if (record.fix.vendor !== undefined) record.fix.vendor.saved = record.fix.bytes.saved;
+    if (record.fix.bytes.saved <= 0 && record.fix.format !== undefined && record.current.format !== undefined) record.fix.format = record.current.format;
     record.evidence.notes.push("quality: no scored target for this image's group, so its quality saving is not claimed");
   }
   return records;

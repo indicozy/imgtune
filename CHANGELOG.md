@@ -302,6 +302,11 @@
   = 98 device px (wanted 98 device px)" (astro-docs 4). The sizes line stays the same.
 - Open, astro-docs 5: the Discord resize estimate is 36% high (predicted 1983 B per view, measured 1267.7 B). The cause is not yet found.
 
+- Review fix: a resize saving is no longer withdrawn when the reference copy is a skipped duplicate (react-dev 20629188550f: 17 KB per
+  view booked as quality and then removed). The record's reference is a measured copy; "resize only" is decided over every copy; a srcset
+  member past the group's samples takes the group target, so its saving keeps a quality target; a withdrawn saving updates the vendor
+  line and the format.
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an
