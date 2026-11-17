@@ -5697,7 +5697,8 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
   // The Loaded but not shown group: the images the browser downloaded that no viewport shows in full, by bytes per view.
   if (result.hidden !== undefined) {
     lines.push(`  ${hiddenSummaryLine(result.hidden) ?? ""}`);
-    const hiddenRecords = (result.images ?? []).filter((r) => r.hidden !== undefined);
+    // A class copy is informational: its row is left out, as it is out of the header total (hiddenTotalsOf).
+    const hiddenRecords = (result.images ?? []).filter((r) => r.hidden !== undefined && r.hidden.themeCopy !== "class");
     const rows = hiddenRecords.sort((a, b) => (b.hidden?.perViewBytes ?? 0) - (a.hidden?.perViewBytes ?? 0)).slice(0, HIDDEN_ROWS);
     for (const record of rows) {
       const hidden = record.hidden as NonNullable<ImageRecord["hidden"]>;

@@ -442,7 +442,9 @@ export function hiddenFixOf(members: Instance[], viewportCount: number): HiddenF
  */
 export function attributeHiddenBytes(records: ImageRecord[], viewportCount: number): void {
   const first = new Map<string, ImageRecord>();
-  for (const r of records) {
+  // A class copy (informational, not in the totals) never owns a shared file: the other records claim their files first (Fable review 7).
+  const ordered = [...records].sort((a, b) => Number(a.hidden?.themeCopy === "class") - Number(b.hidden?.themeCopy === "class"));
+  for (const r of ordered) {
     if (r.hidden === undefined) continue;
     const src = r.current.src ?? `#${r.id}`;
     let share = 0;

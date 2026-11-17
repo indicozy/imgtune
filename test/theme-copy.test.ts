@@ -8,7 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { hiddenFixCore, hiddenTotalsOf, type HiddenEntry, type ImageRecord } from "../src/images.js";
+import { attributeHiddenBytes, hiddenFixCore, hiddenTotalsOf, type HiddenEntry, type ImageRecord } from "../src/images.js";
 import { THEME_CLASS_COPY_HINT, THEME_COPY_HINT, hiddenLines } from "../src/hints.js";
 import { isThemeCopy, runScan } from "../src/remote.js";
 import type { Viewport } from "../src/types.js";
@@ -46,6 +46,21 @@ describe("colour-scheme copy hints and totals", () => {
     const totals = hiddenTotalsOf([{ hidden: fix } as unknown as ImageRecord], 2);
     expect(totals?.images).toBe(1);
     expect(totals?.bytesPerView).toBe(fix?.perViewBytes);
+  });
+
+  it("a class copy never owns a shared file: the system copy of the same file keeps its bytes (Fable review 7)", () => {
+    const entry = (id: string, src: string, copy: "system" | "class") =>
+      ({
+        id,
+        current: { src },
+        hidden: { reasons: ["display"], perViewBytes: 0, themeCopy: copy, action: "responsive", shownIn: [], viewports: ["desktop"], of: 1 },
+        perViewport: [{ viewport: "desktop", servedBytes: 4000, hidden: "display" }],
+      }) as unknown as ImageRecord;
+    const records = [entry("class", "https://x.test/a.png", "class"), entry("system", "https://x.test/a.png", "system")];
+    attributeHiddenBytes(records, 1);
+    expect(records[1].hidden?.perViewBytes).toBe(4000);
+    expect(records[0].hidden?.perViewBytes).toBe(0);
+    expect(records[0].hidden?.sharedWith).toBe("system");
   });
 
   it("a theme-copy hint prints its bytes per view, and the unstable line where it applies (Fable review 6)", () => {
