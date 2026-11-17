@@ -101,6 +101,40 @@ export function firstPartyTitle(g: { count: number; contentType: string; host: s
   return `${g.count} ${g.contentType} file(s) from ${g.host} sent uncompressed: ${kb(g.bytes)}, brotli would send ${kb(g.brotli)} (saves ~${kb(g.saved)})`;
 }
 
+/** The file-name extensions a static file is served under (a file on disk, which a static-file setting compresses). */
+const STATIC_EXTENSION = /\.(html?|json|webmanifest|xml|txt|css|m?js|svg|map)$/i;
+
+/**
+ * Whether a URL is a dynamic server response rather than a static file (val4 review 7): an HTML or JSON URL with no file extension
+ * (a route such as `/` or `/blog`), or a JSON route whose name starts with `_` (a framework's payload, `/_payload.json`). A URL with a
+ * static file extension is a file on disk.
+ */
+export function isDynamicResponse(url: string, contentType: string): boolean {
+  if (!/html|json/.test(contentType)) return false;
+  let name: string;
+  try {
+    name = new URL(url).pathname.split("/").pop() ?? "";
+  } catch {
+    return false;
+  }
+  if (name === "" || !name.includes(".")) return true;
+  if (/^_.*\.json$/i.test(name)) return true;
+  return !STATIC_EXTENSION.test(name);
+}
+
+/**
+ * The fix lines of a first-party compression group, by path (review 7): a group of static files gets the static-file setting only;
+ * a group with a dynamic response (see isDynamicResponse) gets both lines, since the URL may be either: the static setting for a file
+ * on disk, and the response middleware or host setting for a server response.
+ */
+export function compressionFixOf(list: { url: string; contentType: string }[], host: string, contentType: string): string[] {
+  const dynamic = list.some((m) => isDynamicResponse(m.url, m.contentType));
+  const staticLine = `enable brotli (or gzip) for ${contentType} responses from ${host} at the server or CDN (nginx: \`brotli on; brotli_types ${contentType};\` or \`gzip on; gzip_types ${contentType};\`)`;
+  const dynamicLine = `enable compression for the server responses: in the server's response middleware or the host's setting (a static-file setting does not reach them); then re-scan`;
+  if (!dynamic) return [staticLine];
+  return [`if this is a static file: ${staticLine}`, `if this is a server response (a rendered page or a route): ${dynamicLine}`];
+}
+
 export const analyzer: ResourceAnalyzer = {
   kind: "compression",
   wants: wantsRecord,
@@ -168,18 +202,7 @@ export const analyzer: ResourceAnalyzer = {
           savedBytes: saved,
           estimate,
           title: firstPartyTitle({ count: list.length, contentType, host, bytes, brotli, saved }),
-          fix: [
-            // HTML and JSON are often dynamic responses (rendered pages, server routes): a static-file setting (nginx's gzip_types for
-            // files on disk, a build's public-assets option) does not reach them. The fix is the response middleware or the host's setting.
-            ...(/html|json/.test(contentType)
-              ? [
-                  `these ${contentType} responses from ${host} are probably dynamic (rendered pages or server routes): a static-file setting does not compress them; enable compression in the server's response middleware or the host's setting, then re-scan (the measured change shows whether it applied)`,
-                ]
-              : [
-                  `enable brotli (or gzip) for ${contentType} responses from ${host} at the server or CDN (nginx: \`brotli on; brotli_types ${contentType};\` or \`gzip on; gzip_types ${contentType};\`)`,
-                ]),
-            `expected: ${kb(brotli)} per view for these files (brotli 11), from ${kb(bytes)}`,
-          ],
+          fix: [...compressionFixOf(list, host, contentType), `expected: ${kb(brotli)} per view for these files (brotli 11), from ${kb(bytes)}`],
           details: {
             host,
             contentType,
