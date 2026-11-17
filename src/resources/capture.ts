@@ -90,13 +90,8 @@ export const RESOURCE_BODY_SETTLE_MS = 1500;
 export async function readResourceBody(record: ResourceRecord, response: Response, analyzers: readonly ResourceAnalyzer[], replayTransfer?: number): Promise<void> {
   await response.finished().catch(() => null);
   let encoded = 0;
-  let fromCache = false;
   try {
-    const sizes = await response.request().sizes();
-    encoded = sizes.responseBodySize;
-    // A response the browser served from its cache has no body on the wire: Chromium reports a negative body size (val5 probe:
-    // -134 with 134 header bytes on a cached font). It transferred nothing on this load, so no bytes are claimed for it.
-    fromCache = sizes.responseBodySize < 0;
+    encoded = (await response.request().sizes()).responseBodySize;
   } catch {
     encoded = 0;
   }
@@ -105,7 +100,6 @@ export async function readResourceBody(record: ResourceRecord, response: Respons
   // The wire size: the encoded body when the response is encoded; an unencoded one's body is its wire size.
   if (record.contentEncoding !== undefined && encoded > 0) record.transferBytes = encoded;
   else record.transferBytes = record.bytes;
-  if (fromCache) record.transferBytes = 0;
   // A replay serves the decoded body, so its wire size is the recorded one (replay.ts transferSizesOfHar), when the HAR has it.
   if (replayTransfer !== undefined) record.transferBytes = replayTransfer;
   if (record.bytes > RESOURCE_BODY_MAX || !anyAnalyzerWants(record, analyzers)) return;

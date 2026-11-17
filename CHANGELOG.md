@@ -8,8 +8,6 @@
   the strength of one weight. A face the browser loaded at a view uses the file there, so a preload is not moved to other viewports
   for a file the stylesheet also fetches at them. A family name from a broken name table (a control byte, no letter or digit) is no
   family.
-- A response the browser served from its cache transferred nothing on that load: its wire size is 0 (it was the declared size, so a
-  font removed from the page was still listed with its full size). Its file size is kept for the record.
 
 - A third-party file's minify line asks the vendor (validation 5, react-dev 8). Its title already said "third-party (ask the vendor)",
   but the action was "enable minification for X", a change to this repo. It now reads "ask the vendor to serve X minified (a third-party
