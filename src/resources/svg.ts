@@ -159,7 +159,8 @@ async function analyzeOne(record: ResourceRecord, body: Buffer): Promise<Resourc
   if (measured === undefined) return findings;
   const { before, after, quality, optimisedBytes } = measured;
   // The basis is what the server sends (val5 radix-website 2): brotli when the response is compressed, else the raw bytes. A
-  // file sent uncompressed saves its raw bytes now; brotli on top of the optimised file is the compression finding's saving.
+  // file sent uncompressed saves its raw bytes now. The compression line keeps the file at the optimised size (raw after minus brotli
+  // after, oneSavingPerFile in phase.ts), so the two lines add up to raw before minus brotli after, with no byte claimed twice.
   const compressed = record.contentEncoding !== undefined;
   const basisBefore = compressed ? before.bytes : body.length;
   const basisAfter = compressed ? after.bytes : optimisedBytes;

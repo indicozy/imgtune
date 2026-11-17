@@ -29,8 +29,9 @@
 
 - An SVG's saving follows what the server sends (validation 5, radix-website 2). A file sent uncompressed (no content-encoding) saves
   its raw bytes: the radix dropdown SVG is 54 KB raw and the optimised file 20 KB, so the finding now predicts 34.7 KB, not the 10.3 KB
-  brotli figure that the after scan measured as 34.7 KB. A compressed response keeps the brotli basis. The brotli saving on top of
-  the optimised file is the compression finding's, so the two add up to the file's real transfer change.
+  brotli figure that the after scan measured as 34.7 KB. A compressed response keeps the brotli basis. The uncompressed file stays in
+  the compression group at its optimised size (raw after minus brotli after), so the SVG line and that compression share add up to
+  raw before minus brotli after, with no byte counted twice (val6 review 5).
 
 - Resource totals are site-wide on the image totals' basis (validation 5, react-router 1, radix-website 2). The site line was the
   sum of every page's rows, so a file that each page loads was counted once per page ("saves ~6 KB/view" for a 3 KB chunk on two

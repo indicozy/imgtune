@@ -58,6 +58,17 @@ function vendorMinifyLine(line: string): string {
 export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[] {
   const svgUrls = new Set(findings.filter((f) => f.kind === "svg").map((f) => f.url));
   if (svgUrls.size === 0) return findings;
+  // An uncompressed SVG is saved in raw bytes (its svg finding, basis "raw"). The compression line keeps the file, at the optimised
+  // file's own size: raw after minus brotli after. The two savings then add up to the file's raw before minus its brotli after,
+  // without overlap (val6 review 5). A compressed SVG (basis "served") has no compression line, so it is dropped from the group.
+  const optimised = new Map<string, { url: string; bytes: number; brotli: number; saved: number }>();
+  for (const f of findings) {
+    if (f.kind !== "svg" || f.details?.basis !== "raw") continue;
+    const rawAfter = Number(f.details.rawAfter);
+    const brotliAfter = Number(f.details.brotliAfter);
+    if (!Number.isFinite(rawAfter) || !Number.isFinite(brotliAfter)) continue;
+    optimised.set(f.url, { url: f.url, bytes: rawAfter, brotli: brotliAfter, saved: rawAfter - brotliAfter });
+  }
   const out: ResourceFinding[] = [];
   for (const f of findings) {
     const perFile = f.kind === "compression" ? (f.details?.perFile as { url: string; bytes: number; brotli: number; saved: number }[] | undefined) : undefined;
@@ -65,7 +76,11 @@ export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[]
       out.push(f);
       continue;
     }
-    const kept = perFile.filter((p) => !svgUrls.has(p.url));
+    const kept = perFile.flatMap((p) => {
+      if (!svgUrls.has(p.url)) return [p];
+      const raw = optimised.get(p.url);
+      return raw !== undefined && raw.saved > 0 ? [raw] : [];
+    });
     if (kept.length === 0) continue;
     const bytes = kept.reduce((sum, p) => sum + p.bytes, 0);
     const brotli = kept.reduce((sum, p) => sum + p.brotli, 0);

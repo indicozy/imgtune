@@ -38,6 +38,18 @@ describe("oneSavingPerFile: the SVG's share leaves its compression group; the ot
     expect(kept.title).toMatch(/\(saves ~7 KB\)$/);
   });
 
+  it("keeps an uncompressed SVG in its group at the optimised size, so the two savings add up without overlap (val6 review 5)", () => {
+    // The file is sent raw: 54,407 B raw before, 20,000 B raw and 4,000 B brotli after the optimisation.
+    const svg = f({ id: "svg:9f8e7d6c5b4a", kind: "svg", url: svgFile.url, bytes: 54407, savedBytes: 34407, title: "svg: SVGO", details: { basis: "raw", rawBefore: 54407, rawAfter: 20000, brotliBefore: 15000, brotliAfter: 4000 } });
+    const [kept, svgLine] = oneSavingPerFile([group([svgFile, txtFile]), svg]);
+    expect(svgLine).toEqual(svg);
+    // The compression line now holds the optimised SVG (raw after minus brotli after) and the text file.
+    expect(kept.savedBytes).toBe(16000 + 7000);
+    expect(kept.details?.urls).toEqual([svgFile.url, txtFile.url]);
+    // SVG line plus compression share of the SVG = raw before minus brotli after: no byte is claimed twice.
+    expect(svgLine.savedBytes + 16000).toBe(54407 - 4000);
+  });
+
   it("drops a group that is only the SVG", () => {
     const svg = f({ id: "svg:9f8e7d6c5b4a", kind: "svg", url: svgFile.url, bytes: 54407, savedBytes: 10308, title: "svg: SVGO" });
     expect(oneSavingPerFile([group([svgFile]), svg])).toEqual([svg]);
