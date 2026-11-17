@@ -359,6 +359,14 @@ describe("duplicates, polyfills, minify and vendors", () => {
     expect(unusedRow?.savedBytes ?? 0).toBeCloseTo(0.63 * 1_000_000, 0);
   });
 
+  it("words a CSS minify line as the strip share, not as calibrated (val6 review 8)", async () => {
+    const css = Array.from({ length: 300 }, (_, i) => `  color: red; /* rule ${i} */`).join("\n");
+    const minify = await minifyVerdict(css, "css");
+    const found = (await findingsOf([page(`${SITE}/`, "home", [chunk({ url: `${SITE}/site.css`, kind: "css", minify, totalBytes: css.length, usedBytes: css.length, transferBytes: 40000 })])])).find((f) => f.id.includes(":minify:"));
+    expect(found?.title).toMatch(/comments and whitespace are \d+% of it \(estimate: the strip share, CSS is not calibrated\)/);
+    expect(found?.title).not.toMatch(/calibrated on measured/);
+  });
+
   it("does not report a small unminified file", async () => {
     const small = Array.from({ length: 20 }, (_, i) => `    const value${i} = ${i};`).join("\n");
     const minify = await minifyVerdict(small, "js");

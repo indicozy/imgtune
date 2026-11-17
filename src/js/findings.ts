@@ -251,9 +251,12 @@ function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, key: string): Reso
     bytes: c.transferBytes,
     savedBytes: saved,
     estimate: true,
-    // The share is calibrated against measured minifier output (minify.ts: MINIFY_SAVED_MULTIPLIER), so it is an estimate, not a
-    // floor. The KB figure applies the share to the bytes the unused line leaves; the title's share is of the whole file.
-    title: `${file} is not minified: ${kib(verdict.bytes)} source, a minifier would make it about ${pct(verdict.savedShare)} smaller (estimate, calibrated on measured minifier output)`,
+    // A JavaScript share is calibrated against measured minifier output (minify.ts: MINIFY_SAVED_MULTIPLIER). A CSS share is the strip
+    // share, since CSS is not calibrated (val6 review 8). The title's share is of the whole file.
+    title:
+      c.kind === "js"
+        ? `${file} is not minified: ${kib(verdict.bytes)} source, a minifier would make it about ${pct(verdict.savedShare)} smaller (estimate, calibrated on measured minifier output)`
+        : `${file} is not minified: ${kib(verdict.bytes)} source, comments and whitespace are ${pct(verdict.savedShare)} of it (estimate: the strip share, CSS is not calibrated)`,
     fix: [
       `enable minification for ${file}`,
       `expected: about ${kib(saved)} less transfer (estimate: the calibrated share of the whole transfer; the unused line takes its share of the rest)`,

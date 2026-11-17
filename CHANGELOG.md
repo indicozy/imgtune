@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A CSS minify line says it is the strip share (CSS is not calibrated). Only the JavaScript line says "calibrated".
+
 - A page that links only an apple-touch or mask icon still has /favicon.ico fetched and measured, as browsers fetch it. A mask icon is never fetched.
 
 - An SVG favicon is a bitmap wrapper only when it has one embedded image and no drawing element. A vector logo with a small texture is not re-encoded as the texture.
