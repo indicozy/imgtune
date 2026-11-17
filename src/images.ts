@@ -906,10 +906,12 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const proposedWidth = members.length > 0 ? Math.max(...members.map((m) => Math.max(0, wantedOf(m)))) : undefined;
     const carried = urlCarriedParts(member.img.currentSrc, locator.loader, proposedWidth, best);
     if (carried.resize && fix.bytes.resize !== undefined && fix.bytes.resize > 0) {
-      fix.bytes = withCarriedResize(fix.bytes);
       // A mobile viewport that needs well under the URL's w is over-fetched: a single width cannot fix it, a srcset would, and it is not counted.
       const overFetch = members.some((m) => proposedWidth !== undefined && wantedOf(m) > 0 && wantedOf(m) * 2 <= proposedWidth);
-      if (overFetch) notes.push("the URL's w is the largest need: smaller files for the smaller viewports need a srcset, and are not counted");
+      // An image that already has a srcset is not told it needs one, and its estimate is not zeroed on that account (Fable review 10a).
+      const hasSrcset = resizeSplit > 0 || allSrcsetOf(member.img).trim() !== "";
+      if (!(overFetch && hasSrcset)) fix.bytes = withCarriedResize(fix.bytes);
+      if (overFetch && !hasSrcset) notes.push("the URL's w is the largest need: smaller files for the smaller viewports need a srcset, and are not counted");
       if (!carried.format && lossless && best !== served) fix.formatPending = true;
     }
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
