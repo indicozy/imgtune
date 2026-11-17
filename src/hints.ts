@@ -569,7 +569,10 @@ export const THEME_COPY_HINT =
 export const THEME_CLASS_COPY_HINT = "loaded but shown only in the other colour scheme (a class toggle): keep it; informational, not in the totals.";
 
 export function themeCopyLines(hidden: HiddenFix): string[] {
-  return [`   ${hidden.themeCopy === "system" ? THEME_COPY_HINT : THEME_CLASS_COPY_HINT} (${hidden.viewports.join(", ") || "no viewport"})`];
+  const text = hidden.themeCopy === "system" ? THEME_COPY_HINT : THEME_CLASS_COPY_HINT;
+  const lines = [`   ${text} (${hidden.viewports.join(", ") || "no viewport"}): ${kb(hidden.perViewBytes)}/view`];
+  if (hidden.unstable === "unknown") lines.push("   unstable: unknown (not verified: a name on the page did not resolve, or the candidate cap was reached): the reason is the first read's; check it in a browser");
+  return lines;
 }
 
 export function hiddenLines(hidden: HiddenFix): string[] {

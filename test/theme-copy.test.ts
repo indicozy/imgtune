@@ -48,6 +48,15 @@ describe("colour-scheme copy hints and totals", () => {
     expect(totals?.bytesPerView).toBe(fix?.perViewBytes);
   });
 
+  it("a theme-copy hint prints its bytes per view, and the unstable line where it applies (Fable review 6)", () => {
+    const fix = hiddenFixCore([hiddenEntry("desktop", 1280, 5120, "system")], 1);
+    const text = hiddenLines(fix!).join("\n");
+    expect(text).toMatch(/: [\d.,]+ KB\/view/);
+    expect(text).not.toContain("unstable");
+    const unstable = hiddenFixCore([{ ...hiddenEntry("desktop", 1280, 5120, "system"), unstable: true } as HiddenEntry], 1);
+    expect(hiddenLines(unstable!).join("\n")).toContain("unstable: unknown");
+  });
+
   it("a class copy is informational: its record stays, the totals leave it out, and it never says 'remove'", () => {
     const fix = hiddenFixCore([hiddenEntry("desktop", 1280, 7000, "class")], 1);
     expect(fix?.themeCopy).toBe("class");
