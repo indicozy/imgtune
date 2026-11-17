@@ -756,7 +756,10 @@ export function makeFileLine(hint: Hint): string | undefined {
   if (hint.vendor !== undefined) return undefined;
   const widths = hint.srcset?.widths ?? [];
   const best = hint.format?.best !== undefined && hint.format.best !== hint.format.current && hint.formatNote === undefined ? hint.format.best : undefined;
-  if (widths.length === 0 && best === undefined) return undefined;
+  // A URL that takes a width parameter: its make-it names the width (the resize target, in device px) beside the format, so the
+  // agent changes both (radix-website-rc5 1: the line named fm=avif and not w=).
+  const urlWidth = hint.urlParams === "params" && hint.width !== undefined && widths.length === 0 ? hint.width : undefined;
+  if (widths.length === 0 && best === undefined && urlWidth === undefined) return undefined;
   const ext = best ?? hint.format?.current ?? "webp";
   if (hint.framework === "next") {
     return `make it: next/image builds the variants from the width and sizes props (no file to make); the format comes from next.config images.formats (avif, webp)`;
@@ -767,8 +770,15 @@ export function makeFileLine(hint: Hint): string | undefined {
     return `make it: no file to make: request the image through its transformation URL with ${transforms ? `${transforms}, ` : ""}f_${ext} (Cloudinary's transformation syntax in the path)`;
   }
   if (hint.urlParams === "params") {
-    const params = widths.length > 0 ? widths.map((w) => `w=${w}&fm=${ext}`).join(" or ") : `fm=${ext}`;
-    return `make it: no file to make: change the image URL's parameters to ${params} (the host resizes or converts on request; check the host supports them)`;
+    const formatPart = best !== undefined ? `fm=${ext}` : undefined;
+    const params =
+      widths.length > 0
+        ? widths.map((w) => `w=${w}&fm=${ext}`).join(" or ")
+        : urlWidth !== undefined
+          ? [`w=${urlWidth}`, formatPart].filter((p): p is string => p !== undefined).join("&")
+          : `fm=${ext}`;
+    const devicePx = urlWidth !== undefined ? " (w is the device width the image needs; the URL's dpr is then dropped)" : "";
+    return `make it: no file to make: change the image URL's parameters to ${params}${devicePx} (the host resizes or converts on request; check the host supports them)`;
   }
   if (hint.framework === "astro") {
     const formats = ext === "avif" ? '["avif", "webp"]' : `["${ext}"]`;

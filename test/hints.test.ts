@@ -1579,6 +1579,14 @@ describe("makeFileLine: a URL that resizes on request names the parameter, not a
     expect(line).not.toMatch(/sharp/);
   });
 
+  it("names the width as well as the format for a width-only URL (radix-website-rc5 1: the line named fm=avif and not w=)", () => {
+    const line = makeFileLine({ ...base, srcset: undefined, width: 75, urlParams: "params", format: { current: "avif", best: "avif" } }) as string;
+    expect(line).toContain("change the image URL's parameters to w=75 (w is the device width");
+    expect(line).not.toContain("fm=avif");
+    const both = makeFileLine({ ...base, srcset: undefined, width: 75, urlParams: "params", format: { current: "jpeg", best: "avif" } }) as string;
+    expect(both).toContain("parameters to w=75&fm=avif");
+  });
+
   it("names Cloudinary's transformation syntax for a Cloudinary image", () => {
     expect(urlParamsOf("cloudinary", "https://res.cloudinary.com/demo/image/upload/hero.jpg")).toBe("cloudinary");
     const line = makeFileLine({ ...base, urlParams: "cloudinary" }) as string;

@@ -58,6 +58,12 @@
   +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
   transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
   strip share, so no new file is reported.
+- A URL that takes a width parameter gets a make-it line that names the width too. An Unsplash avatar served at `w=64&dpr=2` for a
+  75 device px need got "change the URL's parameters to fm=avif" and no w, and with the format already avif no line at all
+  (radix-website-rc5 1). The line now names `w=<device width>` (and `fm=` when the format changes). The format row's estimate
+  (3 to 5 times the measured saving) is a resize the applied change did not make: the saving is booked as resize plus format,
+  and the measured change was the format alone. The line now asks for both, so the next validation can measure both.
+
 - A saving under 1 KB is printed in bytes: "saves 154 B/view", not "saves 0 KB/view" (astro-docs-rc5 3). Whole KB above 1 KB, as before.
 - A loaded-but-not-shown copy with no counted saving or sharpness says "no saving counted: N KB/view loaded but not shown", not
   "saves 0 KB/view, +0 KB sharpness" (astro-docs-rc5 2: the clipped avatars were listed with a zero saving). The copy stays in the list:
