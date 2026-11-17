@@ -386,6 +386,8 @@ export interface ImageFinding {
   /** The est. is an approximation (see Instance.estimate). */
   approx?: boolean;
   growth: number;
+  /** The growth is an upscale estimate (see Instance.growthApprox). */
+  growthApprox?: boolean;
 }
 
 export interface ViewportTotals {
@@ -400,6 +402,8 @@ export interface ViewportTotals {
   fixableBytes: number;
   /** An image's est. saving here is an approximation (see ImageFinding.approx). */
   estApprox?: true;
+  /** Some image's sharpness growth here is an upscale estimate (see ImageFinding.growthApprox). */
+  growthApprox?: true;
 }
 
 export function viewportTotals(images: ImageFinding[], imageBytes: number): ViewportTotals {
@@ -411,6 +415,7 @@ export function viewportTotals(images: ImageFinding[], imageBytes: number): View
     totals.growth += img.growth;
     if (img.exact + img.est > 0) totals.fixableBytes += img.bytes;
     if (img.approx === true && img.est > 0) totals.estApprox = true;
+    if (img.growthApprox === true && img.growth > 0) totals.growthApprox = true;
   }
   return totals;
 }
@@ -432,6 +437,7 @@ export function recordViewTotals(records: ImageRecord[], viewport: string, image
     if (saved > 0) totals.fixableBytes += r.perViewport.find((p) => p.viewport === viewport)?.servedBytes ?? 0;
   }
   if (approx) totals.estApprox = true;
+  if (records.some((r) => r.fix.sharpnessApprox === true && r.fix.bytes.addedForSharpness > 0)) totals.growthApprox = true;
   return totals;
 }
 
@@ -446,6 +452,8 @@ export interface PageNumbers {
   aggressiveExactEstPct?: number;
   /** Some of the est. saving is an approximation (above MATCH_MAX_PIXELS): the page's exact + est. is marked approx. */
   estApprox?: true;
+  /** Some of the sharpness growth is an upscale estimate: the sharpness figure is marked approx. */
+  sharpnessApprox?: true;
 }
 
 const mean = (values: number[]): number => (values.length === 0 ? 0 : values.reduce((sum, v) => sum + v, 0) / values.length);
@@ -461,6 +469,7 @@ export function pageNumbers(perViewport: ViewportTotals[]): PageNumbers {
     sharpnessKB: mean(perViewport.map((v) => v.growth / 1024)),
     aggressiveExactEstPct: mean(perViewport.map((v) => share(v.exact + v.estAggressive, v.imageBytes))),
     ...(perViewport.some((v) => v.estApprox === true) ? { estApprox: true as const } : {}),
+    ...(perViewport.some((v) => v.growthApprox === true) ? { sharpnessApprox: true as const } : {}),
   };
 }
 
@@ -470,7 +479,7 @@ export interface SiteNumbers extends PageNumbers {
 
 /** Site numbers: the mean of its pages. */
 export function siteNumbers(pages: PageNumbers[]): SiteNumbers {
-  const pick = (key: Exclude<keyof PageNumbers, "estApprox">) => mean(pages.map((p) => p[key] ?? 0));
+  const pick = (key: Exclude<keyof PageNumbers, "estApprox" | "sharpnessApprox">) => mean(pages.map((p) => p[key] ?? 0));
   return {
     pages: pages.length,
     meanImageBytes: pick("meanImageBytes"),
@@ -480,6 +489,7 @@ export function siteNumbers(pages: PageNumbers[]): SiteNumbers {
     sharpnessKB: pick("sharpnessKB"),
     aggressiveExactEstPct: pick("aggressiveExactEstPct"),
     ...(pages.some((p) => p.estApprox === true) ? { estApprox: true as const } : {}),
+    ...(pages.some((p) => p.sharpnessApprox === true) ? { sharpnessApprox: true as const } : {}),
   };
 }
 
@@ -3436,7 +3446,7 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   // A variant wider than the file served adds bytes: the fix raises the width, so its bytes are sharpness growth, not a saving
   // (starlight-rc5 1: six undersized avatars were booked as a resize saving on the one viewport that was not undersized).
   if (instance.animated === undefined && variant > served.width) {
-    instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, variant) - response.bytes);
+    instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, variant, sourcePx) - response.bytes);
     instance.growthApprox = true;
   }
   return instance;
@@ -3681,6 +3691,8 @@ export interface ImageReport {
   /** "approx": the est. saving is an approximation (see Instance.estimate). */
   estimate?: "approx";
   sharpnessGrowth: number;
+  /** "approx": the sharpness growth is an upscale estimate (the wider file was not measured). Absent for a measured growth. */
+  sharpnessGrowthApprox?: true;
   group: string;
   quality?: QualityInfo;
   qualityNA: boolean;
@@ -3695,6 +3707,8 @@ export interface ViewportReport {
   estSaved: number;
   estAggressiveSaved?: number;
   sharpnessGrowth: number;
+  /** "approx": the sharpness growth of this viewport includes an upscale estimate. */
+  sharpnessGrowthApprox?: true;
   /** What the page's largest contentful paint is at this viewport: an image, another element, or none (absent: not read). */
   lcp?: "image" | "other" | "none";
   images: ImageReport[];
@@ -3985,6 +3999,7 @@ function toReport(inst: Instance): ImageReport {
     estAggressiveSaved: inst.kind === "skipped" ? undefined : inst.estAggressive,
     ...(inst.estimate !== undefined ? { estimate: inst.estimate } : {}),
     sharpnessGrowth: inst.growth,
+    ...(inst.growthApprox === true && inst.growth > 0 ? { sharpnessGrowthApprox: true as const } : {}),
     group: inst.group,
     quality: quality ? { ...quality } : undefined,
     qualityNA: inst.kind !== "skipped" && inst.qualityRatio === undefined,
@@ -5521,7 +5536,7 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
     `  saving exact           ${pct(n.exactPct)}`,
     `  saving exact + est.    ${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`,
     `  of fixable images      ${pct(n.fixablePct)}`,
-    `  sharpness (separate)   +${n.sharpnessKB.toFixed(1)} KB`,
+    `  sharpness (separate)   +${n.sharpnessKB.toFixed(1)} KB${n.sharpnessApprox === true ? " est." : ""}`,
   ];
   if (aggressive) lines.push(`  exact + est. at delta ${SCAN_AGGRESSIVE_DELTA}  ${pct(n.aggressiveExactEstPct ?? 0)}`);
   const bg = result.backgrounds;
@@ -5687,7 +5702,7 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
       continue;
     }
     const n = result.page;
-    const cells = [label, "ok", kbNumber(n.meanImageBytes), pct(n.exactPct), `${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`, `+${n.sharpnessKB.toFixed(1)} KB`];
+    const cells = [label, "ok", kbNumber(n.meanImageBytes), pct(n.exactPct), `${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`, `+${n.sharpnessKB.toFixed(1)} KB${n.sharpnessApprox === true ? APPROX_MARK : ""}`];
     if (aggressive) cells.push(pct(n.aggressiveExactEstPct ?? 0));
     lines.push(mdRow(cells, width));
   }

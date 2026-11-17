@@ -753,12 +753,18 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     const hiddenFix = hiddenFixOf(members, viewportCount);
     // The sharpness bytes: a plain image's growth is the proposed variant the browser picks at each viewport (the same widths the
     // srcset line prints), not the variant of its own need; a srcset image's growth is measured or estimated per viewport (remote.ts).
-    const variantWidths = plainNoSrcset ? srcsetWidthsOf(members.map((m) => m.needed), member.sourcePx) : [];
-    const growthOf = (m: Instance): number => (plainNoSrcset && m.kind === "plain" ? plainGrowthOf(m.bytes, m.pixelWidth, wantedOf(m), variantWidths) : m.growth);
-    // A plain image's growth is always an upscale estimate; a srcset image's is measured unless it is marked approx (remote.ts).
-    const growthApproxOf = (m: Instance): boolean => (plainNoSrcset && m.kind === "plain") || m.growthApprox === true;
-    const addedForSharpness = scoped.reduce((sum, m) => sum + growthOf(m), 0) / viewportCount;
-    const sharpnessApprox = scoped.some((m) => growthOf(m) > 0 && growthApproxOf(m));
+    // The plain members' growth is written back here, so the per-image rows of the report carry the same bytes as the record (they sum
+    // to the viewport's figure). A plain image's growth is always an upscale estimate; a srcset image's is measured unless marked approx.
+    if (plainNoSrcset) {
+      const variantWidths = srcsetWidthsOf(members.map((m) => m.needed), member.sourcePx);
+      for (const m of members) {
+        if (m.kind !== "plain") continue;
+        m.growth = plainGrowthOf(m.bytes, m.pixelWidth, wantedOf(m), variantWidths, m.sourcePx);
+        m.growthApprox = true;
+      }
+    }
+    const addedForSharpness = scoped.reduce((sum, m) => sum + m.growth, 0) / viewportCount;
+    const sharpnessApprox = scoped.some((m) => m.growth > 0 && m.growthApprox === true);
     const fix: ImageFix = {
       bytes: plainNoSrcset || resizeOnly
         ? { saved: savedEff, addedForSharpness, sizes: 0, resize: savedEff, quality: 0 }

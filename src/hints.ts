@@ -1805,7 +1805,7 @@ function commentLine(hint: Hint): string {
         : `sizes ${quoted(hint.sizes.current ?? "none")} -> ${quoted(hint.sizes.proposed ?? "-")}`;
   const parts: (string | undefined)[] = [
     hint.lcp === true ? `LCP image (${(hint.lcpViewports ?? []).map((v) => quoted(v)).join(", ")})` : undefined,
-    `${savesText(hint)}, +${kb(hint.bytes.addedForSharpness)} sharpness`,
+    `${savesText(hint)}, +${kb(hint.bytes.addedForSharpness)} sharpness${hint.sharpnessApprox === true ? " est." : ""}`,
     `${location}${component}`,
     hint.alt !== undefined ? `alt ${quoted(hint.alt)}` : undefined,
     `page ${quoted(pathOf(hint.page))}`,

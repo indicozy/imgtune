@@ -166,7 +166,7 @@ function deepBlock(deep: PageResult[]): string[] {
   for (const page of sorted.slice(0, DEEP_ROWS)) {
     const n = page.page as NonNullable<PageResult["page"]>;
     lines.push(
-      `  ${trim(labelOf(page.url), LABEL_WIDTH).padEnd(LABEL_WIDTH)} ${kbText(n.meanImageBytes / 1024).padStart(8)} ${pctText(n.exactPct).padStart(7)} ${(pctText(n.exactEstPct) + (n.estApprox === true ? APPROX_MARK : "")).padStart(10)} ${`+${n.sharpnessKB.toFixed(1)}`.padStart(9)}`,
+      `  ${trim(labelOf(page.url), LABEL_WIDTH).padEnd(LABEL_WIDTH)} ${kbText(n.meanImageBytes / 1024).padStart(8)} ${pctText(n.exactPct).padStart(7)} ${(pctText(n.exactEstPct) + (n.estApprox === true ? APPROX_MARK : "")).padStart(10)} ${`+${n.sharpnessKB.toFixed(1)}${n.sharpnessApprox === true ? APPROX_MARK : ""}`.padStart(9)}`,
     );
   }
   if (sorted.slice(0, DEEP_ROWS).some((page) => (page.page as NonNullable<PageResult["page"]>).estApprox === true)) lines.push(`  ${APPROX_NOTE}`);

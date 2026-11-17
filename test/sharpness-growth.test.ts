@@ -221,3 +221,63 @@ describe("buildImageRecords: a plain avatar whose proposed variants are wider th
     expect(record.fix.sharpnessApprox).toBe(true);
   });
 });
+
+// Fable review 3: the growth target is capped at the source width when known, else at 3x the served width; every growth is an estimate.
+describe("upscale cap and the per-image rows (review 3)", () => {
+  it("caps the target at the known source width", () => {
+    // Served 96 px, source 120 px: the 170 px pick is capped at 120.
+    expect(upscaledBytesOf(2904, 96, 170, 120)).toBe(Math.round(2904 * Math.pow(120 / 96, 1.5)));
+    // A source no wider than the served file adds nothing.
+    expect(upscaledBytesOf(2904, 96, 170, 96)).toBe(2904);
+  });
+
+  it("caps the target at 3x the served width when the source is unknown", () => {
+    expect(upscaledBytesOf(2904, 96, 1000)).toBe(Math.round(2904 * Math.pow(3, 1.5)));
+  });
+
+  it("gives each plain copy the growth the record sums: the copies average to the record's added bytes", () => {
+    const SRC = `${ORIGIN}/_astro/beaussan.CJ0HtLuu_Z1v2tjo.webp`;
+    const views: { viewport: Viewport; rendered: number }[] = [
+      { viewport: { name: "iphone-se", width: 375, height: 667, dpr: 2, mobile: true }, rendered: 56 },
+      { viewport: PHONE, rendered: 56 },
+      { viewport: { name: "desktop-1280", width: 1280, height: 800, dpr: 1, mobile: false }, rendered: 64 },
+    ];
+    const instances = views.map(
+      ({ viewport, rendered }) =>
+        ({
+          viewport,
+          element: 0,
+          img: { index: 0, currentSrc: SRC, renderedWidth: rendered, renderedHeight: rendered, srcset: "", classes: "avatar", nextImage: false, inFirstViewport: false, locator: { selector: "img", owners: [] } },
+          url: SRC,
+          bytes: 2904,
+          pixelWidth: 96,
+          renderedWidth: rendered,
+          needed: Math.ceil(rendered * viewport.dpr),
+          kind: "plain",
+          exact: 0,
+          est: 0,
+          estAggressive: 0,
+          growth: 0,
+          group: "avatar",
+          loader: "generic",
+          qualityParam: "none",
+          format: "webp",
+        }) as unknown as Instance,
+    );
+    const observations = views.map((v) => ({ viewport: v.viewport, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    const [record] = buildImageRecords({
+      pageUrl: `${ORIGIN}/`,
+      observations: observations as never[],
+      instances,
+      refName: "iphone-se",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    });
+    // Each row carries the growth the record averages: the sum over the rows, divided by the viewports, is the record's figure.
+    const rows = instances.map((i) => i.growth);
+    expect(instances.every((i) => i.growthApprox === true)).toBe(true);
+    expect(rows.reduce((a, b) => a + b, 0) / views.length).toBeCloseTo(record.fix.bytes.addedForSharpness, 5);
+    expect(record.fix.sharpnessApprox).toBe(true);
+  });
+});

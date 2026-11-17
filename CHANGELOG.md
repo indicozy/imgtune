@@ -62,6 +62,11 @@
   astrowind is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
   `index.astro`. When the sizes value occurs on exactly one source line, that line is the location (astrowind-rc5 1). A value
   written on more than one line, or too short to name one (`100vw`), falls back to the URL as before.
+- The sharpness growth of an estimated upscale is capped at the source's width when it is known, and at three times the served width
+  when it is not. Every growth that was not measured is marked "est." in the hints, the check report, the summary table, the
+  comment and the JSON (`sharpnessGrowthApprox`). The per-image rows of a plain image without a srcset carry the same growth as its
+  record, so the rows add up to the viewport figure.
+
 - A sizes hint's file:line can be the file that writes the sizes attribute. The text search tries the image's URL, asset or
   rendition first. The sizes value breaks a tie among those lines (narrowed by the owner files and the alt text, data files never
   returned), or finds the line when the URL finds nothing. A URL with one line keeps that line, so the astrowind page case is not
