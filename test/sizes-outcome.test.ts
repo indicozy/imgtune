@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ImageRecord, ImagePerViewport } from "../src/images.js";
 import { applySizesOutcome, sizesOutcomeOf } from "../src/sizes-outcome.js";
+import { sameSizes } from "../src/images.js";
 
 const KB = 1024;
 
@@ -176,5 +177,16 @@ describe("applySizesOutcome", () => {
     const one = await sizesOutcomeOf(r, new Map([["desktop", 1440]]), 1, bytesOf);
     const two = await sizesOutcomeOf(r, new Map([["desktop", 1440]]), 2, bytesOf);
     expect(two?.saved).toBeCloseTo((one?.saved ?? 0) / 2, 6);
+  });
+});
+
+// rc5 (astrowind-rc5 2, bakerydemo-rc5 5): a proposal the page already has is applied, not a change.
+describe("sameSizes (rc5: an applied sizes proposal)", () => {
+  it("matches the attribute text with the spaces ignored, and never matches a missing value", () => {
+    expect(sameSizes("calc(143.73vw - 13px)", "calc(143.73vw-13px)")).toBe(true);
+    expect(sameSizes("(max-width: 640px) calc(100vw - 32px), 576px", "(max-width:640px) calc(100vw - 32px),576px")).toBe(true);
+    expect(sameSizes("100vw", "50vw")).toBe(false);
+    expect(sameSizes(undefined, "100vw")).toBe(false);
+    expect(sameSizes("100vw", undefined)).toBe(false);
   });
 });

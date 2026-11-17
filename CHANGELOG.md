@@ -58,6 +58,11 @@
   +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
   transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
   strip share, so no new file is reported.
+- An applied sizes change is not listed as a pending change. The page's own sizes (on the `<img>`, or on a `<picture>`'s `<source>`
+  when the img has none) are read as the current sizes, so a proposal the page already has gives no "sizes X -> X" line and no
+  saving. Before, the after scan listed the applied sizes again on astrowind, bakerydemo, shadcn-svelte (a `<picture>` source) and
+  svelte-dev (a `<picture>` source), and astro-bloomfolio kept a no-op sizes line.
+
 - A clipped image inside the vertical lazy band is "render on demand", never "add loading=lazy". A carousel slide or marquee item
   clipped sideways (mantine-docs, primevue, svelte-dev, react-dev carousels) gave the action "lazy" with the sideways text beside
   it, so the agent got both. loading="lazy" loads an element within about 1250 px of the viewport at once, so it defers nothing

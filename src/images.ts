@@ -538,6 +538,13 @@ function sizesOf(measured: { viewportWidth: number; renderedWidth: number; chain
   return deriveSizesFromLayout(points);
 }
 
+/** Whether two sizes values are the same attribute text, ignoring the spaces (a missing value is never the same). */
+export function sameSizes(current: string | undefined, proposed: string | undefined): boolean {
+  if (current === undefined || proposed === undefined) return false;
+  const norm = (text: string): string => text.replace(/\s+/g, "").toLowerCase();
+  return norm(current) === norm(proposed);
+}
+
 /** An image record that has something to fix: bytes saved, or a sizes value that differs from the current one. */
 export function hasFix(record: ImageRecord): boolean {
   // A vendor image has a fix (the host's), though no saving of ours.
@@ -718,7 +725,8 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     // The proposal is checked at every measured viewport. One undersized there is not a saving: no sizes value, and its
     // bytes are left out (the quality part stays).
     const left = sizes === undefined ? undefined : undersizedProposal(sizes.value, measuredPoints(members), (srcset) => parseSrcset(srcset, pageUrl));
-    const keepSizes = sizes !== undefined && left === undefined;
+    // A proposal the page already has is applied: its saving is realised in the served bytes, so it is not a pending saving either.
+    const keepSizes = sizes !== undefined && left === undefined && !sameSizes(member.img.sizes, sizes.value);
     const savedEff = keepSizes ? saved : saved - savedSizes;
     const savedSizesEff = keepSizes ? savedSizes : 0;
     // A plain image with no srcset: the sizes attribute does nothing without one, so no sizes proposal; its saving is the
@@ -789,9 +797,10 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
         };
         notes.push(`srcset: no srcset today; variants at ${widths.join("w, ")}w (the saving is a resize)`);
       }
-    } else if (keepSizes && allSrcsetOf(member.img).trim() !== "") {
+    } else if (keepSizes && allSrcsetOf(member.img).trim() !== "" && !sameSizes(member.img.sizes, sizes?.value)) {
       // A sizes proposal needs a srcset to act on: without one the browser ignores sizes, so the proposal is never offered (a
-      // no-srcset image gets the variant advice above, or nothing).
+      // no-srcset image gets the variant advice above, or nothing). A proposal the page already has is applied, not a change: no
+      // sizes line, and no "X -> X" in the after scan (astrowind-rc5 2, bakerydemo-rc5 5, astro-bloomfolio-rc5 3).
       fix.sizes = { value: sizes.value, basis: sizes.basis, rung, branches: sizes.branches };
       const sized = sizes.branches.map((b) => b.basis);
       const formulas = sized.filter((b) => b === "layout-formula").length;

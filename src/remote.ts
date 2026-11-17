@@ -1868,7 +1868,8 @@ export async function readView(page: Page, light = false, withVideos = false, qu
           renderedHeight: rect.height,
           srcset: img.getAttribute("srcset") ?? "",
           ...(img.closest("picture") !== null ? { sources: pictureSourcesOf(img) } : {}),
-          sizes: img.getAttribute("sizes") ?? undefined,
+          // A <picture>'s sizes sit on its <source> elements when the img has none (shadcn-svelte-rc5 1, svelte-dev-rc5 1).
+          sizes: img.getAttribute("sizes") ?? img.closest("picture")?.querySelector("source[sizes]")?.getAttribute("sizes") ?? undefined,
           classes: img.getAttribute("class") ?? "",
           nextImage: img.hasAttribute("data-nimg"),
           inFirstViewport: rect.bottom > 0 && rect.top < window.innerHeight,
