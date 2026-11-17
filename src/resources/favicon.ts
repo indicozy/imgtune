@@ -24,10 +24,11 @@ const kb = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KB`;
 /** The icon roles the page declares, by absolute URL: apple-touch for an apple-touch-icon link, else favicon. */
 export function roleOf(ctx: PageContext, url: string): "favicon" | "apple-touch" | undefined {
   const link = ctx.icons.find((icon) => icon.href === url);
-  if (link !== undefined) return /apple-touch/i.test(link.rel) ? "apple-touch" : "favicon";
+  // A mask-icon (Safari's pinned tab) is an icon link too, but not a favicon: it is not measured here.
+  if (link !== undefined) return /mask-icon/i.test(link.rel) ? undefined : /apple-touch/i.test(link.rel) ? "apple-touch" : "favicon";
   // The fixed /favicon.ico is the browser's fallback: it is measured only when the page links no favicon (val5 vuetify-docs 2,
   // astrowind 3, primevue 2). Once a favicon link exists, the linked file is the icon the page shows.
-  const linksFavicon = ctx.icons.some((icon) => !/apple-touch/i.test(icon.rel));
+  const linksFavicon = ctx.icons.some((icon) => !/apple-touch|mask-icon/i.test(icon.rel));
   if (!linksFavicon && /\/favicon\.ico$/i.test(new URL(url).pathname)) return "favicon";
   return undefined;
 }

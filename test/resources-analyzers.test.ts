@@ -305,6 +305,10 @@ describe("favicon analyzer", () => {
     expect(roleOf(ctxLinked, linked)).toBe("favicon");
     expect(roleOf(contextOf({ icons: [] }), `${page}favicon.ico`)).toBe("favicon");
     expect(roleOf(contextOf({ icons: [{ rel: "apple-touch-icon", href: `${page}a.png` }] }), `${page}favicon.ico`)).toBe("favicon");
+    // A Safari mask-icon is an icon link, not a favicon: it is not measured, and it does not stop /favicon.ico being the fallback.
+    const mask = contextOf({ icons: [{ rel: "mask-icon", href: `${page}mask.svg` }] });
+    expect(roleOf(mask, `${page}mask.svg`)).toBeUndefined();
+    expect(roleOf(mask, `${page}favicon.ico`)).toBe("favicon");
   });
 
   it("gives a linked favicon under the bar a row with no saving, so the new file is visible (val5 primevue 2)", async () => {

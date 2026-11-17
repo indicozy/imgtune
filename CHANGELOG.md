@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A Safari mask-icon is not a favicon (it is not measured), and an SVG favicon's saving that is sent compressed is labelled brotli.
+
 - Fonts (validation 5, tldraw 5, astro-paper 1 and 2, react-dev 5). Every fetched font file is a row:
   a used file with no saving is listed with 0 saved (before it was left out, and a row missing from a scan reads as a removed file).
   A file is used if any face mapped to its URL is used, so one variable file that serves several weights is not "not used" on

@@ -150,7 +150,7 @@ async function analyzeOne(record: ResourceRecord, body: Buffer): Promise<Resourc
   const basisAfter = compressed ? after.bytes : optimisedBytes;
   const saved = basisBefore - basisAfter;
   if (saved < basisBefore * MIN_SAVING_SHARE || !(quality >= FIDELITY_BAR)) return findings;
-  const sent = compressed ? `${record.contentEncoding} ${kb(basisBefore)} → ${kb(basisAfter)}` : `sent uncompressed ${kb(basisBefore)} → ${kb(basisAfter)}`;
+  const sent = compressed ? `brotli ${kb(basisBefore)} → ${kb(basisAfter)} (served ${record.contentEncoding})` : `sent uncompressed ${kb(basisBefore)} → ${kb(basisAfter)}`;
 
   findings.unshift({
     id,
@@ -163,7 +163,7 @@ async function analyzeOne(record: ResourceRecord, body: Buffer): Promise<Resourc
     fix: [
       `npx svgo --precision=2 <file>.svg -o <file>.min.svg  (default preset; check the render at display size)`,
       compressed
-        ? `expected ${record.contentEncoding} ${kb(basisAfter)} (now ${kb(basisBefore)}); serve the optimised file, keep the original under version control`
+        ? `expected brotli ${kb(basisAfter)} (now ${kb(basisBefore)}); serve the optimised file, keep the original under version control`
         : `expected ${kb(optimisedBytes)} raw (now ${kb(body.length)}); serve the optimised file, keep the original under version control`,
     ],
     details: {
