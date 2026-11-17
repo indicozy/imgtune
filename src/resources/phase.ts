@@ -34,11 +34,20 @@ export function labelFinding(finding: ResourceFinding, pageUrl: string, late = f
   const lateFirst = late && !thirdParty;
   if (!thirdParty && !lead && !lateFirst) return finding;
   const prefix = `${thirdParty ? "third-party (ask the vendor): " : ""}${lead ? "lead: " : ""}`;
+  // A third-party file's minify line asks the vendor for its build: the page's own code is not what is unminified (val5 react-dev 8).
+  const fix = thirdParty && finding.details?.minify === true ? finding.fix.map(vendorMinifyLine) : finding.fix;
   return {
     ...finding,
     title: `${prefix}${finding.title}`,
+    fix,
     details: { ...finding.details, ...(thirdParty ? { thirdParty: true } : {}), ...(lead ? { lead: true } : {}), ...(lateFirst ? { late: true } : {}) },
   };
+}
+
+const ENABLE_MINIFY = "enable minification for ";
+/** The action line of a third-party minify finding: the vendor serves the minified build (the line's file is the vendor's). */
+function vendorMinifyLine(line: string): string {
+  return line.startsWith(ENABLE_MINIFY) ? `ask the vendor to serve ${line.slice(ENABLE_MINIFY.length)} minified (a third-party file: no change in this repo)` : line;
 }
 
 /**

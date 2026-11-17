@@ -258,7 +258,8 @@ function minifyFinding(c: ChunkInput, verdict: MinifyVerdict, claimedShare: numb
       `enable minification for ${file}`,
       `expected: about ${kib(saved)} less transfer (estimate: the calibrated share applied to the bytes the unused line leaves)`,
     ],
-    details: { sourceBytes: verdict.bytes, minifiedBytes: verdict.minifiedBytes },
+    // minify: true lets labelFinding word the action for a third-party file (the vendor's build, val5 react-dev 8).
+    details: { sourceBytes: verdict.bytes, minifiedBytes: verdict.minifiedBytes, minify: true },
   };
 }
 

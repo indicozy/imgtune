@@ -621,6 +621,16 @@ describe("third-party and lead findings", () => {
     expect(own.details?.thirdParty).toBeUndefined();
   });
 
+  it("words a third-party minify line as a request to the vendor, and a first-party one as a change here (val5 react-dev 8)", () => {
+    const minify = (url: string) => base({ kind: "js", url, fix: ["enable minification for index.js", "expected: about 14 KB less transfer (estimate)"], details: { minify: true } });
+    const vendor = labelFinding(minify("https://786946de.sandpack-bundler-4bw.pages.dev/index.af0b290c.js"), "https://react.example/learn");
+    expect(vendor.title).toMatch(/^third-party \(ask the vendor\): /);
+    expect(vendor.fix[0]).toBe("ask the vendor to serve index.js minified (a third-party file: no change in this repo)");
+    expect(vendor.fix[1]).toBe("expected: about 14 KB less transfer (estimate)");
+    const own = labelFinding(minify("https://react.example/index.js"), "https://react.example/learn");
+    expect(own.fix[0]).toBe("enable minification for index.js");
+  });
+
   it("labels a small saving of a weak kind as a lead, and leaves a real saving of that kind alone", () => {
     const small = labelFinding(base({ kind: "svg", savedBytes: 2_000 }), page);
     expect(small.title).toBe("lead: a finding");

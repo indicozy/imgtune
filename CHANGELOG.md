@@ -2,6 +2,11 @@
 
 ## 0.4.0 (2026-11-16)
 
+- A third-party file's minify line asks the vendor (validation 5, react-dev 8). Its title already said "third-party (ask the vendor)",
+  but the action was "enable minification for X", a change to this repo. It now reads "ask the vendor to serve X minified (a third-party
+  file: no change in this repo)". The file was checked: the Sandpack bundle is an unminified development build (comments and
+  indentation, 24% strip), so the finding stands.
+
 - Favicons measure the icon the page links (validation 5, vuetify-docs 1 and 2, astrowind 3, primevue 2, astro-bloomfolio 2). The fixed
   /favicon.ico is measured only when the page links no favicon. A linked icon under the bar is a row with no saving, so the after scan
   shows the new file (it was missing, and a removed file reads as -100%). The ICO export writes the frame at the size the estimate
