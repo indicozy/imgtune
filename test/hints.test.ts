@@ -1651,3 +1651,22 @@ describe("below-need wording: one line, the resize target, and a hint of its own
     expect(hasFix(r)).toBe(true);
   });
 });
+
+describe("below-need wording when the source is the limit (rc5 astro-docs 1, bakerydemo 3)", () => {
+  it("names the source as the limit and does not ask for a larger variant when the largest file is the source", () => {
+    const r = record("avatar-84", { saved: 0 });
+    r.fix.srcset = { widths: [60, 84], largest: 168, source: 84, served: 84, display: 168, displayDpr: 3 };
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 56, neededPx: 84, wantedPx: 168, servedBytes: 3000, undersized: true, loaded: true, servedPx: 84, belowNeed: { largestPx: 84, wantedPx: 168 } }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("the source's own width (the source is 84 px): no larger variant can be made");
+    expect(text).not.toContain("add a larger variant");
+  });
+
+  it("keeps the larger-variant advice, capped at the source, when the largest file is below the source", () => {
+    const r = record("avatar-400", { saved: 0 });
+    r.fix.srcset = { widths: [96, 200], largest: 200, source: 400, served: 96, display: 168, displayDpr: 3 };
+    r.perViewport = [{ viewport: "iphone-15", dpr: 3, renderedCssPx: 56, neededPx: 168, wantedPx: 168, servedBytes: 3000, undersized: true, loaded: true, servedPx: 96, belowNeed: { largestPx: 96, wantedPx: 168 } }] as ImageRecord["perViewport"];
+    const text = renderHint(hintsOf(page([r]))[0], 1).join("\n");
+    expect(text).toContain("add a larger variant, up to the source's 400 px (or raise the requested width)");
+  });
+});

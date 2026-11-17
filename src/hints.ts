@@ -666,9 +666,20 @@ export function renderHint(hint: Hint, rank: number): string[] {
   }
   if (hint.belowNeed !== undefined) {
     const b = hint.belowNeed;
-    // A plain or Next image keeps the resize target next to the larger-variant advice (review 8).
-    const target = hint.width !== undefined ? ` (resize target ${hint.width} px)` : "";
-    lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant (or raise the requested width)${target}`);
+    const source = hint.srcset?.source;
+    // The variants stop at the source's own width (srcsetWidthsOf caps them there): when the largest file is that width, no larger
+    // variant can be made, and the make-it widths only save bytes. The line says so, so it does not ask for a larger variant (rc5
+    // astro-docs 1, bakerydemo 3).
+    if (source !== undefined && source <= b.largestPx) {
+      lines.push(
+        `   the largest variant is ${b.largestPx} px, the source's own width (the source is ${source} px): no larger variant can be made; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}. A larger source is the only fix for the need; a smaller variant saves bytes but does not sharpen.`,
+      );
+    } else {
+      // A plain or Next image keeps the resize target next to the larger-variant advice (review 8).
+      const target = hint.width !== undefined ? ` (resize target ${hint.width} px)` : "";
+      const cap = source !== undefined ? `, up to the source's ${source} px` : "";
+      lines.push(`   the largest variant is ${b.largestPx} px; the display needs up to ${b.wantedPx} px at DPR ${b.dpr}: add a larger variant${cap} (or raise the requested width)${target}`);
+    }
   } else if (hint.width !== undefined && !isLimitedSrcset(hint.srcset) && hint.vendor === undefined) {
     lines.push(`   width ${hint.width}px (device pixels needed)`);
   }
