@@ -77,6 +77,9 @@ export async function applySizesOutcome(
   for (const record of records) {
     const fix = record.fix;
     if (fix.sizes === undefined || fix.sizes.value === record.current.sizes) continue;
+    // A record whose srcset candidate could not be read (fix.resizeEst) has no measured sizes outcome: a second read of that candidate
+    // could succeed and add an exact sizes saving on top of the estimate. Its sizes change stands on the estimate alone (Fable review 8).
+    if (fix.resizeEst === true) continue;
     const outcome = await sizesOutcomeOf(record, widths, viewportCount, bytesOf);
     if (outcome === undefined) continue;
     const quality = fix.bytes.quality ?? 0;

@@ -144,6 +144,7 @@ describe("srcset candidate that cannot be read (mercury shape)", () => {
       expect(rec?.fix.bytes.saved ?? 0).toBeGreaterThan(0);
       expect(rec?.fix.bytes.quality ?? 0).toBe(0);
       expect(rec?.fix.bytes.resize ?? 0).toBeGreaterThan(0);
+      expect(rec?.fix.resizeEst).toBe(true);
       expect(rec?.fix.quality).toBeUndefined();
       expect(rec?.evidence.notes.join("\n")).toContain("srcset candidate not readable");
     } finally {

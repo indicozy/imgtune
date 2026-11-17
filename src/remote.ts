@@ -3535,7 +3535,9 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
         ? await measure("unreadable candidate resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, right.width))
         : undefined;
       if (resized) {
-        Object.assign(instance, approxEst(Math.max(0, response.bytes - resized.bytes), resized.approx));
+        // Always approx: a resize estimate is never an exact saving, whatever its size (the label is not gated on the decoded size).
+        const saving = Math.max(0, response.bytes - resized.bytes);
+        Object.assign(instance, { est: saving, estAggressive: saving, estimate: "approx" as const });
         instance.resizeEst = true;
         instance.unreadableCandidate = right.url;
       }
@@ -3818,6 +3820,8 @@ export function applyQuality(inst: Instance): void {
 }
 
 export interface ImageReport {
+  /** The saving is a local resize estimate for an unreadable srcset candidate (approx); see Instance.resizeEst. */
+  resizeEst?: true;
   url: string;
   bytes: number;
   format?: string;
@@ -4145,6 +4149,7 @@ function toReport(inst: Instance): ImageReport {
     estSaved: inst.est,
     estAggressiveSaved: inst.kind === "skipped" ? undefined : inst.estAggressive,
     ...(inst.estimate !== undefined ? { estimate: inst.estimate } : {}),
+    ...(inst.resizeEst === true ? { resizeEst: true as const } : {}),
     sharpnessGrowth: inst.growth,
     ...(inst.growthApprox === true && inst.growth > 0 ? { sharpnessGrowthApprox: true as const } : {}),
     ...(inst.undersized === true ? { undersized: true as const } : {}),

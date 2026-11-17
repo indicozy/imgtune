@@ -57,6 +57,8 @@ export interface VectorHint extends VectorFix {
 export interface Hint {
   id: string;
   page: string;
+  /** The resize bytes are a local estimate (an unreadable srcset candidate): printed est. (see ImageFix.resizeEst). */
+  resizeEst?: true;
   /** Component names, nearest first, and the source file and line when they resolved. */
   component: string[];
   file?: string;
@@ -373,6 +375,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     }
     if (record.fix.format !== undefined || served !== undefined) hint.format = { current: served, best: record.fix.format };
     if (record.fix.vector !== undefined) hint.vector = { ...record.fix.vector, servedPerView: Math.round(perViewBytesOf(record)) };
+    if (record.fix.resizeEst === true) hint.resizeEst = true;
     if (record.hidden !== undefined) {
       hint.hidden = record.hidden;
       // The loaded-but-not-shown bytes, kept out of `saved` and printed as "not in the saving": the JSON carries them too.
@@ -539,7 +542,9 @@ export function groupSrcsetOf(group: { hints: Hint[] }): NonNullable<Hint["srcse
 export function savesText(hint: Hint): string {
   const { saved, sizes, quality, resize } = hint.bytes;
   if (resize !== undefined) {
-    const parts = [sizes !== undefined && sizes > 0 ? `sizes ${saveKb(sizes)}` : undefined, `resize ${saveKb(resize)}`, (quality ?? 0) > 0 ? `quality ${saveKb(quality ?? 0)}` : undefined];
+    // A resize estimate (an unreadable srcset candidate) is marked est. wherever it is printed.
+    const resizePart = `resize ${saveKb(resize)}${hint.resizeEst === true ? " est." : ""}`;
+    const parts = [sizes !== undefined && sizes > 0 ? `sizes ${saveKb(sizes)}` : undefined, resizePart, (quality ?? 0) > 0 ? `quality ${saveKb(quality ?? 0)}` : undefined];
     return `saves ${saveKb(saved)}/view = ${parts.filter((p): p is string => p !== undefined).join(" + ")}`;
   }
   if (sizes === undefined) return `saves ${saveKb(saved)}/view`;
