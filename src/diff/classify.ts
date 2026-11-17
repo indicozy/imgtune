@@ -21,6 +21,11 @@ export interface DiffItem {
   line?: number;
   /** The asset file the finding is about (an image or media path), repo-relative. */
   assetPath?: string;
+  /**
+   * True for a row that claims no bytes (a resource finding with no saving): a new one is not "added" at its full size, and it
+   * cannot grow. Its bytes are shown in the report only.
+   */
+  noClaim?: boolean;
   /** True when the page varies between runs; the report labels its added and grew items. Passed through unchanged here. */
   variant?: boolean;
   /** The finding's rendered lines (its hint or resource text). For the report only; the JSON leaves it out. */
@@ -178,6 +183,11 @@ export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[],
     }
     const b = pairOf.get(h);
     if (b === undefined && h.runLevel === true) {
+      out.push({ item: h, class: touchedBy(h, changed) ? "touched" : "untouched", delta: 0 });
+      continue;
+    }
+    // A row with no claim (a resource finding with no saving) is never added or grown at its bytes (val6 review 8).
+    if (h.noClaim === true && (b === undefined || b.noClaim === true)) {
       out.push({ item: h, class: touchedBy(h, changed) ? "touched" : "untouched", delta: 0 });
       continue;
     }

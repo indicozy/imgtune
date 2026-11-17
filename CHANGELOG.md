@@ -2,6 +2,8 @@
 
 ## 0.4.0 (2026-11-16)
 
+- In a diff check, a resource row with no saving claims no bytes: a new one is not "added" at its full size, and it cannot grow.
+
 - A CSS minify line says it is the strip share (CSS is not calibrated). Only the JavaScript line says "calibrated".
 
 - A page that links only an apple-touch or mask icon still has /favicon.ico fetched and measured, as browsers fetch it. A mask icon is never fetched.
