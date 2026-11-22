@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { folderOf, jsCssFindings, mixedChunks, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
-import { markupOf, pageJsCssInput, type ViewEvidence } from "../../src/js/page-input.js";
+import { loadTimingOf, markupOf, pageJsCssInput, type ViewEvidence } from "../../src/js/page-input.js";
 import { jsCssLinesOf } from "../../src/js/run-level.js";
 import type { ResourceFinding } from "../../src/resources/types.js";
 
@@ -185,5 +185,89 @@ describe("module names: folders and mixed chunks", () => {
       const pages = [0, 1, 2, 3].map((i) => page(`/p${i}`, [c]));
       expect(mixedChunks(pages).size).toBe(0);
     }
+  });
+});
+
+describe("loaded during page load but never run (lazyUnrun)", () => {
+  const EARLY = { requestedEarly: true, markupNamed: false, maxViewUsedShare: 0, usedBytes: 0 };
+  const lazyChunk = (over: Partial<ChunkInput> = {}) => chunk({ url: ROUTE, transferBytes: 4096, ...EARLY, ...over });
+
+  it("is a waste finding with its saving, not a prefetch line", async () => {
+    const [found] = (await jsCssFindings([page("/", [lazyChunk()])]))[0].findings;
+    expect(found.details?.prefetch).toBeUndefined();
+    expect(found.details?.lazyUnrun).toBe(true);
+    expect(found.savedBytes).toBeGreaterThan(0);
+    expect(found.title).toBe("cart-route.js is loaded while the page loads but never runs here: 4.0 KB");
+    expect(found.fix[0]).toMatch(/^the page's own scripts fetch this file during load .* load it only when it is shown$/);
+  });
+
+  it("names the modules in the title when the build gives them", async () => {
+    const names = [{ name: "src/cart/Cart.jsx", project: true }];
+    const [found] = (await jsCssFindings([page("/", [lazyChunk({ names })])]))[0].findings;
+    expect(found.title).toBe("cart-route.js (src/cart/Cart.jsx) is loaded while the page loads but never runs here: 4.0 KB");
+  });
+
+  it("is included in the cross-page finding, like a markup-named file", async () => {
+    const chunks = [lazyChunk()];
+    const perPage = await jsCssFindings([page("/", chunks), page("/cart", chunks, "cart")]);
+    for (const p of perPage) expect(idOf(p.findings, "js:unused:")?.title).toMatch(/is loaded on all 2 pages and 0% used$/);
+  });
+
+  it("is not lazyUnrun when the page runs more than 2% of it", async () => {
+    const [found] = (await jsCssFindings([page("/", [lazyChunk({ usedBytes: 400, maxViewUsedShare: 0.4 })])]))[0].findings;
+    expect(found.details?.lazyUnrun).toBeUndefined();
+    expect(found.fix[0]).toBe("split or lazy-load: cart-route.js uses 40% on this page");
+  });
+
+  it("is mixed when it holds two folders, on every page, with the loaded-up-front rule", () => {
+    const names = [{ name: "src/cart/Cart.jsx", project: true }, { name: "src/footer/Footer.jsx", project: true }];
+    const pages = [page("/", [lazyChunk({ names })]), page("/cart", [lazyChunk({ names })], "cart")];
+    expect(mixedChunks(pages).get(ROUTE)).toEqual(["cart", "footer"]);
+  });
+});
+
+describe("request timing and load time (the prefetch split)", () => {
+  const ctx = (timing: { url: string; initiator: string; start: number; end: number }[] | undefined, loadEventMs?: number) =>
+    ({ requested: { scripts: [], stylesheets: [] }, servedScripts: [APP], ...(timing === undefined ? {} : { timing }), ...(loadEventMs === undefined ? {} : { loadEventMs }) }) as never;
+  const view = (urls: string[], context: unknown): ViewEvidence => ({
+    coverage: { js: urls.map((url) => ({ url, text: "function unused() { return 1; }\n".repeat(20), functions: [] })), css: [] } as never,
+    resources: [],
+    markup: markupOf(context as never),
+    ...loadTimingOf(context as never),
+  });
+  const inputOf = (views: ViewEvidence[]) => pageJsCssInput(`${SITE}/`, views, async () => undefined, async (_key, compute) => compute());
+  const routeOf = async (views: ViewEvidence[]) => (await inputOf(views))?.chunks.find((c) => c.url === ROUTE);
+  const script = (url: string, start: number) => ({ url, initiator: "script", start, end: start + 10 });
+
+  it("marks a file requested before the load event as requestedEarly, and one after it as prefetch", async () => {
+    const early = await routeOf([view([APP, ROUTE], ctx([script(ROUTE, 500)], 1000))]);
+    expect(early?.requestedEarly).toBe(true);
+    const late = await routeOf([view([APP, ROUTE], ctx([script(ROUTE, 1900)], 1000))]);
+    expect(late?.requestedEarly).toBeUndefined();
+    expect(late?.markupNamed).toBe(false);
+  });
+
+  it("counts a file early on one view and late on another as requestedEarly", async () => {
+    const found = await routeOf([view([ROUTE], ctx([script(ROUTE, 1900)], 1000)), view([ROUTE], ctx([script(ROUTE, 300)], 1000))]);
+    expect(found?.requestedEarly).toBe(true);
+  });
+
+  it("falls back to prefetch when the timing or the load time is missing", async () => {
+    expect((await routeOf([view([ROUTE], ctx(undefined, 1000))]))?.requestedEarly).toBeUndefined();
+    expect((await routeOf([view([ROUTE], ctx([script(ROUTE, 300)]))]))?.requestedEarly).toBeUndefined();
+    const [found] = (await jsCssFindings([{ ...(await inputOf([view([ROUTE], ctx([], undefined))]))!, routeType: "home" }]))[0].findings;
+    expect(found.details?.prefetch).toBe(true);
+  });
+
+  it("matches the request to the file by the normalised URL", async () => {
+    const withHash = `${ROUTE}#x`;
+    expect((await routeOf([view([ROUTE], ctx([script(withHash, 300)], 1000))]))?.requestedEarly).toBe(true);
+  });
+
+  it("keeps only script requests in the view's timing, and omits a missing load time", () => {
+    const context = { timing: [{ url: ROUTE, initiator: "script", start: 1, end: 2 }, { url: `${SITE}/a.png`, initiator: "img", start: 1, end: 2 }] };
+    expect(loadTimingOf(context as never)).toEqual({ timing: [{ url: ROUTE, start: 1 }] });
+    expect(loadTimingOf({ loadEventMs: 900 } as never)).toEqual({ loadEventMs: 900 });
+    expect(loadTimingOf(undefined)).toEqual({});
   });
 });

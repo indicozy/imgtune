@@ -41,6 +41,9 @@ export interface ChunkInput {
   hasMap: boolean;
   /** JS only: whether the markup names the file (script[src] or a preload) on any view. Undefined without the page's requested data. */
   markupNamed?: boolean;
+  /** JS only, with markupNamed false: a view requested the file before the page's load event (the page's own scripts loaded it during
+   * load). Undefined when no view has the timing and the load time, so the file is judged as prefetched (see isPrefetch). */
+  requestedEarly?: boolean;
   /** JS only: the largest share of the file's bytes that ran on one view. Undefined when it was not measured. */
   maxViewUsedShare?: number;
   /** JS with no source map: the module ids the chunk defines (chunk-modules.ts). The run turns them into names (see names). */
@@ -142,11 +145,21 @@ function fileOf(url: string): string {
 }
 
 /**
- * Whether a JS file is prefetched route code: the markup does not name it (so the framework's loader fetched it), and it ran at most
- * PREFETCH_MAX_USED on every view. With no requested data on the page (markupNamed undefined), nothing is prefetched.
+ * Whether a JS file is prefetched route code: the markup does not name it (so the framework's loader fetched it), no view requested it
+ * before the page's load event (requestedEarly), and it ran at most PREFETCH_MAX_USED on every view. With no requested data on the page
+ * (markupNamed undefined), nothing is prefetched.
  */
 export function isPrefetch(c: ChunkInput, pageUrl: string): boolean {
-  if (c.kind !== "js" || c.markupNamed !== false || isInlineChunk(c.url, pageUrl) || c.totalBytes <= 0) return false;
+  if (c.kind !== "js" || c.markupNamed !== false || c.requestedEarly === true || isInlineChunk(c.url, pageUrl) || c.totalBytes <= 0) return false;
+  return (c.maxViewUsedShare ?? c.usedBytes / c.totalBytes) <= PREFETCH_MAX_USED;
+}
+
+/**
+ * Whether a JS file is loaded during page load but never run (lazyUnrun): the markup does not name it, a view requested it before the
+ * load event, and it ran at most PREFETCH_MAX_USED on every view. A waste finding, with its saving.
+ */
+export function isLazyUnrun(c: ChunkInput, pageUrl: string): boolean {
+  if (c.kind !== "js" || c.markupNamed !== false || c.requestedEarly !== true || isInlineChunk(c.url, pageUrl) || c.totalBytes <= 0) return false;
   return (c.maxViewUsedShare ?? c.usedBytes / c.totalBytes) <= PREFETCH_MAX_USED;
 }
 
@@ -186,7 +199,7 @@ export function mixedChunks(pages: PageJsCss[]): Map<string, [string, string]> {
   for (const [url, list] of copies) {
     const n = pagesOf.get(url) ?? 0;
     const onEnough = n === pages.length || (n >= MIXED_MIN_PAGES && n / pages.length >= MIXED_MIN_SHARE);
-    if (!onEnough || !list.every((c) => c.markupNamed === true)) continue;
+    if (!onEnough || !list.every((c) => c.markupNamed === true || c.requestedEarly === true)) continue;
     const used = list.reduce((sum, c) => sum + (c.totalBytes > 0 ? c.usedBytes / c.totalBytes : 1), 0) / list.length;
     if (used > PREFETCH_MAX_USED) continue;
     const folders = [...new Set(list.flatMap((c) => (c.names ?? []).filter((m) => m.project).map((m) => folderOf(m.name)).filter((f): f is string => f !== undefined)))];
@@ -326,6 +339,9 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: bo
     };
   }
   const splitLine = `split or lazy-load: ${file} uses ${pct(1 - unusedShare)} on this page`;
+  // Loaded during page load but never run (isLazyUnrun): the page's own scripts fetch it, so the fix names what imports it.
+  const lazy = isLazyUnrun(c, pageUrl);
+  const lazyLine = "the page's own scripts fetch this file during load (a lazy component or dynamic import) and do not run it; find what imports it and load it only when it is shown";
   return {
     id: `${c.kind}:${hash(key)}`,
     kind: c.kind,
@@ -333,8 +349,8 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: bo
     bytes: c.transferBytes,
     savedBytes: saved,
     estimate: true,
-    title: `${file}: ${pct(unusedShare)} unused on this page (${kib(saved)} of transfer)`,
-    fix: mixed === undefined ? [splitLine] : [mixedFixOf(mixed), splitLine],
+    title: lazy ? `${file} is loaded while the page loads but never runs here: ${kib(saved)}` : `${file}: ${pct(unusedShare)} unused on this page (${kib(saved)} of transfer)`,
+    fix: lazy ? [lazyLine, ...(mixed === undefined ? [] : [mixedFixOf(mixed)])] : mixed === undefined ? [splitLine] : [mixedFixOf(mixed), splitLine],
     // The sizes are of the captured text (decoded); the saving is the unused share of the transfer bytes.
     details: {
       unusedShare,
@@ -343,6 +359,7 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: bo
       ...(inline ? { inline: true } : {}),
       ...(names !== undefined ? { modules: (c.names ?? []).map((m) => shown(m.name, 200)) } : {}),
       ...(mixed !== undefined ? { mixed: true } : {}),
+      ...(lazy ? { lazyUnrun: true } : {}),
     },
   };
 }

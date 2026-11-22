@@ -24,6 +24,8 @@ export interface PageContextData extends Omit<PageContext, "url" | "viewport"> {
   requested?: { scripts: string[]; stylesheets: string[] };
   /** The resource timing of the page's images, backgrounds, sheets and scripts: request start and response end, in ms. */
   timing?: { url: string; initiator: string; start: number; end: number }[];
+  /** The navigation's load event time in ms (loadEventEnd, or loadEventStart when End is 0); undefined when the browser gives none. */
+  loadEventMs?: number;
   /** Per embed vendor (embeds.ts): the embed markup elements and the visible iframes from the vendor's hosts. */
   embeds?: { vendor: string; markup: number; iframes: number }[];
 }
@@ -260,11 +262,19 @@ export async function readPageContext(page: Page, vendors: readonly EmbedVendor[
         scripts: Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]"), (el) => el.src).filter((src) => src !== "").slice(0, 500),
         stylesheets: Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]'), (el) => el.href).filter((href) => href !== "").slice(0, 300),
       };
+      // Scripts (a framework loader's chunks) have their own cap, so the images before them cannot cut them off.
       const TIMED = new Set(["img", "css", "link", "script"]);
+      let others = 0;
+      let scripts = 0;
       const timing = (performance.getEntriesByType("resource") as PerformanceResourceTiming[])
-        .filter((entry) => TIMED.has(entry.initiatorType))
-        .slice(0, 600)
+        .filter((entry) => {
+          if (entry.initiatorType === "script") return scripts++ < 1000;
+          return TIMED.has(entry.initiatorType) && others++ < 600;
+        })
         .map((entry) => ({ url: entry.name, initiator: entry.initiatorType, start: Math.round(entry.startTime), end: Math.round(entry.responseEnd) }));
+      const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      const loaded = navigation === undefined ? 0 : navigation.loadEventEnd || navigation.loadEventStart;
+      const loadEventMs = loaded > 0 ? Math.round(loaded) : undefined;
       const onHost = (host: string, domains: string[]): boolean => domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
       const embeds = embedVendors.map((vendor) => {
         const markup = vendor.markup.reduce((sum, selector) => sum + document.querySelectorAll(selector).length, 0);
@@ -280,7 +290,7 @@ export async function readPageContext(page: Page, vendors: readonly EmbedVendor[
         return { vendor: vendor.vendor, markup, iframes };
       });
 
-      return { text, usedFonts, fontFaces, icons, audio, lottie, models, preloads, requested, timing, embeds };
+      return { text, usedFonts, fontFaces, icons, audio, lottie, models, preloads, requested, timing, loadEventMs, embeds };
     }, embedVendors)
     .catch(() => undefined);
 }

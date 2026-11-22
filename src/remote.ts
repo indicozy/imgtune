@@ -92,7 +92,7 @@ import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceSco
 import { compareByRank, dedupeOncePerSite, distinctById, isOncePerSite, resourceLinesOf, savingOf, siteResourceTotalsLine } from "./resources/report.js";
 import { sortFindings } from "./resources/phase.js";
 import { startCoverage, stopCoverage, type CoverageRead } from "./js/capture.js";
-import { markupOf, pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
+import { loadTimingOf, markupOf, pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
 import { moduleRootOf, readNextBuild } from "./js/next-modules.js";
 import { isJsCss, jsCssLinesOf, mergeResources, prefetchSummaryOf, runJsCssFindings } from "./js/run-level.js";
 import { isPrefetchFinding } from "./js/findings.js";
@@ -4893,7 +4893,7 @@ async function jsInputOf(ctx: Omit<AnalysisContext, "store">, observations: View
       () =>
         pageJsCssInput(
           ctx.pageUrl,
-          observations.map((o) => ({ coverage: o.coverage, resources: o.resources, markup: markupOf(o.pageContext) })),
+          observations.map((o) => ({ coverage: o.coverage, resources: o.resources, markup: markupOf(o.pageContext), ...loadTimingOf(o.pageContext) })),
           (chunk) => loadSourceMap(ctx, chunk),
           (key, compute) => heavyValue(key, compute),
         ),

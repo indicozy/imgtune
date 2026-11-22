@@ -22,6 +22,10 @@ export interface ViewEvidence {
   resources?: ResourceRecord[];
   /** The script URLs the served HTML names on this view (see markupOf); undefined without the served document's scripts. */
   markup?: string[];
+  /** The script requests of this view (url and request start, ms; see loadTimingOf); undefined without the page's resource timing. */
+  timing?: { url: string; start: number }[];
+  /** The navigation's load event time on this view, ms (see loadTimingOf); undefined when the browser gives none. */
+  loadEventMs?: number;
 }
 
 /**
@@ -32,6 +36,31 @@ export interface ViewEvidence {
  */
 export function markupOf(context: PageContextData | undefined): string[] | undefined {
   return context?.servedScripts;
+}
+
+/**
+ * The script requests of a view and its load event time, for the prefetch split (isPrefetch, isLazyUnrun): a script requested before
+ * the load event was loaded up front by the page. Empty when the page context has no timing or no load time.
+ */
+export function loadTimingOf(context: PageContextData | undefined): Pick<ViewEvidence, "timing" | "loadEventMs"> {
+  const timing = context?.timing?.filter((t) => t.initiator === "script").map((t) => ({ url: t.url, start: t.start }));
+  return {
+    ...(timing !== undefined ? { timing } : {}),
+    ...(context?.loadEventMs !== undefined ? { loadEventMs: context.loadEventMs } : {}),
+  };
+}
+
+/** The keys (normalizedUrlKey) of the scripts requested before the load event on at least one view. */
+function requestedEarlyOf(views: ViewEvidence[], pageUrl: string): Set<string> {
+  const out = new Set<string>();
+  for (const v of views) {
+    if (v.timing === undefined || v.loadEventMs === undefined) continue;
+    for (const t of v.timing) {
+      const key = normalizedUrlKey(t.url, pageUrl);
+      if (key !== undefined && t.start < v.loadEventMs) out.add(key);
+    }
+  }
+  return out;
 }
 
 /** Runs `compute` inside the run's budget (heavyValue in resources/cache.ts): undefined when the budget is spent. */
@@ -58,6 +87,8 @@ export async function pageJsCssInput(
   // Both sides are compared by normalizedUrlKey: absolute, path decoded, fragment dropped, query kept (a `?dpl=` build id is part of the file's URL).
   const markupKnown = views.some((v) => v.markup !== undefined);
   const named = new Set(views.flatMap((v) => (v.markup ?? []).map((url) => normalizedUrlKey(url, pageUrl)).filter((k): k is string => k !== undefined)));
+  // A file a view requested before its load event was loaded up front by the page (not prefetched; see isLazyUnrun).
+  const early = requestedEarlyOf(views, pageUrl);
   // The largest share of a file's bytes that ran on one view. A file absent from a view ran nothing there.
   const viewShare = new Map<string, number>();
   for (const v of views) {
@@ -139,6 +170,7 @@ export async function pageJsCssInput(
         modules,
         hasMap,
         ...(kind === "js" && markupKnown ? { markupNamed: named.has(normalizedUrlKey(file.url, pageUrl) ?? file.url) } : {}),
+        ...(kind === "js" && markupKnown && !named.has(normalizedUrlKey(file.url, pageUrl) ?? file.url) && early.has(normalizedUrlKey(file.url, pageUrl) ?? file.url) ? { requestedEarly: true } : {}),
         ...(kind === "js" && viewShare.has(file.url) ? { maxViewUsedShare: viewShare.get(file.url) } : {}),
         ...(moduleIds.length > 0 ? { moduleIds } : {}),
       });

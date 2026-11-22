@@ -54,10 +54,13 @@ cover that.
 ## Prefetched code, module names and mixed chunks
 
 **Prefetched route code.** Next.js and similar frameworks download the code for linked pages after the first render, at low priority.
-The page never runs that code. imgtune marks a JavaScript file as prefetched when the markup does not name it and the page ran at most
-2% of it on every view. A prefetched file has no saving. It is listed apart, with the total. The fix says prefetching is normal. Turn it
-off only for links people rarely click. In Next.js, use `<Link prefetch={false}>`. Without the page's requested data (an old scan or a
-light read), no file is marked as prefetched.
+The page never runs that code. imgtune marks a JavaScript file as prefetched when the markup does not name it, the page ran at most
+2% of it on every view, and the file was requested after the page's load event. A prefetched file has no saving. It is listed apart,
+with the total. The fix says prefetching is normal. Turn it off only for links people rarely click. In Next.js, use `<Link prefetch={false}>`.
+
+**Code loaded during page load.** A file that the page's own scripts request before the load event, and that the page never runs, is
+a waste finding with its saving. The fix says to find what imports it and load it only when it is shown. Without the request times
+or the load time (an old scan or a light read), a file is marked as prefetched, and with no requested data at all no file is marked.
 
 **Module names without a source map.** Many sites ship no source maps, so a chunk shows only a hash file name. Run `audit` or `check` on
 your own app with a project root. If the root holds a Next.js build in `.next`, imgtune reads the client manifests in
