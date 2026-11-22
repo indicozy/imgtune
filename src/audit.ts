@@ -355,9 +355,9 @@ export async function auditCommand(argv: string[], cwd: string, log: (message: s
   const routeFiles = routeFilesByType(fullRoutes, appRoutes);
   const sample = args.flags.samplePerPattern ?? DEFAULT_CHECK_SAMPLE;
   const picked = sampleUrls(listed, fullRoutes, sample, log);
-  // A diff run (--since, --changed-files) full-scans the pages the pick chose; a site-wide change keeps the sampled check.
-  const plan: DiffPlan | undefined = args.flags.diff !== undefined ? await planDiff({ cwd, options: args.flags.diff, urls: listed, agent: [], samplePerPattern: sample, log }) : undefined;
-  const diffRunning = plan !== undefined && !plan.siteWide;
+  // A diff run (--since, --changed-files) full-scans the pages the pick chose; a site-wide change with no base keeps the sampled check.
+  const plan: DiffPlan | undefined = args.flags.diff !== undefined ? await planDiff({ cwd, options: args.flags.diff, urls: listed, agent: [], samplePerPattern: sample, routeMap, log }) : undefined;
+  const diffRunning = plan !== undefined && plan.diffed;
   const scanUrls = plan !== undefined && diffRunning ? plan.scanUrls : picked.urls;
   const scanRoutes = plan !== undefined && diffRunning ? groupRoutes(scanUrls, { routeMap }) : picked.routes;
   const scans = await scanCheckPages({ cwd, log, outRoot, urls: scanUrls, routes: scanRoutes, settings, storageState, deepAll: diffRunning });

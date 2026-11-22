@@ -341,7 +341,7 @@ Options:
 const PAGES_HELP = `Usage: imgtune pages <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> (--since <ref> | --changed-files <file|->) [options]
 
 The pages a change can affect, printed with the reason of each: the pages the change reaches through the imports, the
-routes it maps to, the public/ assets it loads. Also printed: the site-wide files (the whole list is then checked by sample),
+routes it maps to, the public/ assets it loads. Also printed: the site-wide files (with a base, their pages are a sample of the list),
 the changed files that map to no page, and the pages over --max-pages. Nothing is scanned. Exit 0.
 
 Options:

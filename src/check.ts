@@ -596,7 +596,8 @@ export async function finishCheck(input: FinishInput): Promise<{ output: string;
 
 /**
  * The diff check's result for a run: the head's deep pages against the base (a base scan, the base origin's scan of the same
- * pages, or none). A site-wide change has no per-page diff. The base origin's scan goes to base/ in the run folder.
+ * pages, or none). A site-wide change with no base has no per-page diff; with a base it diffs the sample. The base origin's scan
+ * goes to base/ in the run folder.
  */
 export async function diffResultOf(input: {
   cwd: string;
@@ -611,7 +612,7 @@ export async function diffResultOf(input: {
   extraCommands: RunManifest["commands"];
 }): Promise<DiffRun> {
   const { plan, scans, args } = input;
-  if (plan.siteWide) return diffRunOf({ plan, head: [], baseLabel: "none", headLabel: input.headLabel });
+  if (!plan.diffed) return diffRunOf({ plan, head: [], baseLabel: "none", headLabel: input.headLabel });
   if (plan.baseScan !== undefined) {
     checkBaseSettings(plan.baseScan, scans.deep);
     return diffRunOf({ plan, head: scans.deep, base: plan.baseScan.pages, baseLabel: `base-scan ${plan.baseScan.dir}`, headLabel: input.headLabel });
@@ -673,7 +674,7 @@ export async function checkCommand(argv: string[], cwd: string, log: (message: s
   const sample = args.samplePerPattern ?? DEFAULT_CHECK_SAMPLE;
   const storageState: StorageState | undefined = args.storageState !== undefined ? await readStorageState(resolve(cwd, args.storageState)) : undefined;
 
-  // A diff run scans the pages the pick chose (full scan, no survey); a site-wide change falls back to the sampled check.
+  // A diff run scans the pages the pick chose (full scan, no survey); a site-wide change with no base falls back to the sampled check.
   const plan =
     args.diff !== undefined
       ? await planDiff({
@@ -682,10 +683,11 @@ export async function checkCommand(argv: string[], cwd: string, log: (message: s
           urls,
           agent: args.urlsFrom !== undefined ? await agentUrlsOf(args.urlsFrom, cwd) : [],
           samplePerPattern: sample,
+          routeMap,
           log,
         })
       : undefined;
-  const diffRunning = plan !== undefined && !plan.siteWide;
+  const diffRunning = plan !== undefined && plan.diffed;
   let scanUrls: string[];
   let routes: RouteGrouping;
   if (plan !== undefined && diffRunning) {

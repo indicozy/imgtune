@@ -1,7 +1,7 @@
 // `imgtune pages`: the page pick of a diff check, printed, with no scan. The arguments are those of `check` (a target or
 // --urls-from, and --since or --changed-files, with the other diff flags); --format text|json chooses the output. It shows the
 // pages with their reasons, the site-wide files, the unmapped files and the capped pages, and exits 0.
-import { DEFAULT_CHECK_SAMPLE, parseCheckFlags, resolveCheckUrls } from "../check.js";
+import { DEFAULT_CHECK_SAMPLE, parseCheckFlags, resolveCheckUrls, routeMapOf } from "../check.js";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { safeText } from "../text.js";
@@ -29,6 +29,7 @@ export interface PagesOutput {
   siteWide: { file: string; reason: string }[];
   unmapped: { file: string; why: string }[];
   capped: { url: string; reasons: string[] }[];
+  sample?: { sampled: number; listed: number };
 }
 
 /** The URL sources pages accepts, named in its usage error. */
@@ -50,6 +51,7 @@ export async function pagesCommand(argv: string[], cwd: string, progress: (messa
     urls,
     agent: args.urlsFrom !== undefined ? await agentUrlsOf(args.urlsFrom, cwd) : [],
     samplePerPattern: args.samplePerPattern ?? DEFAULT_CHECK_SAMPLE,
+    routeMap: await routeMapOf(args.routeMap, cwd),
     log: () => {},
   });
   const result: PagesOutput = {
@@ -57,6 +59,7 @@ export async function pagesCommand(argv: string[], cwd: string, progress: (messa
     siteWide: plan.pick.siteWide,
     unmapped: plan.pick.unmapped,
     capped: plan.pick.capped,
+    sample: plan.sample,
   };
   if (format === "json") return { output: `${JSON.stringify(result, null, 2)}\n`, exitCode: 0 };
   return { output: textOf(result, plan.changed.length), exitCode: 0 };
@@ -66,7 +69,7 @@ export async function pagesCommand(argv: string[], cwd: string, progress: (messa
 export function textOf(result: PagesOutput, changedCount: number): string {
   const lines = [`pages: ${result.pages.length} picked from ${changedCount} changed file(s)`];
   for (const page of result.pages) lines.push(`  ${safeText(page.url, 300)}  ${page.reasons.map((r) => safeText(r, 200)).join("; ")}`);
-  for (const s of result.siteWide) lines.push(`site-wide: ${safeText(s.file, 200)} (${safeText(s.reason, 200)}): the whole list is checked by sample`);
+  for (const s of result.siteWide) lines.push(`site-wide: ${safeText(s.file, 200)} (${safeText(s.reason, 200)}): ${result.sample !== undefined ? "the pages below are the sample" : "the whole list is checked by sample"}`);
   for (const u of result.unmapped) lines.push(`unmapped: ${safeText(u.file, 200)} (${u.why})`);
   for (const c of result.capped) lines.push(`capped (over --max-pages): ${safeText(c.url, 300)}`);
   return `${lines.join("\n")}\n`;

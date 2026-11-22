@@ -104,7 +104,7 @@ describe("imgtune check with a diff, end to end (browser stubbed)", () => {
     expect(manifest.diff.base).toBe("base-url https://staging.example");
   });
 
-  it("falls back to the sampled check over the whole list when a site-wide file changed", async () => {
+  it("falls back to the sampled check over the whole list when a site-wide file changed and there is no base", async () => {
     await writeFile(join(repo, "changed.txt"), "package.json\n");
     const logs: string[] = [];
     await checkCommand(["--urls-from", "sitemap.xml", "--changed-files", "changed.txt", "--out", join(repo, "out-3")], repo, (m) => logs.push(m));
@@ -113,6 +113,40 @@ describe("imgtune check with a diff, end to end (browser stubbed)", () => {
     const manifest = JSON.parse(await readFile(join(repo, "out-3", "run.json"), "utf8"));
     expect(manifest.diff.pages).toEqual([]);
     expect(manifest.diff.siteWide).toEqual([{ file: "package.json", reason: "package.json" }]);
+  });
+
+  it("diffs a sample of the URL list on head and base when a site-wide file changed and there is a base", async () => {
+    await writeFile(join(repo, "changed.txt"), "package.json\n");
+    const logs: string[] = [];
+    const out = await checkCommand(
+      ["--urls-from", "sitemap.xml", "--changed-files", "changed.txt", "--base-url", "https://staging.example", "--out", join(repo, "out-4")],
+      repo,
+      (m) => logs.push(m),
+    );
+    expect(logs).toContain("site-wide change: diffing a sample of 4 of 4 URL(s) on head and base");
+    expect(scanned()).toHaveLength(2);
+    expect(scanned()[0]).toHaveLength(4);
+    expect(scanned()[1]).toHaveLength(4);
+    expect(out.output).toContain("Site-wide (the pages are a sample: 4 of 4 URL(s)):");
+    const manifest = JSON.parse(await readFile(join(repo, "out-4", "run.json"), "utf8"));
+    expect(manifest.diff.base).toBe("base-url https://staging.example");
+    expect(manifest.diff.sample).toEqual({ sampled: 4, listed: 4 });
+    expect(manifest.diff.pages.map((p: { reasons: string[] }) => p.reasons)).toEqual(Array(4).fill(["site-wide sample (package.json)"]));
+    expect(manifest.diff.siteWide).toEqual([{ file: "package.json", reason: "package.json" }]);
+  });
+
+  it("caps the site-wide sample at --max-pages and lists the rest as capped", async () => {
+    await writeFile(join(repo, "changed.txt"), "package.json\n");
+    const out = await checkCommand(
+      ["--urls-from", "sitemap.xml", "--changed-files", "changed.txt", "--max-pages", "2", "--base-url", "https://staging.example", "--out", join(repo, "out-5")],
+      repo,
+      () => {},
+    );
+    expect(scanned()[0]).toHaveLength(2);
+    expect(out.output).toContain("Over --max-pages (not scanned): 2");
+    const manifest = JSON.parse(await readFile(join(repo, "out-5", "run.json"), "utf8"));
+    expect(manifest.diff.pages).toHaveLength(2);
+    expect(manifest.diff.capped).toHaveLength(2);
   });
 
   it("writes the diff's Markdown to --markdown, with the headline first", async () => {
