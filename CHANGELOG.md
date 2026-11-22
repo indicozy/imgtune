@@ -224,7 +224,7 @@
   in the survey and now stays at 0.18 to 0.25 GB over all 15 pages of the survey and the deep pass. The findings are unchanged.
 
 - `imgtune index` writes nothing into the scanned app's `.imgtune/cache`. Its result cache, its asset digests and its per-page scan output go under the index folder: the folder of `--out-index`, else `.imgtune/index/` in the working directory (`cache/` and `scan/<timestamp>/`). `check` and `audit` keep their cache in `.imgtune/cache`.
-- Dev-server index (`imgtune index`). Run it against a dev server (`next dev`, `astro dev`, `vite`) on the repository, and it
+- Dev-server index (beta, `imgtune index`). Run it against a dev server (`next dev`, `astro dev`, `vite`) on the repository, and it
   writes `.imgtune/index/<commit>.json`: for each page, the project files that render its elements (React and Next.js owners,
   Server Components included; Astro, Vue and Svelte dev attributes), the project files of the chunks it loaded (their source
   maps), and its assets (matched to repository files by sha256). The scan uses all six viewports and skips the quality search
@@ -240,7 +240,7 @@
 - `projectPath` decodes the percent-encoded names of `file:` sources (a Next route folder such as `[store]` was dropped).
 - Source maps are keyed without the query and hash of a chunk URL (`app.js?v=2` read `app.js?v=2.map`, now `app.js.map`).
 
-- Diff checks: `check` and `audit` take `--since <ref>` or `--changed-files <file|->` and scan only the pages the change can
+- Diff checks (beta): `check` and `audit` take `--since <ref>` or `--changed-files <file|->` and scan only the pages the change can
   affect. The pages come from the import graph (a changed component reaches the routes that render it), the route files and
   their layouts, the public/ assets they load, and a URL list. A global stylesheet under a root layout, or a file in 90% of the
   indexed pages, is site-wide, and the whole list is then checked by sample.
@@ -336,10 +336,11 @@
 
 - **License.** imgtune 0.4.0 and later is licensed under FSL-1.1-MIT instead of MIT. Using the CLI and running it in CI
   is unaffected. Hosting imgtune as a service needs a commercial license.
-- **New commands.** `imgtune pages --since <ref> | --changed-files <file|->` prints the pages a change can affect, with the
+- **New commands (beta).** `imgtune pages --since <ref> | --changed-files <file|->` prints the pages a change can affect, with the
   reason of each, without scanning. `imgtune index <origin | --urls-from>` writes the dev-server index a diff check reads.
   `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
-- **New flags for the diff check** (`check` and `audit`): `--since <ref>`, `--changed-files <file|->`, `--base-scan <dir>`,
+- **Beta: the diff check.** The diff check is beta in 0.4.0. It finds every page a real PR changed. It can scan extra pages, though, and it can list unrelated changes as added or grown: third-party scripts, dev-server chunks and rotating content. Fixes are planned for 0.4.1.
+- **New flags for the diff check** (`check` and `audit`, beta): `--since <ref>`, `--changed-files <file|->`, `--base-scan <dir>`,
   `--base-url <url>`, `--index <file|auto>` (a bare `--index` on a full run writes the index), `--max-pages <N>` (default 30),
   `--fail-on-added <KB>` (exit 3), `--fail-over <pct>` (exit 3 when a deep page's exact + est. share is above the percentage,
   as in `scan`; it combines with `--fail-on-added`) and `--diff-ignore <glob,...>`. `imgtune check --help` and
@@ -360,7 +361,7 @@
 - **More findings in the totals.** The loading and JavaScript and CSS findings are resource findings, so they add to the
   resources totals, not to the image totals. Third-party compression is one line per vendor, kept out of the first-party
   totals, as before. `--no-resources` turns all of them off.
-- **GitHub Action.** New inputs for `mode: diff` (opt-in; the default stays `full`): `base`, `base-scan`, `max-pages`,
+- **GitHub Action.** New inputs for `mode: diff` (beta) (opt-in; the default stays `full`): `base`, `base-scan`, `max-pages`,
   `fail-on-added`, `pages-file`, `dev-command` and `dev-origin`. Diff mode needs `fetch-depth: 0` in `actions/checkout`. See
   [docs/ci.md](docs/ci.md) for the merge job and the pull request job.
 - **Loading findings.** A new resource kind, `loading`, reports the page's own loading mistakes, grouped under a "Loading"

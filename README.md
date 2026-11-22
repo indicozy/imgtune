@@ -332,6 +332,8 @@ program, `imgtune-ssimu2-gpu`, is not bundled; see the GPU section of the refere
 
 ## Pull request checks
 
+> **Beta.** The PR diff check is beta in 0.4.0. In a replay on real pull requests, it found every page a change touched. It can scan more pages than needed, though. Its report can also list unrelated changes as added or grown, such as third-party scripts, dev-server chunks and rotating content. Fixes are planned for 0.4.1.
+
 `check` and `audit` can scan only the pages a change can affect: `--since <ref>` (the git change, and the working tree's edits
 unless `CI=true`) or `--changed-files <file|->` (a unified diff or a path list, for a checkout without history).
 

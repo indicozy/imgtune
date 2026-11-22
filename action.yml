@@ -6,7 +6,7 @@ inputs:
     required: false
     default: ""
   mode:
-    description: "full: scan the URLs as they are (the default). diff: on a pull request, check only the pages the change can affect, against the base's scan; on a push to the default branch, store the base scan as an artifact (see docs/ci.md)"
+    description: "full: scan the URLs as they are (the default). diff (beta): on a pull request, check only the pages the change can affect, against the base's scan; on a push to the default branch, store the base scan as an artifact (see docs/ci.md)"
     required: false
     default: "full"
   base:

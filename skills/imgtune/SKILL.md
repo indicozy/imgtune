@@ -153,7 +153,7 @@ Every flag below is checked against `--help`; use only these.
 - Browser only: survey the URLs (at most `--sample-per-pattern N` per route type, default 3), then full-scan the heaviest
   page of each route type (`--deep`, default 20). Writes `survey/`, `deep/`, `urls.txt`, `run.json` and `report.md` to `--out`.
 - `--checks <list>`: `audio`, `vector` or `all` (the opt-in checks; off by default).
-- The diff check (a pull request's change): `--since <ref>` or `--changed-files <file|->`, with `--base-scan <dir>` (or
+- The diff check (beta; a pull request's change): `--since <ref>` or `--changed-files <file|->`, with `--base-scan <dir>` (or
   `--base-url <url>`), `--index <file|auto>`, `--max-pages <N>` (default 30), `--fail-on-added <KB>` (exit 3 above it) and
   `--diff-ignore <glob,...>`. See "Check a pull request".
 

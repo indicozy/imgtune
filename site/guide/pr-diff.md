@@ -3,6 +3,8 @@
 `check` and `audit` take a change (`--since <ref>` or `--changed-files`) and scan only the pages it can affect. This page says
 how a changed file becomes pages, and what each framework gets, so you know what to expect before you rely on it.
 
+> **Beta.** The PR diff check is beta in 0.4.0. In a replay on real pull requests, it found every page a change touched. It can scan more pages than needed, though. Its report can also list unrelated changes as added or grown, such as third-party scripts, dev-server chunks and rotating content. Fixes are planned for 0.4.1.
+
 ## Three sources of pages
 
 1. **The route map.** A changed route file (`app/…/page.tsx`, `pages/…`) maps to its own URL. A layout or a `template`, `loading`,

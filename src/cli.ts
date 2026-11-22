@@ -250,10 +250,10 @@ Options:
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
-  --since <ref>                   diff check: scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
-  --changed-files <file|->        diff check: the change as a unified diff or a path list, from a file or "-" (instead of --since)
-  --base-scan <dir>               diff check: an earlier check or audit folder, the base of the comparison
-  --index <file|auto>             diff check: the dev-server index the pick reads (default auto: the base commit's, or its nearest ancestor's); a bare --index on a full run writes .imgtune/index/<commit>.json
+  --since <ref>                   diff check (beta): scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
+  --changed-files <file|->        diff check (beta): the change as a unified diff or a path list, from a file or "-" (instead of --since)
+  --base-scan <dir>               diff check (beta): an earlier check or audit folder, the base of the comparison
+  --index <file|auto>             diff check (beta): the dev-server index the pick reads (default auto: the base commit's, or its nearest ancestor's); a bare --index on a full run writes .imgtune/index/<commit>.json
   --base-url <url>                diff check: scan the same pages on this base origin, for the base
   --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
   --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
@@ -301,10 +301,10 @@ Options:
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
-  --since <ref>                   diff check: scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
-  --changed-files <file|->        diff check: the change as a unified diff or a path list, from a file or "-" (instead of --since)
-  --base-scan <dir>               diff check: an earlier check or audit folder, the base of the comparison
-  --index <file|auto>             diff check: the dev-server index the pick reads (default auto: the base commit's, or its nearest ancestor's); a bare --index on a full run writes .imgtune/index/<commit>.json
+  --since <ref>                   diff check (beta): scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
+  --changed-files <file|->        diff check (beta): the change as a unified diff or a path list, from a file or "-" (instead of --since)
+  --base-scan <dir>               diff check (beta): an earlier check or audit folder, the base of the comparison
+  --index <file|auto>             diff check (beta): the dev-server index the pick reads (default auto: the base commit's, or its nearest ancestor's); a bare --index on a full run writes .imgtune/index/<commit>.json
   --base-url <url>                diff check: scan the same pages on this base origin, for the base
   --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
   --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
@@ -492,8 +492,8 @@ Commands:
   image     measure image files or URLs without a page (--width, --dpr, --formats, --write)
   compare   the per-image before and after of two scans of one page (saved and sharpness bytes)
   report    a Markdown run report from the ledger (and the compare JSON)
-  index     the dev-server index of a site: each page's owner files, chunk files and assets, for the diff check (--index)
-  pages     the pages a change can affect (--since or --changed-files), with the reason of each; nothing is scanned
+  index     (beta) the dev-server index of a site: each page's owner files, chunk files and assets, for the diff check (--index)
+  pages     (beta) the pages a change can affect (--since or --changed-files), with the reason of each; nothing is scanned
   check     the production check: survey, heaviest page per route type, deep scan, a Markdown report (browser only)
   audit     the deep mode for a Next.js app: check, plus the route files, the qualities and --dev locate of the sources
   run       the whole flow: survey, heaviest pages, deep scan, locate (--dev), hints, one run directory and summary
