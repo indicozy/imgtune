@@ -1,6 +1,6 @@
 // The scripts the served page names (loading.ts servedScriptsOf): a <script src> and the preloads that load scripts, from the HTML only.
 import { describe, expect, it } from "vitest";
-import { servedScriptsOf } from "../src/loading.js";
+import { documentBaseOf, servedScriptsOf } from "../src/loading.js";
 
 const PAGE = "https://shop.example/a/";
 
@@ -60,5 +60,59 @@ describe("servedScriptsOf", () => {
   it("never throws on odd input", () => {
     expect(() => servedScriptsOf("<script src=\"http://[bad\"></script><link rel=preload as=script href=\"http://[bad\">", PAGE)).not.toThrow();
     expect(servedScriptsOf("<script src=\"http://[bad\"></script>", PAGE)).toEqual([]);
+  });
+
+  it("resolves relative script URLs against a relative <base href>", () => {
+    const html = `<base href="/static/"><script src="app.js"></script>`;
+    expect(servedScriptsOf(html, documentBaseOf(html, PAGE))).toEqual(["https://shop.example/static/app.js"]);
+  });
+
+  it("resolves script URLs against an absolute <base href>", () => {
+    const html = `<base href="https://cdn.shop.example/v2/"><script src="app.js"></script>`;
+    expect(servedScriptsOf(html, documentBaseOf(html, PAGE))).toEqual(["https://cdn.shop.example/v2/app.js"]);
+  });
+
+  it("ignores a <base> inside an HTML comment", () => {
+    const html = `<!-- <base href="/old/"> --><script src="app.js"></script>`;
+    expect(servedScriptsOf(html, documentBaseOf(html, PAGE))).toEqual(["https://shop.example/a/app.js"]);
+  });
+
+  it("adds Link header modulepreload entries and preload entries with as=script", () => {
+    const header = `</m.js>; rel=modulepreload, </p.js>; rel="preload"; as="script", </i.js>; REL=Preload; AS=Script`;
+    expect(servedScriptsOf(`<script src="/a.js"></script>`, PAGE, header)).toEqual([
+      "https://shop.example/a.js",
+      "https://shop.example/m.js",
+      "https://shop.example/p.js",
+      "https://shop.example/i.js",
+    ]);
+  });
+
+  it("does not add a Link header preload that is not a script", () => {
+    expect(servedScriptsOf("", PAGE, `</s.css>; rel=preload; as=style, </f.woff2>; rel=preload; as=font`)).toEqual([]);
+  });
+
+  it("resolves Link header URLs against the response URL, not a <base>", () => {
+    const html = `<base href="https://cdn.shop.example/v2/"><script src="app.js"></script>`;
+    const out = servedScriptsOf(html, documentBaseOf(html, PAGE), `</m.js>; rel=modulepreload`, PAGE);
+    expect(out).toEqual(["https://cdn.shop.example/v2/app.js", "https://shop.example/m.js"]);
+  });
+});
+
+describe("documentBaseOf", () => {
+  it("returns the response URL when there is no base element", () => {
+    expect(documentBaseOf("<html></html>", PAGE)).toBe(PAGE);
+  });
+
+  it("resolves a relative base against the response URL and decodes &amp; in it", () => {
+    expect(documentBaseOf(`<base href="/x/?a=1&amp;b=2">`, PAGE)).toBe("https://shop.example/x/?a=1&b=2");
+  });
+
+  it("uses the first base with an href", () => {
+    expect(documentBaseOf(`<base target="_blank"><base href="/first/"><base href="/second/">`, PAGE)).toBe("https://shop.example/first/");
+  });
+
+  it("returns the response URL for a base that does not parse, and never throws", () => {
+    expect(documentBaseOf(`<base href="http://[bad">`, PAGE)).toBe(PAGE);
+    expect(() => documentBaseOf(`<base href="x">`, "not a url")).not.toThrow();
   });
 });

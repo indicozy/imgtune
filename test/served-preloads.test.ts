@@ -33,6 +33,12 @@ describe("servedPreloadsOf", () => {
     const b = keyOf("https://shop.example/images/café.png");
     expect(a).toBe(b);
   });
+
+  it("resolves HTML preloads against a <base> and Link header preloads against the response URL", () => {
+    const html = `<base href="https://cdn.shop.example/v2/"><link rel=preload href="/h.js" as=script>`;
+    const served = servedPreloadsOf(html, `</l.js>; rel=modulepreload`, "https://cdn.shop.example/v2/", PAGE);
+    expect(served).toEqual(new Set([normalizedUrlKey("https://cdn.shop.example/h.js", PAGE), normalizedUrlKey("https://shop.example/l.js", PAGE)]));
+  });
 });
 
 describe("servedImagePreloadsOf", () => {

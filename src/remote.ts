@@ -13,7 +13,7 @@ import { MAX_INPUT_PIXELS, openImage } from "./image-open.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
 import { hiddenPagesLine, hiddenVideoPagesLine, commentHints, hiddenSummaryLine, videoRowOf, videoTotalsLine } from "./hints.js";
 import { lcpLinesOf } from "./lcp.js";
-import { loadingFindingsOf, loadingViewOf, normalizedUrlKey, notInDocument, servedImagePreloadsOf, servedPreloadsOf, servedScriptsOf, withoutDoubleClaims } from "./loading.js";
+import { documentBaseOf, loadingFindingsOf, loadingViewOf, normalizedUrlKey, notInDocument, servedImagePreloadsOf, servedPreloadsOf, servedScriptsOf, withoutDoubleClaims } from "./loading.js";
 import type { EmbedVendor } from "./embeds.js";
 import { MAX_MAX_QUALITIES, MIN_MAX_QUALITIES, planQualityCap, qualitiesLine } from "./qualities-cap.js";
 import type { LocateSummary } from "./locate-join.js";
@@ -2890,14 +2890,19 @@ async function readGroup(
           }
           const lcpImage = lcp?.kind === "image" ? seen.images.find((img) => img.index === lcp.index) : undefined;
           if (documentHtml !== undefined && lcpImage !== undefined && notInDocument(lcpImage.currentSrc, documentHtml)) lcpImage.notInHtml = true;
+          // The served document's own URL (after redirects) and its base: the HTML's relative URLs resolve against the base, the Link
+          // header's against the response URL.
+          const docUrl = loaded?.response?.url() || pageUrl;
+          const docBase = documentHtml !== undefined ? documentBaseOf(documentHtml, docUrl) : pageUrl;
+          const linkHeader = loaded?.response?.headers()["link"] ?? "";
           // The image preloads the served page declares, with their srcset candidates: the LCP check counts them as preloaded.
-          if (documentHtml !== undefined && pageContext !== undefined) pageContext.servedImages = servedImagePreloadsOf(documentHtml, pageUrl);
-          // The scripts the served HTML names: the JS prefetch check reads these, not the live DOM (js/page-input.ts markupOf).
-          if (documentHtml !== undefined && pageContext !== undefined) pageContext.servedScripts = servedScriptsOf(documentHtml, pageUrl);
+          if (documentHtml !== undefined && pageContext !== undefined) pageContext.servedImages = servedImagePreloadsOf(documentHtml, docBase);
+          // The scripts the served HTML and its Link header name: the JS prefetch check reads these, not the live DOM (js/page-input.ts markupOf).
+          if (documentHtml !== undefined && pageContext !== undefined) pageContext.servedScripts = servedScriptsOf(documentHtml, docBase, linkHeader, docUrl);
           // A preload the served HTML and its Link header do not name was inserted by script: marked runtime (not judged, loading.ts).
           if (documentHtml !== undefined && pageContext?.preloads !== undefined) {
             // Declared by the served page: a <link rel=preload> element or a Link header entry, compared by its normalised URL.
-            const declared = servedPreloadsOf(documentHtml, loaded?.response?.headers()["link"] ?? "", pageUrl);
+            const declared = servedPreloadsOf(documentHtml, linkHeader, docBase, docUrl);
             for (const link of pageContext.preloads) {
               const key = normalizedUrlKey(link.href, pageUrl);
               if (key === undefined || !declared.has(key)) link.runtime = true;

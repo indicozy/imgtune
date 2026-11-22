@@ -92,20 +92,20 @@ export function normalizedUrlKey(href: string, base: string): string | undefined
  * HTML, and each preload entry of its Link header, as normalizedUrlKey keys. A file the HTML names only in another attribute
  * (an image srcset, a script's text) is not a declared preload, so it is not in the set.
  */
-export function servedPreloadsOf(html: string, linkHeader: string, base: string): Set<string> {
+export function servedPreloadsOf(html: string, linkHeader: string, base: string, headerBase = base): Set<string> {
   const out = new Set<string>();
-  const add = (href: string): void => {
-    const key = normalizedUrlKey(href, base);
+  const add = (href: string, at: string): void => {
+    const key = normalizedUrlKey(href, at);
     if (key !== undefined) out.add(key);
   };
   for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
     const rel = /\brel\s*=\s*["']?([^"'\s>]+)/i.exec(tag)?.[1] ?? "";
     if (!/\b(?:module)?preload\b/i.test(rel)) continue;
     const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
-    if (href !== undefined) add(href);
+    if (href !== undefined) add(href, base);
   }
   for (const entry of linkHeader.matchAll(/<([^>]+)>\s*((?:;[^,<]*)?)/g)) {
-    if (/\brel\s*=\s*"?(?:module)?preload"?/i.test(entry[2] ?? "")) add(entry[1]);
+    if (/\brel\s*=\s*"?(?:module)?preload"?/i.test(entry[2] ?? "")) add(entry[1], headerBase);
   }
   return out;
 }
@@ -146,6 +146,26 @@ function preloadedImagesOf(input: LoadingInput): Set<string> {
 }
 
 /**
+ * The base URL a served document resolves its relative URLs against: the href of its first <base href> (comments skipped, &amp;
+ * decoded), resolved against the response URL. The response URL itself when there is no such element or it does not parse.
+ * Never throws.
+ */
+export function documentBaseOf(html: string, responseUrl: string): string {
+  try {
+    const withoutComments = html.replace(/<!--[\s\S]*?-->/g, "");
+    for (const tag of withoutComments.match(/<base\b[^>]*>/gi) ?? []) {
+      const match = /(?:^|\s)href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(tag);
+      if (match === null) continue;
+      const value = (match[1] ?? match[2] ?? match[3] ?? "").replace(/&amp;/g, "&").trim();
+      return new URL(value, responseUrl).href;
+    }
+  } catch {
+    // A base that does not resolve is ignored: the response URL stands.
+  }
+  return responseUrl;
+}
+
+/**
  * The image URLs the served HTML declares as preloads: the href and each imagesrcset candidate of a <link rel=preload as=image>
  * element, absolute. The browser gets them with the page, so an LCP image among them is preloaded, whether or not the DOM read
  * after the scroll still holds the link. Attribute entities (&amp;) are decoded.
@@ -177,8 +197,11 @@ const SERVED_SCRIPTS_CAP = 2000;
  * A script the framework's loader inserts after the page runs is not in the HTML, so it is not here. HTML comments are skipped; attribute
  * order, quoting and case do not matter. Undefined when the page names more than SERVED_SCRIPTS_CAP scripts: a cut list would make the
  * rest look unnamed, so the page gets no markup judgement (no prefetch label). Never throws.
+ *
+ * `linkHeader` is the response's Link header: its modulepreload entries, and its preload entries with as=script, are added too,
+ * resolved against `headerBase` (the response URL, which a <base> does not change).
  */
-export function servedScriptsOf(html: string, base: string): string[] | undefined {
+export function servedScriptsOf(html: string, base: string, linkHeader = "", headerBase = base): string[] | undefined {
   const out: string[] = [];
   let overflow = false;
   try {
@@ -187,17 +210,23 @@ export function servedScriptsOf(html: string, base: string): string[] | undefine
       return value === null ? undefined : (value[1] ?? value[2] ?? value[3] ?? "").replace(/&amp;/g, "&");
     };
     const withoutComments = html.replace(/<!--[\s\S]*?-->/g, "");
-    const add = (href: string | undefined): void => {
+    const add = (href: string | undefined, at: string): void => {
       if (href === undefined || href.trim() === "" || overflow) return;
-      const url = absoluteOf(href.trim(), base);
+      const url = absoluteOf(href.trim(), at);
       if (url === undefined) return;
       if (out.length >= SERVED_SCRIPTS_CAP) overflow = true;
       else out.push(url);
     };
-    for (const tag of withoutComments.match(/<script\b[^>]*>/gi) ?? []) add(attr(tag, "src"));
+    for (const tag of withoutComments.match(/<script\b[^>]*>/gi) ?? []) add(attr(tag, "src"), base);
     for (const tag of withoutComments.match(/<link\b[^>]*>/gi) ?? []) {
       const rel = (attr(tag, "rel") ?? "").toLowerCase().split(/\s+/);
-      if (rel.includes("modulepreload") || (rel.includes("preload") && (attr(tag, "as") ?? "").toLowerCase() === "script")) add(attr(tag, "href"));
+      if (rel.includes("modulepreload") || (rel.includes("preload") && (attr(tag, "as") ?? "").toLowerCase() === "script")) add(attr(tag, "href"), base);
+    }
+    for (const entry of linkHeader.matchAll(/<([^>]+)>([^,<]*)/g)) {
+      const params = entry[2] ?? "";
+      const rel = (/;\s*rel\s*=\s*"?([^";,]*)/i.exec(params)?.[1] ?? "").toLowerCase().split(/\s+/);
+      const as = (/;\s*as\s*=\s*"?([^";,]*)/i.exec(params)?.[1] ?? "").trim().toLowerCase();
+      if (rel.includes("modulepreload") || (rel.includes("preload") && as === "script")) add(entry[1], headerBase);
     }
   } catch {
     // A page that cannot be scanned names no scripts: the caller then has no served list for it.
