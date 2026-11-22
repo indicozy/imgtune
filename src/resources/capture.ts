@@ -17,6 +17,9 @@ export interface PageContextData extends Omit<PageContext, "url" | "viewport"> {
   preloads?: { rel: string; href: string; as: string; imagesrcset?: string; media?: string; type?: string; runtime?: true }[];
   /** The image URLs the served HTML declares as preloads (loading.ts servedImagePreloadsOf), set by the scan from the document. */
   servedImages?: string[];
+  /** The script URLs the served HTML names: script[src], and the preload and modulepreload links that load scripts (loading.ts servedScriptsOf), absolute.
+   *  Set by the scan from the document. Unlike requested.scripts it does not hold the chunks a framework's loader inserted later. */
+  servedScripts?: string[];
   /** The script and stylesheet URLs the markup names (script[src], link[rel~=stylesheet]), absolute. */
   requested?: { scripts: string[]; stylesheets: string[] };
   /** The resource timing of the page's images, backgrounds, sheets and scripts: request start and response end, in ms. */

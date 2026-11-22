@@ -169,6 +169,38 @@ export function servedImagePreloadsOf(html: string, base: string): string[] {
   return out;
 }
 
+/** The most script URLs one served page is read for (servedScriptsOf). */
+const SERVED_SCRIPTS_CAP = 500;
+
+/**
+ * The script URLs the served HTML names, absolute: each <script src>, and each <link rel=preload as=script> or <link rel=modulepreload>.
+ * A script the framework's loader inserts after the page runs is not in the HTML, so it is not here. HTML comments are skipped; attribute
+ * order, quoting and case do not matter. Capped at SERVED_SCRIPTS_CAP. Never throws.
+ */
+export function servedScriptsOf(html: string, base: string): string[] {
+  const out: string[] = [];
+  try {
+    const attr = (tag: string, name: string): string | undefined => {
+      const value = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag);
+      return value === null ? undefined : (value[1] ?? value[2] ?? value[3] ?? "").replace(/&amp;/g, "&");
+    };
+    const withoutComments = html.replace(/<!--[\s\S]*?-->/g, "");
+    const add = (href: string | undefined): void => {
+      if (href === undefined || href.trim() === "" || out.length >= SERVED_SCRIPTS_CAP) return;
+      const url = absoluteOf(href.trim(), base);
+      if (url !== undefined) out.push(url);
+    };
+    for (const tag of withoutComments.match(/<script\b[^>]*>/gi) ?? []) add(attr(tag, "src"));
+    for (const tag of withoutComments.match(/<link\b[^>]*>/gi) ?? []) {
+      const rel = (attr(tag, "rel") ?? "").toLowerCase().split(/\s+/);
+      if (rel.includes("modulepreload") || (rel.includes("preload") && (attr(tag, "as") ?? "").toLowerCase() === "script")) add(attr(tag, "href"));
+    }
+  } catch {
+    // A page that cannot be scanned names no scripts: the caller then has no served list for it.
+  }
+  return out;
+}
+
 /**
  * Whether a request starts after the first two stylesheets and scripts of the page have finished (their response end, the
  * second earliest). The timing is the page's own resource timing at one view; a URL it does not show is not late.

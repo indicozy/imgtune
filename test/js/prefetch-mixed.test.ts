@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { folderOf, jsCssFindings, mixedChunks, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
-import { markupOf } from "../../src/js/page-input.js";
+import { markupOf, pageJsCssInput, type ViewEvidence } from "../../src/js/page-input.js";
 import { jsCssLinesOf } from "../../src/js/run-level.js";
 import type { ResourceFinding } from "../../src/resources/types.js";
 
@@ -74,18 +74,56 @@ describe("prefetch: route code the markup does not name", () => {
 });
 
 describe("markupOf", () => {
-  it("is undefined without requested data, and lists the scripts and the preload links otherwise", () => {
+  it("is undefined without the served document's scripts, and is the served list otherwise", () => {
     expect(markupOf(undefined)).toBeUndefined();
     expect(markupOf({ timing: [] } as never)).toBeUndefined();
-    expect(
-      markupOf({
-        requested: { scripts: [APP], stylesheets: [] },
-        preloads: [
-          { rel: "modulepreload", href: ROUTE, as: "script" },
-          { rel: "preload", href: `${SITE}/font.woff2`, as: "font" },
-        ],
-      } as never),
-    ).toEqual([APP, ROUTE, `${SITE}/font.woff2`]);
+    // The live DOM (requested) is not the markup: a loader-inserted chunk is in requested.scripts only.
+    expect(markupOf({ requested: { scripts: [APP, ROUTE], stylesheets: [] } } as never)).toBeUndefined();
+    expect(markupOf({ requested: { scripts: [APP, ROUTE], stylesheets: [] }, servedScripts: [APP] } as never)).toEqual([APP]);
+  });
+});
+
+describe("markupNamed from the served document", () => {
+  const ctx = (servedScripts: string[] | undefined, live: string[] = []) => ({
+    requested: { scripts: live, stylesheets: [] },
+    ...(servedScripts === undefined ? {} : { servedScripts }),
+  });
+  // A view whose coverage runs nothing of the given files (no function ever executed): 0% used.
+  const view = (urls: string[], markup: string[] | undefined): ViewEvidence => ({
+    coverage: { js: urls.map((url) => ({ url, text: "function unused() { return 1; }\n".repeat(20), functions: [] })), css: [] } as never,
+    resources: [],
+    ...(markup === undefined ? {} : { markup }),
+  });
+  const inputOf = (views: ViewEvidence[]) => pageJsCssInput(`${SITE}/`, views, async () => undefined, async (_key, compute) => compute());
+  const flags = async (views: ViewEvidence[]) => (await inputOf(views))?.chunks.map((c) => [c.url, c.markupNamed]);
+
+  it("marks a loader-inserted chunk the served HTML does not name as not named, so it is prefetch", async () => {
+    const views = [view([APP, ROUTE], markupOf(ctx([APP], [APP, ROUTE]) as never))];
+    expect(await flags(views)).toEqual([[APP, true], [ROUTE, false]]);
+    const input = await inputOf(views);
+    const [found] = (await jsCssFindings([{ ...input!, routeType: "home" }]))[0].findings.filter((f) => f.url === ROUTE);
+    expect(found.details?.prefetch).toBe(true);
+    expect(found.savedBytes).toBe(0);
+  });
+
+  it("keeps a chunk the served HTML names as a waste finding, and it can be mixed", async () => {
+    const views = [view([ROUTE], markupOf(ctx([ROUTE]) as never))];
+    expect(await flags(views)).toEqual([[ROUTE, true]]);
+    const input = await inputOf(views);
+    const [found] = (await jsCssFindings([{ ...input!, routeType: "home" }]))[0].findings;
+    expect(found.details?.prefetch).toBeUndefined();
+    expect(found.savedBytes).toBeGreaterThan(0);
+  });
+
+  it("leaves markupNamed undefined when no view has served scripts (old scan, light read)", async () => {
+    const views = [view([ROUTE], markupOf(ctx(undefined, [ROUTE]) as never))];
+    expect(await flags(views)).toEqual([[ROUTE, undefined]]);
+  });
+
+  it("compares by the normalised URL: fragment dropped, query kept", async () => {
+    const withQuery = `${SITE}/_next/static/chunks/cart-route.js?dpl=abc`;
+    expect(await flags([view([withQuery], [`${SITE}/_next/static/chunks/cart-route.js?dpl=abc#x`])])).toEqual([[withQuery, true]]);
+    expect(await flags([view([withQuery], [`${SITE}/_next/static/chunks/cart-route.js?dpl=other`])])).toEqual([[withQuery, false]]);
   });
 });
 

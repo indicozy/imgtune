@@ -12,6 +12,7 @@ import { coverageByFile } from "./coverage.js";
 import { DEV_SERVER_URL, inlineStyleKey, type ChunkInput, type PageJsCss } from "./findings.js";
 import { moduleIdsOf } from "./chunk-modules.js";
 import { minifyCacheKey, minifyVerdict } from "./minify.js";
+import { normalizedUrlKey } from "../loading.js";
 import type { PageContextData } from "../resources/capture.js";
 import { vendorOf } from "./vendors.js";
 
@@ -19,18 +20,18 @@ import { vendorOf } from "./vendors.js";
 export interface ViewEvidence {
   coverage?: CoverageRead;
   resources?: ResourceRecord[];
-  /** The script and preload URLs the markup names on this view (see markupOf); undefined without the page's requested data. */
+  /** The script URLs the served HTML names on this view (see markupOf); undefined without the served document's scripts. */
   markup?: string[];
 }
 
 /**
- * The URLs the markup of a view names: its script[src] elements and its preload and modulepreload links. A file in this list is
- * loaded up front by the page, never prefetched. Undefined when the view has no requested data (an old scan, a light read).
+ * The script URLs the served HTML names (script[src], and the preload and modulepreload links that load scripts; see servedScriptsOf).
+ * A file in this list is loaded up front by the page, never prefetched. It is read from the served document, not the live DOM: a
+ * framework's loader inserts its chunks as script elements, and those would look named. Undefined when the view has no served
+ * scripts (an old scan, a light read, a document not captured).
  */
 export function markupOf(context: PageContextData | undefined): string[] | undefined {
-  if (context?.requested === undefined) return undefined;
-  const preloads = (context.preloads ?? []).filter((link) => link.rel === "preload" || link.rel === "modulepreload").map((link) => link.href);
-  return [...context.requested.scripts, ...preloads];
+  return context?.servedScripts;
 }
 
 /** Runs `compute` inside the run's budget (heavyValue in resources/cache.ts): undefined when the budget is spent. */
@@ -53,9 +54,10 @@ export async function pageJsCssInput(
   if (!views.some((v) => v.coverage !== undefined)) return undefined;
   const js = coverageByFile(views.map((v) => v.coverage?.js ?? []));
   const css = coverageByFile(views.map((v) => v.coverage?.css ?? []));
-  // Whether the markup names a file on any view; a page with no requested data on any view has no answer (undefined).
+  // Whether the markup names a file on any view; a page with no served scripts on any view has no answer (undefined).
+  // Both sides are compared by normalizedUrlKey: absolute, path decoded, fragment dropped, query kept (a `?dpl=` build id is part of the file's URL).
   const markupKnown = views.some((v) => v.markup !== undefined);
-  const named = new Set(views.flatMap((v) => v.markup ?? []));
+  const named = new Set(views.flatMap((v) => (v.markup ?? []).map((url) => normalizedUrlKey(url, pageUrl)).filter((k): k is string => k !== undefined)));
   // The largest share of a file's bytes that ran on one view. A file absent from a view ran nothing there.
   const viewShare = new Map<string, number>();
   for (const v of views) {
@@ -136,7 +138,7 @@ export async function pageJsCssInput(
         ...(minify !== undefined && minify !== null ? { minify } : {}),
         modules,
         hasMap,
-        ...(kind === "js" && markupKnown ? { markupNamed: named.has(file.url) } : {}),
+        ...(kind === "js" && markupKnown ? { markupNamed: named.has(normalizedUrlKey(file.url, pageUrl) ?? file.url) } : {}),
         ...(kind === "js" && viewShare.has(file.url) ? { maxViewUsedShare: viewShare.get(file.url) } : {}),
         ...(moduleIds.length > 0 ? { moduleIds } : {}),
       });
