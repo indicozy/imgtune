@@ -2366,6 +2366,8 @@ async function settledView(
 
 /** How long the navigation count must stay the same before a page counts as settled (quietReadAfterNavigations). */
 const NAVIGATIONS_QUIET_MS = 1500;
+/** The most the quiet wait may take: a page that never settles costs this much more than its last tries (30 s otherwise). */
+const NAVIGATIONS_QUIET_CAP_MS = 5000;
 
 /**
  * Resolves once `navigations()` has not changed for `quietMs`, polling every `pollMs`. Gives up at `capMs` in total (it then
@@ -2396,7 +2398,7 @@ async function quietReadAfterNavigations(
   light: boolean,
   withVideos: boolean,
 ): Promise<PageView | undefined> {
-  await waitForNavigationsQuiet(navigations, NAVIGATIONS_QUIET_MS, loadCapMs);
+  await waitForNavigationsQuiet(navigations, NAVIGATIONS_QUIET_MS, Math.min(loadCapMs, NAVIGATIONS_QUIET_CAP_MS));
   await waitForLoadWithin(page, loadCapMs).catch(() => false);
   try {
     return await readView(page, light, withVideos, true);
