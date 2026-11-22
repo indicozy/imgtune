@@ -323,7 +323,7 @@ Vimeo) are not reported. Static GIFs get the normal image hints.
 - **Bytes.** Per view counts what the first view fetches: an autoplay video its full file, `preload="auto"` the bytes the
   scan saw (browser-dependent), `preload="metadata"` or `"none"` 0. Per play is the full file, shown for every video.
 - **Encodes** run on the heaviest animated assets first, up to `--media-budget` per run (default 20) and `--media-time`
-  seconds (default 600). Each asset is encoded once per run and cached by URL and content hash. Estimates come from 2 s
+  seconds (default 600). Each asset is encoded once per run and cached by URL and content hash. Each asset's search is capped at 180 seconds. A search that a time limit cuts short gives no quality result: the asset keeps its cheap hints. Estimates come from 2 s
   samples (one for a video of up to 6 s, three for a longer one); the full-file bytes are extrapolated and labelled.
 - **Quality** is checked with VMAF (`--video-bar`, default 93) and a still-frame SSIMULACRA2 guard (`--video-still-bar`,
   default 65, lowered for a source whose own best encode scores low, never below 20).
@@ -331,7 +331,7 @@ Vimeo) are not reported. Static GIFs get the normal image hints.
   three widths and leaves the choice to the agent.
 - **ffmpeg** is taken from `PATH` and not bundled. Without it, the bytes and widths are still reported, with one note.
   `--survey` and `--no-quality` make no encodes.
-- **Cache.** Cache version 3 (ImgTune 0.2.0). Entries from 0.1 are not reused.
+- **Cache.** Cache version 4 (ImgTune 0.4.0). Entries from 0.3 and earlier are not reused.
 
 See the README section "GIFs and video" for the reasoning behind these rules.
 

@@ -94,6 +94,7 @@ One entry per viewport name. Each has:
 | `estSaved` | est. bytes saved on this image |
 | `estAggressiveSaved` | only with `--aggressive` |
 | `sharpnessGrowth` | sharpness growth in bytes for this image |
+| `sharpnessGrowthApprox` | `true` when the sharpness growth was not measured (an estimate, marked `est.` in the hints and the summary) |
 | `group` | the key of the group the image belongs to |
 | `quality` | `current`, `qualityAssumed`, `target`, `format` and `sampled`, when a quality estimate was made; `sweep: "skipped-small"` when the served file was under 2 KB and was not swept (it gets its group's ratio, if any) |
 | `qualityNA` | true when the quality could not be scored |
@@ -261,6 +262,7 @@ Each node in `nodes`:
 | `format` | the best format for the image. `avif` for a JPEG or PNG that has a saving |
 | `bytes.saved` | the bytes the fix saves per page view, averaged over the viewports |
 | `bytes.addedForSharpness` | the bytes the fix adds on undersized images, per page view |
+| `bytes.notShown` | the bytes loaded but not shown, apart from `bytes.saved`. `bytes.saved` stays 0 for them, because a lazy or removal fix is not measured |
 | `bytes.resize` | the part of `saved` that is a smaller file at the same format (an estimate), for a plain image with no `srcset`. `sizes` is then 0 and `quality` 0. Absent for any other image |
 | `srcset` | a plain image with no `srcset` (`<img>` with no `srcset` attribute, from a same-origin file or an unknown CDN host, on a page without Next.js detected): `widths` (the device-pixel widths of the variants to serve, 1 to 3, each rounded up to 10 px and never above the file's width), `largest` (the largest device px any viewport needs) and `sizes` (the measured `sizes` value, when one passed the check) |
 | `cdnQuality` | present on a CDN's auto quality (`q_auto`): `handled` (`true` when the CDN's quality is left alone, because its estimated saving is below a tenth of the group's served bytes; that saving is then not counted), and `saved`, the group's estimated quality saving per view |

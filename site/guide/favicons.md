@@ -13,8 +13,10 @@ icons a page declares, and flags the ones that are much bigger than the browser 
 ## The numbers
 
 - **The saving** comes from a real re-encode to the size the browser uses: 32 px for a favicon, 180 px for an
-  apple-touch-icon, as a PNG (sharp).
-- An ICO file is read through its largest PNG frame. An ICO with no PNG frame is not decoded, so its finding has no saving.
+  apple-touch-icon, as a PNG (sharp). The fix names the command that writes the file: `sharp-cli` for a PNG, JPEG or WebP,
+  `magick` for an ICO, and `svgo` for a vector SVG. The estimate runs the same settings, so the printed size is that file's size.
+- An ICO file is read through its largest frame: a PNG frame, or an 8, 24 or 32-bit BMP frame. A frame that cannot be decoded here
+  (a compressed or 4-bit BMP) is reported as not measured.
 
 ## The fix
 

@@ -58,7 +58,7 @@ where that was not done. The counts are per page, from the last run.
 | Astro, `astro dev` (an Astro starter, Astro 7.3.1) | no: this Astro version emits no `data-astro-source-file`. The attribute was not found in its compiler or its dev server output | yes: the component modules: 6 and 5 | no: the images are transformed on the fly, so their bytes match no repository file | sample paths valid, component pick through the chunk files |
 | SvelteKit, `vite dev` (a component-library site) | yes: Svelte's `__svelte_meta`, up through the parents: 76 and 34 | yes: 138 and 157 | none on these pages | sample paths valid, layout footer pick |
 | Vue + Nuxt, `nuxt dev` (a Nuxt marketing site) | yes: each component's `__file`, up through the parents: 21 and 15 | yes: 57 and 45 (Nuxt serves its app folder under `/_nuxt/`) | yes: 16 and none | sample paths valid, layout footer pick |
-| Vue + Vite without Nuxt (VitePress, vuetify-docs) | not verified | not verified | not verified | not verified |
+| Vue + Vite without Nuxt (VitePress, a Vue docs site) | not verified | not verified | not verified | not verified |
 | Other stacks | no | only with source maps | yes | import graph and route map only |
 
 On a Vite-based dev server, a module that has a source map is named by the map's sources, and a module with no map is named by

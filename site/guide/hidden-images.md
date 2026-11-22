@@ -41,9 +41,14 @@ itself. They do count in `image bytes per view`, which is the page's total of do
 
   The media condition is printed with a breakpoint between the widths of the viewports. Or delete the hidden copy if the design
   does not need it.
-- **Carousel slide or tab panel** (clipped, or inside a `role="tabpanel"` or a `hidden` subtree). Add `loading="lazy"`, or
-  render the slide or the tab when it opens.
+- **Carousel slide or tab panel** (clipped, or inside a `role="tabpanel"` or a `hidden` subtree). Render the slide or the tab
+  when it opens. `loading="lazy"` does not defer a slide clipped sideways inside its box, so the scan calls that "render on demand".
+  Use `loading="lazy"` only for an element below the lazy band, or past the edge of a scroll container.
 - **Hover swap** (a sibling image that a `:hover` rule shows): load it on demand. `loading="lazy"` does this for a display change.
+- **Colour-scheme copy** (shown only in the other colour scheme). The scan reads the page again in the dark colour scheme, so the copy
+  is kept as a record, not a removal. If the theme follows the system setting, serve both through
+  `<picture media="(prefers-color-scheme: dark)">` so only one file loads. A copy switched by a class (`dark:` or `light:`
+  variants) is informational and not in the totals. Do not remove it.
 - **Never shown on load** at any viewport. Remove it, or load it on demand when the menu, modal or hover opens.
 
 ## Hidden video
@@ -89,5 +94,6 @@ A video with a hidden copy gets no encode and no width at the viewports that hid
 - A copy is hidden only when it reads hidden on every read: the first read, a read one second later with no scroll, and reads
   after a scroll to it (one pass per viewport). A copy that reads shown at any of them is shown: a carousel slide that
   auto-advances, a crossfade, or a fade-in or card a scroll brings in. Past 60 candidates per viewport the rest keep their
-  first-read reason, flagged `unstable: "unknown"`: check those in the browser before removing anything.
+  first-read reason, flagged `unstable: "unknown"`: check those in the browser before removing anything. A hidden element shown again in the second light read is also
+  unstable ("not verified"), and it is not read as a colour-scheme copy.
 - Hover swaps are found from the stylesheets the page loads (same-origin). A hover that a script drives is not seen.

@@ -20,6 +20,8 @@ cover that.
   browser does not need them.
 - **Unminified files.** A JavaScript or CSS file of at least 5 KB that a minifier would shrink by at least 20%. The saving is
   an estimate (see below).
+- **Framework runtime.** A file whose unused bytes are all framework code (React, Next.js, Astro, Svelte, Vue, Nuxt or a bundler
+  runtime) is labelled "framework runtime: not counted". It saves nothing and is left out of the totals.
 - **Third-party scripts by vendor.** The bytes per view of each vendor, the pages it loads on, and its used share. Named vendors
   include Google Tag Manager, Google Analytics, Meta Pixel, Hotjar, Intercom, HubSpot, Segment, X widgets, YouTube, Vimeo,
   Google Maps, Stripe, reCAPTCHA, Cloudflare Insights, TikTok and LinkedIn. The fix is to load the vendor on interaction, or
@@ -36,7 +38,7 @@ cover that.
   "loaded on page load and not run during the scan; check whether it is needed before interaction". A boundary byte of a
   neighbouring line does not count as code that runs: a module with at most 1% of its bytes used still counts as did not run during load.
 - **The unminified saving is an estimate.** imgtune removes comments and collapses whitespace to measure a minified size. A real
-  minifier also renames and drops code, so the real saving is larger. The finding is labelled "(est.)".
+  minifier also renames and drops code, so the real saving is larger. The finding is labelled "(est.)". A JavaScript line says it is calibrated. A CSS line gives the strip share, because CSS is not calibrated.
 - **Source maps.** Without a source map, a finding is per file ("no source map: attribution per file only"). Module names need
   the map. A third-party script gets no source map: its findings are per vendor.
 
