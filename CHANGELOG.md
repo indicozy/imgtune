@@ -2,18 +2,15 @@
 
 ## 0.4.1 (unreleased)
 
+- `run` captures resources (JavaScript, CSS, fonts, favicons) in the survey on a sample of each route type. It does not capture them on every page. `--resource-sample <N>` sets the sample size (default 3, 0 for none). The deep pages keep their resources. A survey page without resources says so. The summary's survey line gives the number of pages that had them.
+- `run` measures the outlier pages a second time. If a page's image bytes differ by more than 20% between the two loads, the page is marked `variesBetweenLoads` in its survey JSON and in `run.json`. Marked pages are left out of the site mean and the route-type ranking. `--no-recheck` turns the second measurement off.
 - Route code that the framework prefetches is labelled "prefetched route code". It is not counted as a saving. The text and Markdown output list these files in their own group, with the total.
-- A chunk without a source map gets its module names from a local Next.js build (`.next`). This happens in `audit` and `check` runs with a project root.
+- A chunk without a source map gets its module names from a local Next.js build (`.next`). This needs the project folder: `scan --root <dir>`, `run --dev` or `run --root`, and `audit` or `check` with a project root. A chunk is named only when the build has that chunk file.
 - A chunk the markup loads up front can hold code from two or more folders. When the pages barely use it, imgtune flags it as "bundles A with B".
-
 - The run summary still lists call sites with LCP images first. An LCP row is marked, and the list title says so when a shown row is an LCP image. Rows that save 0.0 KB are left out when another row saves. If no row saves, one line says "call sites: no saving found".
-
 - Without `--dev`, no call site is located, so rows no longer repeat "not located: no source found". One line under the block says to re-run with `--dev` to find the file and line of each call site.
-
 - The vector line prints only when an image was traced to a smaller SVG.
-
 - The videos block leaves out a page whose video KB per view, KB per play and saveable are all 0.
-
 - `hints --format json` call sites carry `lcp: true` when the call site holds the LCP image. The key is absent otherwise.
 
 ## 0.4.0 (2026-11-16)

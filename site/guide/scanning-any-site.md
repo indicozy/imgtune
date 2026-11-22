@@ -63,6 +63,8 @@ the worst route types, the deep pages, the top call sites by saving per view, th
 directory's `run.json` lists every file and every command, so a single step can be run again by hand.
 `imgtune summary <run dir>` prints the same summary again.
 
+A survey can give a misleading number in two ways, and `run` handles both. First, a survey captures resources (JavaScript, CSS, fonts) on only a few pages of each route type (`--resource-sample`, default 3). So a route-level JavaScript finding states how many pages it rests on. Second, some pages change between loads. A banner may show on some loads and not on others. `run` measures such pages a second time. If the two loads differ by more than 20%, the summary marks the page. The marked page keeps its first numbers and is left out of the site mean. `--no-recheck` turns the second measurement off. To get these checks, use `run`. A single `scan --survey` does neither.
+
 A page that cannot be measured as the app is (its document answered an HTTP error, a linked stylesheet did not load, or a
 full scan finds no images where the survey found some) is `broken`. A broken page has no numbers and counts in no total; its
 reason and the likely fix are printed. When more than half of the survey is broken, `run` stops before the deep phase.

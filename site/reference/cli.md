@@ -183,18 +183,27 @@ npx imgtune run --urls-from <file|sitemap-url> [--sample-per-pattern <N>] [optio
 
 One command for the agent flow. It runs, in order:
 
-1. **survey**: every URL (`scan --survey`: two viewports, exact savings only, no estimate).
-2. **heaviest pages**: one per route type, ranked by image KB per view (exact KB only as the tie-break), route types
+1. **survey**: every URL (`scan --survey`: two viewports, exact savings only, no estimate). Resources (JavaScript, CSS, fonts, favicons, compression) are captured on a sample. The sample is up to `--resource-sample <N>` pages per route type (default 3), spread across the type: first, middle and last. The other survey pages are surveyed without resources. Their record says so (`options.resources: false`). `--resource-sample 0` captures no resources in the survey. The deep pages always have them. The summary's survey line gives the count, for example `resources on 45 of 299 pages (3 per route type)`.
+2. **recheck**: the outlier pages are measured again, with the same survey options and no cache. A page is an outlier if either of these is true:
+   - its image bytes per view are more than twice the median of its route type (the type needs at least three measured pages), or
+   - one image is at least half of the page's image bytes and at least 500 KB.
+
+   At most 20 pages are re-checked, largest first. If the two loads' image bytes differ by more than 20% of the larger value, the page is marked `variesBetweenLoads`, in its survey JSON and in `run.json`. The mark gives both loads' bytes and up to five images that load in one load only. The page keeps the first load's numbers. The summary leaves marked pages out of the site mean and the route-type ranking, and names them. If no page is an outlier, this step is skipped. `--no-recheck` turns it off.
+3. **heaviest pages**: one per route type, ranked by image KB per view (exact KB only as the tie-break), route types
    ordered by their total KB per view. `--deep <N>` (default 20) types are chosen; the summary names the types left out.
    Broken pages are not ranked.
-3. **deep**: a full scan of those pages (six viewports, exact and est.). `--gpu`, `--gpu-device`, `--gpu-encode`,
+4. **deep**: a full scan of those pages (six viewports, exact and est.). `--gpu`, `--gpu-device`, `--gpu-encode`,
    `--page-concurrency`, `--idle-timeout`, `--no-cache`, `--no-resources`, `--resource-time`, `--checks`, `--svg-budget`, `--root`, `--storage-state`, `--ignore-robots`, `--block-third-party`
    and `--allow-host` pass through.
-4. **locate** (with `--dev <origin>`): each deep page at the same path on the dev server (`scan --locate-only`).
-5. **hints**: the fix hints of the deep pages (or of their located copies), grouped by call site, as `hints.json`.
+5. **locate** (with `--dev <origin>`): each deep page at the same path on the dev server (`scan --locate-only`).
+6. **hints**: the fix hints of the deep pages (or of their located copies), grouped by call site, as `hints.json`.
+
 
 Options: `--out <dir>` (default `.imgtune/run/<timestamp>`), `--qualities <list>` (passed to hints), `--deep <N>`,
-`--dev <origin>`, `--route-map <file>`. Run `imgtune run --help` for all of them.
+`--dev <origin>`, `--route-map <file>`, `--resource-sample <N>` (0 to 1000, default 3; `--no-resources` turns every resource
+capture off), `--no-recheck`. Run `imgtune run --help` for all of them.
+
+Route-level JavaScript findings from the survey rest on the sampled pages only. Each finding says so in its title: `(based on 3 of 40 pages of this type)` for a route type, or `(based on 3 sampled of 299 pages)` for the whole site.
 
 `check` and `run` share the survey, the route types and the deep selection. `run` is kept because it does what `check` does
 not: it locates the deep pages on a dev server (`--dev`), groups the fix hints by call site, and writes `hints.json`.
