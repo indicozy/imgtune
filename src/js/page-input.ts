@@ -51,7 +51,7 @@ export function loadTimingOf(context: PageContextData | undefined): Pick<ViewEvi
 }
 
 /** The keys (normalizedUrlKey) of the scripts requested before the load event on at least one view. */
-function requestedEarlyOf(views: ViewEvidence[], pageUrl: string): Set<string> {
+export function requestedEarlyOf(views: ViewEvidence[], pageUrl: string): Set<string> {
   const out = new Set<string>();
   for (const v of views) {
     if (v.timing === undefined || v.loadEventMs === undefined) continue;
