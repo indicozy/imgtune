@@ -401,7 +401,7 @@ export function buildCheckReport(input: CheckReportInput): string {
   out("## Route types (survey)", "");
   if (survey.length === 0) out("No survey page measured.", "");
   else {
-    const deepPicks = new Map(input.selection.picks.map((p) => [p.type, p.url]));
+    const deepPicks = new Map(input.selection.picks.map((p) => [p.type, p]));
     const leftOut = new Map(input.selection.leftOut.map((t: LeftOutType) => [t.type, t.reason]));
     const rows = new Map<string, { pages: PageResult[] }>();
     for (const result of survey) {
@@ -421,7 +421,7 @@ export function buildCheckReport(input: CheckReportInput): string {
     for (const [type, row] of ordered) {
       const numbered = row.pages.filter((p) => p.page !== undefined);
       const heaviest = [...numbered].sort((a, b) => (b.page?.meanImageBytes ?? 0) - (a.page?.meanImageBytes ?? 0) || a.url.localeCompare(b.url))[0];
-      const deepCell = deepPicks.has(type) ? "yes" : leftOut.get(type) === "no-images" ? "no images" : leftOut.has(type) ? "left out (--deep)" : "-";
+      const deepCell = deepPicks.has(type) ? (deepPicks.get(type)?.reason === "js" ? "yes, picked for the JS check (no images)" : "yes") : leftOut.get(type) === "no-images" ? "no images" : leftOut.has(type) ? "left out (--deep)" : "-";
       out(
         `| ${mdCode(type)} | ${files ? `${(files.get(type) ?? []).map((f) => mdCode(f)).join(", ") || "-"} | ` : ""}${row.pages.length} | ${numbered.length > 0 ? kb(mean(numbered.map((p) => (p.page?.meanImageBytes ?? 0) / 1024))) : "-"} | ${numbered.length > 0 ? pct(mean(numbered.map((p) => p.page?.exactPct ?? 0))) : "-"} | ${heaviest?.page ? `${mdCode(pathOf(heaviest.url))} ${kb(heaviest.page.meanImageBytes / 1024)}` : "-"} | ${deepCell} |`,
       );

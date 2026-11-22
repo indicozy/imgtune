@@ -2,9 +2,15 @@
 import { describe, expect, it } from "vitest";
 import { groupRoutes } from "../src/routes.js";
 import { deepRetries, selectDeepPages } from "../src/deep.js";
+import { deepSelectionNote } from "../src/run.js";
 import { okPage, otherPage } from "./page-fixtures.js";
 
 const SHOP = "https://shop.example";
+
+/** A measured page with no images (0 KB per view). */
+function noImagePage(url: string) {
+  return okPage(url, 0, 0, { counts: { images: 0, qualityNA: 0, skipped: 0, blockedRequests: 0, byLoader: {} } });
+}
 
 describe("selectDeepPages", () => {
   it("takes the heaviest page of each route type, by image KB per view, with exact KB only as the tie-break", () => {
@@ -50,14 +56,62 @@ describe("selectDeepPages", () => {
 
   it("leaves a type with no images out as no-images, and never picks a page that was not measured", () => {
     const results = [
-      okPage(`${SHOP}/cart`, 0, 0, { counts: { images: 0, qualityNA: 0, skipped: 0, blockedRequests: 0, byLoader: {} } }),
+      noImagePage(`${SHOP}/cart`),
       okPage(`${SHOP}/faqs`, 20, 5),
       otherPage(`${SHOP}/about`, "blocked"),
     ];
     const routes = groupRoutes(results.map((r) => r.url));
     const selection = selectDeepPages(results, routes, 5);
+    expect(selection.picks.map((p) => [p.type, p.reason])).toEqual([
+      ["/faqs", undefined],
+      ["/cart", "js"],
+    ]);
+    expect(selection.leftOut).toEqual([]);
+  });
+
+  it("with one image type and two no-image types, picks the no-image type with more pages for the JS check", () => {
+    const results = [
+      okPage(`${SHOP}/faqs`, 20, 5),
+      noImagePage(`${SHOP}/cart`),
+      noImagePage(`${SHOP}/b/y-1`),
+      noImagePage(`${SHOP}/b/y-7`),
+    ];
+    const selection = selectDeepPages(results, groupRoutes(results.map((r) => r.url)), 10);
+    expect(selection.picks.map((p) => [p.type, p.url, p.kbPerView, p.typePages, p.reason])).toEqual([
+      ["/faqs", `${SHOP}/faqs`, 20, 1, undefined],
+      ["/b/*", `${SHOP}/b/y-1`, 0, 2, "js"],
+    ]);
+    expect(selection.leftOut).toEqual([{ type: "/cart", pages: 1, typeKbPerView: 0, reason: "no-images" }]);
+  });
+
+  it("with no image type, picks the two no-image types with the most pages for the JS check", () => {
+    const results = [noImagePage(`${SHOP}/cart`), noImagePage(`${SHOP}/b/y-1`), noImagePage(`${SHOP}/b/y-7`)];
+    const selection = selectDeepPages(results, groupRoutes(results.map((r) => r.url)), 10);
+    expect(selection.picks.map((p) => [p.type, p.reason])).toEqual([
+      ["/b/*", "js"],
+      ["/cart", "js"],
+    ]);
+    expect(selection.leftOut).toEqual([]);
+  });
+
+  it("with two image types, adds no JS pick", () => {
+    const results = [okPage(`${SHOP}/cart`, 40, 5), okPage(`${SHOP}/faqs`, 30, 5), noImagePage(`${SHOP}/about`)];
+    const selection = selectDeepPages(results, groupRoutes(results.map((r) => r.url)), 10);
+    expect(selection.picks.map((p) => p.reason)).toEqual([undefined, undefined]);
+    expect(selection.leftOut).toEqual([{ type: "/about", pages: 1, typeKbPerView: 0, reason: "no-images" }]);
+  });
+
+  it("with a count of one, adds no JS pick", () => {
+    const results = [okPage(`${SHOP}/faqs`, 20, 5), noImagePage(`${SHOP}/cart`)];
+    const selection = selectDeepPages(results, groupRoutes(results.map((r) => r.url)), 1);
     expect(selection.picks.map((p) => p.type)).toEqual(["/faqs"]);
     expect(selection.leftOut).toEqual([{ type: "/cart", pages: 1, typeKbPerView: 0, reason: "no-images" }]);
+  });
+
+  it("with one route type in total, adds no JS pick", () => {
+    const results = [noImagePage(`${SHOP}/cart`)];
+    const selection = selectDeepPages(results, groupRoutes(results.map((r) => r.url)), 10);
+    expect(selection).toEqual({ picks: [], leftOut: [{ type: "/cart", pages: 1, typeKbPerView: 0, reason: "no-images" }] });
   });
 
   it("uses the route map's types when a grouping is given one", () => {
@@ -69,6 +123,16 @@ describe("selectDeepPages", () => {
   it("returns nothing for a count of zero, and for no measured pages", () => {
     expect(selectDeepPages([okPage(`${SHOP}/cart`, 1, 1)], groupRoutes([`${SHOP}/cart`]), 0).picks).toEqual([]);
     expect(selectDeepPages([], groupRoutes([]), 20)).toEqual({ picks: [], leftOut: [] });
+  });
+});
+
+describe("deepSelectionNote", () => {
+  it("says which pick was made for the JS check, because its route type has no images", () => {
+    const results = [okPage(`${SHOP}/faqs`, 20, 5), noImagePage(`${SHOP}/cart`)];
+    const { picks, leftOut } = selectDeepPages(results, groupRoutes(results.map((r) => r.url)), 10);
+    expect(deepSelectionNote(picks, leftOut)).toBe(
+      "deep: 2 route type(s), one page each (heaviest first); 1 picked for the JS check (no images): /cart",
+    );
   });
 });
 

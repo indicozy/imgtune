@@ -58,6 +58,8 @@ type (up to `--deep`, default 20), optionally locates them on a dev server, and 
 npx imgtune run --urls-from sitemap.xml --sample-per-pattern 5 --deep 5 --dev http://localhost:3000
 ```
 
+If the images give only one deep page, the route type with the most pages and no images is scanned too, so the JS check has two pages to compare.
+
 It writes a run directory (`.imgtune/run/<timestamp>`, or `--out`) and prints a summary of at most 40 lines: the site totals,
 the worst route types, the deep pages, the top call sites by saving per view, the warnings and the next commands. The
 directory's `run.json` lists every file and every command, so a single step can be run again by hand.

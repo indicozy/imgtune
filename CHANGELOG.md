@@ -12,6 +12,7 @@
 - The vector line prints only when an image was traced to a smaller SVG.
 - The videos block leaves out a page whose video KB per view, KB per play and saveable are all 0.
 - `hints --format json` call sites carry `lcp: true` when the call site holds the LCP image. The key is absent otherwise.
+- When the images give fewer than two deep pages, `run` and `check` also deep-scan the route type with the most pages and no images, so the JS check has two pages. The deep-pick line says it was picked for the JS check.
 
 ## 0.4.0 (2026-11-16)
 
