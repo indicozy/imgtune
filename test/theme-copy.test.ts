@@ -1,6 +1,6 @@
 // Colour-scheme copies (0.4 rc9 regression): a theme copy is loaded and kept as a record, its hint never says "remove", and only a
 // system-setting copy counts in the hidden totals. A timing state (shown on a second light read) is not a copy. A srcset candidate that
-// cannot be read gets a resize estimate, not a silent zero (mercury, afd20ffe0609 shape).
+// cannot be read gets a resize estimate, not a silent zero (unreadable srcset candidate shape).
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -98,7 +98,7 @@ describe("colour-scheme copy hints and totals", () => {
   });
 });
 
-describe("srcset candidate that cannot be read (mercury shape)", () => {
+describe("srcset candidate that cannot be read (unreadable srcset candidate shape)", () => {
   let base = "";
   let server: Server | undefined;
   let served: Buffer | undefined;
@@ -215,7 +215,7 @@ describe("vector background layers merge per file (Fable review 10b)", () => {
   }, 120_000);
 });
 
-describe("a vector (SVG) background layer keeps its file (princesspolly R2)", () => {
+describe("a vector (SVG) background layer keeps its file", () => {
   let base = "";
   let server: Server | undefined;
 

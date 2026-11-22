@@ -9,63 +9,60 @@
 
 - The colour-scheme check needs a second light read: a hidden element shown in the dark read and hidden again in the light read is a copy. An
   element shown in the second light read too was a timing state (a crossfade or carousel slide that moved between reads): it is flagged
-  unstable ("not verified") rather than read as a colour-scheme copy (aspect.inc, the hero poster copies, 0.4 rc9 regression).
+  unstable ("not verified") rather than read as a colour-scheme copy (a hero crossfade, its poster copies).
 
 - A srcset image whose candidate file cannot be read (not fetched, or a replay miss) keeps a local resize estimate to the candidate's width, marked
-  approx and booked as a resize, not a quality claim. Before, its saving was a silent zero with no note (mercury, <picture> sources: afd20ffe0609
-  and 15 others). The record notes why.
+  approx and booked as a resize, not a quality claim. Before, its saving was a silent zero with no note (seen in 16 cases, for example <picture> sources). The record notes why.
 
 - A vector (SVG) background layer keeps its file: the record names the file's src and its bytes, skipped as a vector. It had an empty src and no
-  bytes (princesspolly). The record id now follows the URL, so the layer's id changes with it.
+  bytes. The record id now follows the URL, so the layer's id changes with it.
 
-- A clipped element that loading="lazy" does not defer is "render on demand", not "lazy" (mantine-docs-rc8 1 and 2, primevue-rc8 1,
-  astro-docs-rc8 4). A slide or marquee logo in a transform track inside an overflow:hidden box (not a scroll container) saved 0 bytes with
+- A clipped element that loading="lazy" does not defer is "render on demand", not "lazy". A slide or marquee logo in a transform track inside an overflow:hidden box (not a scroll container) saved 0 bytes with
   loading="lazy". The scan now records the box that clips the element; an element already loading="lazy" that still loaded is render on demand
   too. Lazy stays for what lazy defers: below the vertical band, or past the horizontal band of a scroll container. The text names a carousel
   only when the clipping box is one. A video gets its own render-on-demand line. Scan JSON from before this change keeps its actions.
 
-- The page's loaded-but-not-shown total is the sum of its items' bytes (mantine-docs-rc5 1). A file is downloaded once per viewport, so the
+- The page's loaded-but-not-shown total is the sum of its items' bytes. A file is downloaded once per viewport, so the
   bytes are attributed per viewport to the first item that hides the file there; a repeated item says "the same file as <id>".
 
 - A CSS finding of an inline <style> block carries its own key (<page>#inline-style-<n>) and the title says "inline <style> n", not the
-  page's last path segment (primevue-rc8 2). An external stylesheet keeps its URL.
+  page's last path segment. An external stylesheet keeps its URL.
 
 - The Astro densities advice names the width attribute as the base when it differs from the rendered CSS size: densities are relative to
-  width (astro-docs-rc8 1). Set width to the rendered size, then densities={[1, 2, 3]}.
+  width. Set width to the rendered size, then densities={[1, 2, 3]}.
 
-- A URL that already carries the proposed width and format is applied: no resize is listed or counted (radix-website-rc8 1).
+- A URL that already carries the proposed width and format is applied: no resize is listed or counted.
 
-- The SVG compression row names the optimised file it counts, and its expected line is computed from that size (radix-website-rc8 2). The
+- The SVG compression row names the optimised file it counts, and its expected line is computed from that size. The
   two SVG rows still add up: 34,673 (the svg line) + 14,961 (the optimised file's brotli) = 54,407 - 4,773.
 
-- The resize line names dpr only when the URL has a dpr parameter (mantine-docs-rc8 3).
+- The resize line names dpr only when the URL has a dpr parameter.
 
-- A font with no file name in its URL (a third-party kit) is named by its @font-face family, not "font font" (tldraw-rc8 1).
+- A font with no file name in its URL (a third-party kit) is named by its @font-face family, not "font font".
 
-- The summary.md resource line carries its saving with the basis and the estimate label: "saves 3 KB/view (est.)" (react-router-rc8 1).
+- The summary.md resource line carries its saving with the basis and the estimate label: "saves 3 KB/view (est.)".
 
 - Every favicon fix names the command that writes its file, from the source as the page serves it: a PNG, JPEG or WebP is a pinned
   `npx sharp-cli@6.1.0` resize; an ICO is exported by magick at its own size (PNG32) and resized by sharp-cli; an SVG that wraps a bitmap
   is extracted by a node one-liner and resized; a vector SVG names svgo (with its measured size) and a 32 px PNG. The estimate runs the same
-  settings in process (PNG compression 9, cover), so the printed size is the file the command writes (val5 vuetify-docs 1, val5 astro-bloomfolio 2,
-  val6 astrowind 2).
+  settings in process (PNG compression 9, cover), so the printed size is the file the command writes.
 
 - A below-need hint says how to get more pixels without a larger rendered size: Astro `<Image>`/`<Picture>` adds `densities` and keeps
   `width`; next/image pass a larger `sizes` or let the loader pick from `deviceSizes`, keeping `width` and `height`; a plain `<img>` adds 2x and
-  3x srcset files and keeps the `width` attribute. Before, "raise the requested width" changed the rendered size on Astro (astrowind-rc7 2).
+  3x srcset files and keeps the `width` attribute. Before, "raise the requested width" changed the rendered size on Astro.
 
 - A sizes proposal is printed for a listing card that also has a resize width. Before, the width suppressed the "sizes X -> Y" line, so the
-  readable hints dropped a change that hints.json carried (bakerydemo-rc6 2).
+  readable hints dropped a change that hints.json carried.
 
 - Growth of a below-need image is the bytes of a wider real file the page offers, and nothing else. The growth candidate is the smallest
   candidate covering the wanted width, or the largest when none does; its measured bytes are counted when it is wider than the file
   served. Below need with no wider real file, a larger variant is an estimate, counted (labelled est.) only when the hint proposes a concrete
   larger file: the source is larger than the file served, or the source is unknown and the URL takes a width on request. When the source
-  is the limit, or the URL cannot be resized, the estimate is shown in the hint ("would add about X, est., not counted") and not summed. Before, that estimate was counted: bakerydemo's 15 rows predicted 527 KB against
-  43 KB measured, and the page sharpness read 347 and 233 KiB where the real figures were 12 and 30 KiB (bakerydemo-rc6 1).
+  is the limit, or the URL cannot be resized, the estimate is shown in the hint ("would add about X, est., not counted") and not summed. Before, that estimate was counted: one site's 15 rows predicted 527 KB against
+  43 KB measured, and the page sharpness read 347 and 233 KiB where the real figures were 12 and 30 KiB.
 - A diff check of an app in a monorepo sub-folder (docs/, apps/web) picks its pages. The dev-server index names the app's
   files relative to the app, while git names changed files relative to the repository, so every changed file was "unmapped (no
-  page)" and 0 pages were picked (shadcn-svelte PR 2958: 0 pages, now 9). The index records its app folder (`root`), an index
+  page)" and 0 pages were picked (one real PR: 0 pages, now 9). The index records its app folder (`root`), an index
   written before that is mapped by the folder its names fit, and the changed files, routes, import graph and public/ assets are
   compared in the repository's paths. `--changed-files` takes a list or a diff with repository paths or app-relative paths. A
   changed file outside the app folder that reaches no page is listed as "outside the app folder". `--index auto` also looks at the
@@ -91,45 +88,43 @@
 
 - A Safari mask-icon is not a favicon (it is not measured), and an SVG favicon's saving that is sent compressed is labelled brotli.
 
-- Fonts (validation 5, tldraw 5, astro-paper 1 and 2, react-dev 5). Every fetched font file is a row:
+- Fonts. Every fetched font file is a row:
   a used file with no saving is listed with 0 saved (before it was left out, and a row missing from a scan reads as a removed file).
   A file is used if any face mapped to its URL is used, so one variable file that serves several weights is not "not used" on
   the strength of one weight. A face the browser loaded at a view uses the file there, so a preload is not moved to other viewports
   for a file the stylesheet also fetches at them. A family name from a broken name table (a control byte, no letter or digit) is no
   family.
 
-- A third-party file's minify line asks the vendor (validation 5, react-dev 8). Its title already said "third-party (ask the vendor)",
+- A third-party file's minify line asks the vendor. Its title already said "third-party (ask the vendor)",
   but the action was "enable minification for X", a change to this repo. It now reads "ask the vendor to serve X minified (a third-party
   file: no change in this repo)". The file was checked: the Sandpack bundle is an unminified development build (comments and
   indentation, 24% strip), so the finding stands.
 
-- Favicons measure the icon the page links (validation 5, vuetify-docs 1 and 2, astrowind 3, primevue 2, astro-bloomfolio 2). The fixed
+- Favicons measure the icon the page links. The fixed
   /favicon.ico is measured only when the page links no favicon. A linked icon under the bar is a row with no saving, so the after scan
   shows the new file (it was missing, and a removed file reads as -100%). The ICO export writes the frame at the size the estimate
   assumes (`magick ... -resize 32x32`, it wrote 48 px). An SVG that only wraps a bitmap is re-encoded as that bitmap, with no SVGO hint.
 
-- An SVG's saving follows what the server sends (validation 5, radix-website 2). A file sent uncompressed (no content-encoding) saves
-  its raw bytes: the radix dropdown SVG is 54 KB raw and the optimised file 20 KB, so the finding now predicts 34.7 KB, not the 10.3 KB
+- An SVG's saving follows what the server sends. A file sent uncompressed (no content-encoding) saves
+  its raw bytes: a dropdown SVG on one site is 54 KB raw and the optimised file 20 KB, so the finding now predicts 34.7 KB, not the 10.3 KB
   brotli figure that the after scan measured as 34.7 KB. A compressed response keeps the brotli basis. The uncompressed file stays in
   the compression group at its optimised size (raw after minus brotli after), so the SVG line and that compression share add up to
-  raw before minus brotli after, with no byte counted twice (val6 review 5).
+  raw before minus brotli after, with no byte counted twice.
 
-- Resource totals are site-wide on the image totals' basis (validation 5, react-router 1, radix-website 2). The site line was the
+- Resource totals are site-wide on the image totals' basis. The site line was the
   sum of every page's rows, so a file that each page loads was counted once per page ("saves ~6 KB/view" for a 3 KB chunk on two
   pages). It is now the mean over the pages of each page's per-view total, a page with no finding counting 0, as the image
   totals are the mean over pages. A favicon stays once per site, and each listed finding appears once.
 
-- Minify estimate calibrated on held-out files (validation 5, tldraw 1; re-fit val6 review 3). The saving was the share that comments
-  and whitespace take, about a fifth of what a minifier saved on the tldraw bundles. A JavaScript file's saved share is now
-  min(60%, 1.31 x strip share), fitted on 23 held-out files outside the validation apps that the report gate would report, on
-  brotli-compressed transfer (the basis it is applied to). Median error 12% per file, 80th percentile 40%. Out of sample, the two
-  tldraw files are under-predicted by about 30%, so a real app bundle can save more than the estimate. Read it as an estimate, roughly
-  +-12% typically and 30 to 40% off for a bundle like tldraw. CSS keeps the strip share. The minify line takes its share of the whole
+- Minify estimate calibrated on held-out files. The saving was the share that comments
+  and whitespace take, about a fifth of what a minifier saved on the measured bundles. A JavaScript file's saved share is now
+  min(60%, 1.31 x strip share), fitted on 23 held-out files outside the calibration set that the report gate would report, on
+  brotli-compressed transfer (the basis it is applied to). Median error 12% per file, 80th percentile 40%. Out of sample, two of the bundles are under-predicted by about 30%, so a real app bundle can save more than the estimate. Read it as an estimate, roughly
+  +-12% typically and 30 to 40% off for a bundle like those. CSS keeps the strip share. The minify line takes its share of the whole
   transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
   strip share, so no new file is reported.
-- A sizes hint's file:line is the file that writes the sizes attribute. The text search matched the image's URL first, which on
-  astrowind is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
-  `index.astro`. When the sizes value occurs on exactly one source line, that line is the location (astrowind-rc5 1). A value
+- A sizes hint's file:line is the file that writes the sizes attribute. The text search matched the image's URL first, which in one project is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
+  `index.astro`. When the sizes value occurs on exactly one source line, that line is the location. A value
   written on more than one line, or too short to name one (`100vw`), falls back to the URL as before.
 - The width a URL-parameter make-it names (`w=`) is the largest need over the viewports, not the reference viewport's. A URL with a
   height (`h=`, for a crop) gets its height scaled in proportion, so the crop keeps its ratio.
@@ -150,56 +145,51 @@
 
 - A sizes hint's file:line can be the file that writes the sizes attribute. The text search tries the image's URL, asset or
   rendition first. The sizes value breaks a tie among those lines (narrowed by the owner files and the alt text, data files never
-  returned), or finds the line when the URL finds nothing. A URL with one line keeps that line, so the astrowind page case is not
+  returned), or finds the line when the URL finds nothing. A URL with one line keeps that line, so the page that passes the image into a component is not
   changed when the URL is unique. The hint names the sizes attribute as the match.
 
 - A URL that takes a width parameter gets a make-it line that names the width too. An Unsplash avatar served at `w=64&dpr=2` for a
-  75 device px need got "change the URL's parameters to fm=avif" and no w, and with the format already avif no line at all
-  (radix-website-rc5 1). The line now names `w=<device width>` (and `fm=` when the format changes). The format row's estimate
+  75 device px need got "change the URL's parameters to fm=avif" and no w, and with the format already avif no line at all. The line now names `w=<device width>` (and `fm=` when the format changes). The format row's estimate
   (3 to 5 times the measured saving) is a resize the applied change did not make: the saving is booked as resize plus format,
   and the measured change was the format alone. The line now asks for both, so the next validation can measure both.
 
-- A saving under 1 KB is printed in bytes: "saves 154 B/view", not "saves 0 KB/view" (astro-docs-rc5 3). Whole KB above 1 KB, as before.
+- A saving under 1 KB is printed in bytes: "saves 154 B/view", not "saves 0 KB/view". Whole KB above 1 KB, as before.
 - A loaded-but-not-shown copy with no counted saving or sharpness says "no saving counted: N KB/view loaded but not shown", not
-  "saves 0 KB/view, +0 KB sharpness" (astro-docs-rc5 2: the clipped avatars were listed with a zero saving). The copy stays in the list:
+  "saves 0 KB/view, +0 KB sharpness" (the clipped avatars were listed with a zero saving). The copy stays in the list:
   its bytes are a finding, and the owner decides whether the copy is needed.
 
 - A below-need image whose source is its largest file is not told to "add a larger variant". The variants stop at the source's own
-  width, so such a hint now says the source is the limit (no larger variant can be made, a larger source is the only fix). Before,
-  the astro-docs avatars (84 px source, 168 px needed at DPR 3) said "add a larger variant" while their make-it lines resized to
-  60 and 84 px, and the bakerydemo hero said the same of a 1080 px original. Where the source is larger than the largest file,
+  width, so such a hint now says the source is the limit (no larger variant can be made, a larger source is the only fix). Before, one docs site's avatars (84 px source, 168 px needed at DPR 3) said "add a larger variant" while their make-it lines resized to
+  60 and 84 px, and another site's hero said the same of a 1080 px original. Where the source is larger than the largest file,
   the advice keeps the larger variant, now capped "up to the source's N px".
 
 - An applied sizes change is not listed as a pending change. The page's own sizes (on the `<img>`, or on the `<picture>`'s `<source>`
   that holds the served file when the img has none) are read as the current sizes, so a proposal the page already has gives no "sizes X -> X" line and no
-  saving. Before, the after scan listed the applied sizes again on astrowind, bakerydemo, shadcn-svelte (a `<picture>` source) and
-  svelte-dev (a `<picture>` source), and astro-bloomfolio kept a no-op sizes line.
+  saving. Before, the after scan listed the applied sizes again on four pages (two with a `<picture>` source), and a fifth kept a no-op sizes line.
 
 - A clipped image inside the vertical lazy band is "render on demand", never "add loading=lazy". A carousel slide or marquee item
-  clipped sideways (mantine-docs, primevue, svelte-dev, react-dev carousels) gave the action "lazy" with the sideways text beside
+  clipped sideways (carousels on four sites) gave the action "lazy" with the sideways text beside
   it, so the agent got both. loading="lazy" loads an element within about 1250 px of the viewport at once, so it defers nothing
   there. The scan now records whether a hidden element's box is inside that band at the snapshot (`inBand`, LAZY_BAND_PX); an
   element clipped inside the band is "render on demand" (a new hidden action, counted as "render on demand N" in the summary line).
-  An element outside the band keeps "lazy". Before, an already-lazy clipped image inside the band got the "add lazy again" advice
-  (react-dev-rc5 2 and 4).
+  An element outside the band keeps "lazy". Before, an already-lazy clipped image inside the band got the "add lazy again" advice.
 
 - A theme logo is not "remove it". A colour-scheme copy whose display class is any `hidden` variant (`light:sl-hidden` on Starlight's
   dark logo, `dark:tw-hidden`) is a pair, and so is a `-visible` switch whose mode is known (react-dev's `uwu-visible` logo, shown
   only while <html> carries the `uwu` mode class; a `theme-*` class or a class on <html>/<body>). `overflow-visible`, `is-visible` and
   the breakpoint twins are not switches, and `dark:overflow-hidden` is not a display variant. Before, the scan ran in light mode and could not flip those classes, so the logo got the
-  "never shown on load: remove it" advice (starlight-rc5 5, react-dev-rc5 7). The pair check is unchanged for breakpoint twins
+  "never shown on load: remove it" advice. The pair check is unchanged for breakpoint twins
   (`mobile-hidden`), which still get the responsive-twin advice.
 
 - A fix that makes an image wider adds bytes, and its prediction now says so. An undersized image (a larger candidate exists and the
   browser picked one below 0.9 x its need), a below-need image (the largest file the page offers is below 0.9 x the wanted width),
   or a plain image whose proposed variant is wider than its file is booked as sharpness
   growth, not as a saving. The growth of a file that was not measured wider is an estimate (marked "est."). Before, an undersized
-  plain image was booked as a saving on the viewports that were not undersized (starlight-rc5: +0.9 KB predicted, +21.4 KB measured),
-  and a below-need srcset image was booked as a saving (astro-bloomfolio-rc5: +0.6 to +1.4 KB predicted, 5 to 13 KB added).
+  plain image was booked as a saving on the viewports that were not undersized (one docs page: +0.9 KB predicted, +21.4 KB measured),
+  and a below-need srcset image was booked as a saving (another page: +0.6 to +1.4 KB predicted, 5 to 13 KB added).
 
 - `scan --locate-only` finds the source of an image the dev build cannot name, by a search of the project text. Before, an Astro,
-  Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the
-  flagged images on the validation apps: vuetify-docs, astrowind, bakerydemo, tldraw). A flagged image with no file after the join is
+  Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the flagged images on four test apps). A flagged image with no file after the join is
   now searched for in the project: by its URL (the query taken out), by the name of the asset its bundler built (Astro, Vite, Next), or
   by its Wagtail rendition. A match is kept only when exactly one line is left after the element's Vue component files and its alt text
   narrow the candidates; two matches, or a walk cut short by a time or count cap, locate nothing. A file over 2 MB is skipped and
@@ -413,41 +403,41 @@
 - A font from Astro's fonts API (served from `/_astro/fonts/`) gets the Astro fix: set `formats: ["woff2"]` on that font in the Astro config, which removes its ttf and woff sources. Before, the WOFF2 hint was applied as one config line that kept ttf, and the browser downloaded the larger TTF. The generic WOFF2 hint now says where to get `woff2_compress` (Google's woff2 tools) and that it reads a TTF or OTF.
 - The hints command prints the locate line once per page that has flagged images, and names the page when several are given. Before, a page with no flagged image printed "located on the dev page at <viewport>: 0 of 0 flagged image(s)", so the line appeared twice for two pages.
 - The resource totals line in the check summary is plain text. Before, `summary.md` showed `resources&#58;` and `&#126;145 KB`.
-- A "split or lazy-load" finding on a framework runtime file is labelled "framework runtime: not counted" and saves nothing, so it is not in the totals. A file is framework runtime when its unused bytes are all react, react-dom, react-router, scheduler, next, astro, svelte, vue or nuxt code (the source map's module attribution), or, with no source map, when its name is a bundler's runtime name (`entry.client`, `jsx-runtime`, `framework-`, `main-app`). Before, the react-router runtime chunks were counted as about 71 KB per view of savings that the site cannot act on.
-- `locate` joins an Astro image on the dev server: the dev page's `/_image/?href=<source>` URL and the built `/_astro/<name>.<hash>.<ext>` file join by the source file's base name. Before, the URL join matched 0 of 6 flagged images on the starlight dev page and reported no file:line for any of them.
+- A "split or lazy-load" finding on a framework runtime file is labelled "framework runtime: not counted" and saves nothing, so it is not in the totals. A file is framework runtime when its unused bytes are all react, react-dom, react-router, scheduler, next, astro, svelte, vue or nuxt code (the source map's module attribution), or, with no source map, when its name is a bundler's runtime name (`entry.client`, `jsx-runtime`, `framework-`, `main-app`). Before, the React Router runtime chunks were counted as about 71 KB per view of savings that the site cannot act on.
+- `locate` joins an Astro image on the dev server: the dev page's `/_image/?href=<source>` URL and the built `/_astro/<name>.<hash>.<ext>` file join by the source file's base name. Before, the URL join matched 0 of 6 flagged images on a Starlight dev page and reported no file:line for any of them.
 - A plain image's layout need is kept whole (`wantedPx` per viewport). The file is undersized when the served file has under 90% of that need, the same rule as CSS backgrounds. Before, a plain image's need was capped at the served width, so a 96 px derivative of a 400 px source read "needed 96, served 96" and was never undersized.
-- The need the estimate and the variant widths use is capped at the SOURCE width only when the source is known: an original is its own source, an Astro dev href's `origWidth` gives it, or a fetched original does. A derivative with no known source is not capped, and its hint says "served at 96 px, the display needs up to 168 px at DPR 3: raise the requested width or add densities". The predicted saving of a variant is taken at its rounded width, not the exact need. Before, the six starlight avatars were predicted 22.6% too high (median).
-- A theme image, hidden in the light colour scheme and shown in the dark one (a logo with `light:sl-hidden`, or under a `prefers-color-scheme` rule), is not reported as "never shown on load: remove it". The scan re-reads the never-shown candidates with the dark colour scheme emulated, and an element the dark read shows is a theme image: it gets no removal fix and no saving. The re-read is one extra page load per run, and only when a never-shown image exists. Before, the header logo of the starlight docs was told to be removed, which would have broken dark mode. The `data-theme` and class toggles are not emulated.
+- The need the estimate and the variant widths use is capped at the SOURCE width only when the source is known: an original is its own source, an Astro dev href's `origWidth` gives it, or a fetched original does. A derivative with no known source is not capped, and its hint says "served at 96 px, the display needs up to 168 px at DPR 3: raise the requested width or add densities". The predicted saving of a variant is taken at its rounded width, not the exact need. Before, six avatars on one Starlight site were predicted 22.6% too high (median).
+- A theme image, hidden in the light colour scheme and shown in the dark one (a logo with `light:sl-hidden`, or under a `prefers-color-scheme` rule), is not reported as "never shown on load: remove it". The scan re-reads the never-shown candidates with the dark colour scheme emulated, and an element the dark read shows is a theme image: it gets no removal fix and no saving. The re-read is one extra page load per run, and only when a never-shown image exists. Before, the header logo of a Starlight docs site was told to be removed, which would have broken dark mode. The `data-theme` and class toggles are not emulated.
 - The sizes hint of a plain image whose known source is smaller than the layout need no longer prints a capped width next to its srcset line: that line gives the source and the display need.
 - `summary.md` writes its resource totals line as plain text, and a favicon's row in it says "per first visit" (it said "saves 14 KB" with no unit). Before, the totals line showed `resources&#58;` and `&#126;145 KB`.
 - The Astro fonts API check matches `/_astro/fonts/` anywhere in the path, so a site with an Astro `base` path is covered.
-- The Astro image key reads base64url hashes: names with `-` or `__` in the hash (for example `RmeetsH.MA7hy-4v_EpbEK.webp`) join now. Before, about one built starlight name in five did not join.
+- The Astro image key reads base64url hashes: names with `-` or `__` in the hash (for example `RmeetsH.MA7hy-4v_EpbEK.webp`) join now. Before, about one built Starlight file name in five did not join.
 - A favicon is counted once per site: the same icon URL on several pages is one finding in the site totals, the check report and summary.md. Before, ten pages with the same favicon printed ten times 14.7 KB. A favicon's bytes are also left out of the per-view resource sum of each page (repeat diff).
 - Without a source map, the framework-runtime name rule applies only to a same-origin, non-inline `.js` file: `framework-` and `main-app-` only under `/_next/static/chunks/`. A third-party widget or an inline block is never judged this way. Such a file is titled "likely framework runtime (no source map)", not "framework runtime: not counted".
 - The theme check reads the open page: at each viewport with a hidden image, the page is switched to the dark colour scheme for one read at the same viewport and DOM, then back to light. There is no extra page load. The marks are kept through a staged, resumed run.
-- A sizes proposal is no longer made for an image with no srcset. The browser ignores `sizes` without `srcset`, so the hint saved nothing: 41 SVG logos and icons on primevue got `sizes none -> Npx` with 0 KB saved. The no-srcset gate read only the reference viewport's kind, so a skipped copy of the element turned the variant advice off. An SVG gets no variant advice (it is a vector file), and a raster single-src image gets the variant advice only when it has a saving.
-- A light and a dark copy of one picture, switched by a class (`dark:hidden` on one, `hidden dark:block` on the other), is a colour-scheme pair and gets no never-shown or responsive advice. The theme check emulates `prefers-color-scheme`, which cannot see a class switch. A pair is found from the element's and its ancestors' classes: a `dark:`/`light:` display variant, or a `.dark`/`.light`/`data-theme` root with a display class on the element. Before, primevue's dark logos were told to be removed; its breakpoint twins keep their advice.
+- A sizes proposal is no longer made for an image with no srcset. The browser ignores `sizes` without `srcset`, so the hint saved nothing: 41 SVG logos and icons on one site got `sizes none -> Npx` with 0 KB saved. The no-srcset gate read only the reference viewport's kind, so a skipped copy of the element turned the variant advice off. An SVG gets no variant advice (it is a vector file), and a raster single-src image gets the variant advice only when it has a saving.
+- A light and a dark copy of one picture, switched by a class (`dark:hidden` on one, `hidden dark:block` on the other), is a colour-scheme pair and gets no never-shown or responsive advice. The theme check emulates `prefers-color-scheme`, which cannot see a class switch. A pair is found from the element's and its ancestors' classes: a `dark:`/`light:` display variant, or a `.dark`/`.light`/`data-theme` root with a display class on the element. Before, one site's dark logos were told to be removed; its breakpoint twins keep their advice.
 - The colour-scheme pair check reads the scheme root on `<html>` and `<body>` only (a nested `section.dark` is not a root), and an element's own classes count only as display variants (`dark:hidden`, `hidden dark:block`), so `dark:opacity-80` is not a pair.
 - An image on another site whose URL names no width (`tunable.width` false, "fix in the loader") is the host's fix. The hint names the host and says so: no srcset, sizes, width, format or quality line is asked of the repo, since the repo cannot apply it. The saving stays counted in the image totals, as before (the owner can fix it at the host; the third-party split of resource findings does not apply to images). A named adapter (cloudinary, next) and a same-site host keep their advice. An image on such a host with no saving at all (a badge, a pixel, a correctly sized avatar) gets no hint.
-- A `<picture>` whose `<source>` elements carry candidates is not a no-srcset image: no "no srcset today" variant advice is given, the served file's candidates come from the source that holds it (or the first source with a srcset), and a sizes proposal is checked against every candidate the picture offers. shadcn-svelte's LCP image had a 2560 px source that the advice would have dropped, leaving 1280 px for an 1806 px need.
+- A `<picture>` whose `<source>` elements carry candidates is not a no-srcset image: no "no srcset today" variant advice is given, the served file's candidates come from the source that holds it (or the first source with a srcset), and a sizes proposal is checked against every candidate the picture offers. One site's LCP image had a 2560 px source that the advice would have dropped, leaving 1280 px for an 1806 px need.
 - A `<picture>` fallback is no longer read as a source: when the served file is in no `<source>`, its candidates are the `<img>`'s own (the first source is not used). Art-directed sources (a `<source media>`) show a different picture per viewport, so they do not judge a sizes proposal.
-- A hint that asks for new variant or AVIF files now names how to make them: a `make it` line with the framework prop where the component is Next.js (`next/image` builds the variants) or Astro (`<Image>`/`<Picture>` with `widths` and `formats`), else a `sharp-cli` command per width. Before, primevue's format hints (png to avif, 15 to 349 KB) and astro-bloomfolio's variant hints named no command, so no encoded file could be produced.
+- A hint that asks for new variant or AVIF files now names how to make them: a `make it` line with the framework prop where the component is Next.js (`next/image` builds the variants) or Astro (`<Image>`/`<Picture>` with `widths` and `formats`), else a `sharp-cli` command per width. Before, one site's format hints (png to avif, 15 to 349 KB) and another site's variant hints named no command, so no encoded file could be produced.
 - For an image whose URL already resizes or converts on request (Cloudinary, a named adapter, or a width or format parameter in the URL), the make-it line names the URL parameter to change (`w=…&fm=avif`, or Cloudinary's `w_…,f_avif`), not a sharp command that would write a file the repo does not need.
-- The sharpness estimate (added bytes of an undersized image) reads the file the browser would get from the same source. In a `<picture>` the browser chooses from the `<source>` it supports (AVIF), not from the JPEG `<img>` fallback, so the estimate took the JPEG's bytes. bakerydemo's 15 sharpness estimates summed 73.8 KB against 43.4 KB measured (per finding -29% to -67%); on the saved scans the corrected estimate sums to 43.4 KB and matches each measured value.
-- A plain image with no `<source>` or srcset candidate has only a same-format resize estimate. That saving is now booked as a resize (it was booked as a format change or a quality change), and no AVIF format change is proposed on it. On radix-website the avatars' "format jpeg -> avif" (2.9 to 4.3 KB) and the later "avif -> avif quality" (3 to 5 KB) were the resize to the 75 px need: the after measurement of the format change alone at the served 128 px was 0.2 to 1.2 KB. The same booking applies on Next.js pages, which now show the resize as the saving.
-- The lazy-load advice on a loaded-but-not-shown image says what `loading="lazy"` can defer. A carousel slide clipped sideways sits inside the vertical lazy band, which lazy does not defer: once lazy is there, the hint says so and names the fix (render the off-screen slides on demand, or the carousel's lazy option), and it no longer says "add lazy again". A component that fetches the file before it renders the `<img>` (Radix Avatar's `new Image()`) is named as a limit. The hint's "loaded but not shown" bytes are also in the JSON as `bytes.notShown`, apart from `bytes.saved`, which stays 0 because a lazy or removal fix is not measured. Before, the text gave 6 to 10 KB/view while the JSON saving was 0 (mantine-docs 1, 6; primevue 3).
-- A hidden element revealed by an interaction (inside a tooltip, menu, dialog or popover, or a state wrapper a component opens) gets "load on demand", not "remove it". radix-website's six hover previews of the navigation menu were told to be removed, which would break the menu.
-- A native `<dialog>` (opened with `showModal()`) is a revealed element too, so its hidden logos get "load on demand", not "remove it" (astro-bloomfolio's timeline modals).
+- The sharpness estimate (added bytes of an undersized image) reads the file the browser would get from the same source. In a `<picture>` the browser chooses from the `<source>` it supports (AVIF), not from the JPEG `<img>` fallback, so the estimate took the JPEG's bytes. One site's 15 sharpness estimates summed 73.8 KB against 43.4 KB measured (per finding -29% to -67%); on the saved scans the corrected estimate sums to 43.4 KB and matches each measured value.
+- A plain image with no `<source>` or srcset candidate has only a same-format resize estimate. That saving is now booked as a resize (it was booked as a format change or a quality change), and no AVIF format change is proposed on it. On one site the avatars' "format jpeg -> avif" (2.9 to 4.3 KB) and the later "avif -> avif quality" (3 to 5 KB) were the resize to the 75 px need: the after measurement of the format change alone at the served 128 px was 0.2 to 1.2 KB. The same booking applies on Next.js pages, which now show the resize as the saving.
+- The lazy-load advice on a loaded-but-not-shown image says what `loading="lazy"` can defer. A carousel slide clipped sideways sits inside the vertical lazy band, which lazy does not defer: once lazy is there, the hint says so and names the fix (render the off-screen slides on demand, or the carousel's lazy option), and it no longer says "add lazy again". A component that fetches the file before it renders the `<img>` (Radix Avatar's `new Image()`) is named as a limit. The hint's "loaded but not shown" bytes are also in the JSON as `bytes.notShown`, apart from `bytes.saved`, which stays 0 because a lazy or removal fix is not measured. Before, the text gave 6 to 10 KB/view while the JSON saving was 0.
+- A hidden element revealed by an interaction (inside a tooltip, menu, dialog or popover, or a state wrapper a component opens) gets "load on demand", not "remove it". Six hover previews in one site's navigation menu were told to be removed, which would break the menu.
+- A native `<dialog>` (opened with `showModal()`) is a revealed element too, so its hidden logos get "load on demand", not "remove it" (the timeline modals of one site).
 - A revealed element (a tooltip, menu, dialog, popover, or a closed-state wrapper a component opens) has its own wording, "shown on interaction: load it on demand", separate from a hover swap. An open accordion or tab is not a closed state, so a carousel inside it keeps its sideways text.
-- A script's file line and its vendor line use one byte base: the script response's wire bytes (excalidraw's `latest.js` had 4808 B in the file line and 5894 B in the vendor line, so the same file summed two different sizes). A dev-server page drops its minify and compression lines, including those the JS pass makes, and a `?v=` duplicate keeps one line. An SVG's SVGO line stands, and its share is subtracted from the compression group it sits in, so the other files' saving stays (radix-website 7).
-- A preload used at some viewports saves its bytes only at the viewports that do not use it, averaged over the page's viewports (excalidraw's Assistant-SemiBold preload, used at 2 of 6 viewports, saved all 20 KB per view; it saves 4/6 of that, about 13.5 KB).
+- A script's file line and its vendor line use one byte base: the script response's wire bytes (a `latest.js` script had 4808 B in the file line and 5894 B in the vendor line, so the same file summed two different sizes). A dev-server page drops its minify and compression lines, including those the JS pass makes, and a `?v=` duplicate keeps one line. An SVG's SVGO line stands, and its share is subtracted from the compression group it sits in, so the other files' saving stays.
+- A preload used at some viewports saves its bytes only at the viewports that do not use it, averaged over the page's viewports (a font preload, used at 2 of 6 viewports, saved all 20 KB per view; it saves 4/6 of that, about 13.5 KB).
 - The title of such a preload states the averaged saving per view (with the full size it costs when loaded), so it matches the saving.
 - A sizes outcome keeps a plain image's resize saving in the total: `saved` is sizes + resize + quality (it dropped the resize before).
-- A font family with several static faces is labelled as the family. Its row's URL names the family (the files' origin with the family as the fragment), not its first file: excalidraw's row was labelled `Assistant-Bold.woff2` while its 81 KB bytes summed four faces.
-- A dev server's resource findings no longer carry minify or compression savings: the page is served unminified and uncompressed, so its "not minified, saves ~995 KB/view" was not a production saving (astro-bloomfolio 3). A dev page is recognised by its dev-only URLs (Vite's `/@vite/client`, `/@id/`, `/@fs/`, `node_modules/.vite`, React Refresh, Next's HMR). A content-hash `?v=` alone is not a dev marker (production CDNs use it). On a dev page, a module named twice by `?v=` keeps one line.
-- The minify estimate says what it measures. The title gives the share as whitespace and comments of the source, a floor: a real minifier also shortens names and drops dead code, so it saves more (tldraw's chunks measured 43% and 53% against 23% and 29% estimated). The KB figure applies the share to the bytes the unused line leaves, and the line says so. The numbers are unchanged; the wording no longer reads as a measured minify saving.
+- A font family with several static faces is labelled as the family. Its row's URL names the family (the files' origin with the family as the fragment), not its first file: a row was labelled `Assistant-Bold.woff2` while its 81 KB bytes summed four faces.
+- A dev server's resource findings no longer carry minify or compression savings: the page is served unminified and uncompressed, so its "not minified, saves ~995 KB/view" was not a production saving. A dev page is recognised by its dev-only URLs (Vite's `/@vite/client`, `/@id/`, `/@fs/`, `node_modules/.vite`, React Refresh, Next's HMR). A content-hash `?v=` alone is not a dev marker (production CDNs use it). On a dev page, a module named twice by `?v=` keeps one line.
+- The minify estimate says what it measures. The title gives the share as whitespace and comments of the source, a floor: a real minifier also shortens names and drops dead code, so it saves more (the chunks measured 43% and 53% against 23% and 29% estimated). The KB figure applies the share to the bytes the unused line leaves, and the line says so. The numbers are unchanged; the wording no longer reads as a measured minify saving.
 
-- CSS background sprites are one finding per served file. Layers that draw the same file (svelte-dev's 96 supporter layers on two
+- CSS background sprites are one finding per served file. Layers that draw the same file (a site's 96 supporter layers on two
   6144 px sprites) were 96 findings each carrying the file's full saving (the summary's estimate was 17 times the two files). Now one
   finding per file: the saving is the single resize's, counted once; the width is the widest need of any layer at any viewport
   (fluid layers were sized from the reference viewport alone and came out undersized at larger phones). The page's background
@@ -455,50 +445,49 @@
 
 - A `<picture>` with art direction saves only where its proposal applies. The proposal changes the sources without a media condition,
   but the saving summed the resize of every viewport's file, so a desktop source the change never touches (`<source media="(min-width:
-  800px)">`) counted toward a mobile-only change: svelte-dev's hero hint said 5414 B per view, the measured change was about 805 B
+  800px)">`) counted toward a mobile-only change: one site's hero hint said 5414 B per view, the measured change was about 805 B
   (the iphone-se viewport's 4828 B over six). A viewport served from a media source is outside the record's saving and sharpness;
   a picture with no plain source keeps every viewport.
 
 - A video on another site is "third-party", not "self-hosted": the list's header counts the two kinds, and a third-party file gets a
   file line (its host, and that its encoding is the host's) with only the markup's preload lever. The re-encode, codec, width, audio
-  and poster lines are not offered for a file the repo does not serve (svelte-dev 5: sveltejs.github.io's preview MP4).
+  and poster lines are not offered for a file the repo does not serve (a preview MP4 hosted on another site).
 - A video preload's saving is the bytes on load averaged over the viewports measured, the basis of the video's own claim. It was the
-  largest viewport's bytes, so one video read as 4568 KB/view in the claim and 3452 KB in its loading finding (svelte-dev 5 addendum).
+  largest viewport's bytes, so one video read as 4568 KB/view in the claim and 3452 KB in its loading finding.
 
 - A font finding's bytes are what the page transferred (the wire size), not the decoded body the analysis read. An unused face is
   reported only where it is unused at every viewport (a face used at one viewport is no longer "not used" in another's row), so the
-  font row and the preload row no longer contradict each other (svelte-dev 6, 9). Open: the after scan of svelte-dev still transfers
+  font row and the preload row no longer contradict each other. Open: the after scan still transfers
   the dm-serif face, so that row's bytes are real transfer; why the browser fetches it after the preload is gone is not yet explained.
 
 - A compression finding on HTML or JSON says the response is probably dynamic (a rendered page or a server route): a static-file
   setting does not reach it, so the fix is the response middleware or the host's setting, and the re-scan shows whether it applied
-  (nuxt-com 3). The per-view saving is per page view, not summed over viewports: the analyzer runs once per view. Open: a Vercel
+ . The per-view saving is per page view, not summed over viewports: the analyzer runs once per view. Open: a Vercel
   deploy already compresses responses, so the saving may be counted twice there; the scan does not record the response's server
-  header, so this is not yet detected (nuxt-com 4).
+  header, so this is not yet detected.
 
 - The loaded-but-not-shown total of a CSS background file counts its bytes once per viewport (not once per layer that draws it), so the
-  hidden total is at most the page's image bytes again (val4, with the sprite fix above).
+  hidden total is at most the page's image bytes again (with the sprite fix above).
 
 - A lazy image that was not fetched on the load says so ("lazy: not fetched on this page load"); it is no longer recorded as untunable
-  (astro-docs 2). A quality saving needs a scored quality target: an image whose group has none keeps only its sizes saving, and its
-  note says so (react-dev 4).
+ . A quality saving needs a scored quality target: an image whose group has none keeps only its sizes saving, and its
+  note says so.
 
 - A duplicate image (its file is another element's) takes the shared file's served pixels and the undersize check of its own need, so
-  an undersized avatar shared by two elements is flagged (astro-docs 3).
+  an undersized avatar shared by two elements is flagged.
 
 - A minified bundle is not reported as unminified: the comment share counts block comments only. A `//` pattern read the rest of a
-  minified line as comment (react-dev 3: a 577 KB bundle read as 13% comment; its block comments are 0.005%).
+  minified line as comment (a 577 KB bundle read as 13% comment; its block comments are 0.005%).
 
 - A largest file below the display's need is a signal of its own (`belowNeed`), not the undersized flag, which keeps its meaning (the
   browser picked a too-small candidate when a larger one exists). The hint says "the largest variant is N px; the display needs up to M
-  px at DPR D: add a larger variant (or raise the requested width)" in place of "width N px (device pixels needed)" (react-dev 2).
-  Open, react-dev 2: a hidden (clipped) copy of an avatar is not checked for the signal, because a hidden copy is not measured for size.
+  px at DPR D: add a larger variant (or raise the requested width)" in place of "width N px (device pixels needed)".
+  Open: a hidden (clipped) copy of an avatar is not checked for the signal, because a hidden copy is not measured for size.
 - A resolved sizes slot is printed with its device pixels beside the layout's wanted device pixels: "slot at <viewport>: 49 CSS px x DPR 2
-  = 98 device px (wanted 98 device px)" (astro-docs 4). The sizes line stays the same.
-- Open, astro-docs 5: the Discord resize estimate is 36% high (predicted 1983 B per view, measured 1267.7 B). The cause is not yet found.
+  = 98 device px (wanted 98 device px)". The sizes line stays the same.
+- Open: the resize estimate for a chat-app image is 36% high (predicted 1983 B per view, measured 1267.7 B). The cause is not yet found.
 
-- Review fix: a resize saving is no longer withdrawn when the reference copy is a skipped duplicate (react-dev 20629188550f: 17 KB per
-  view booked as quality and then removed). The record's reference is a measured copy; "resize only" is decided over every copy; a srcset
+- Review fix: a resize saving is no longer withdrawn when the reference copy is a skipped duplicate (17 KB per view booked as quality and then removed). The record's reference is a measured copy; "resize only" is decided over every copy; a srcset
   member past the group's samples takes the group target, so its saving keeps a quality target; a withdrawn saving updates the vendor
   line and the format.
 
@@ -528,7 +517,7 @@
 - Video on another site follows the third-party rules for images: by default it is measured and hinted; under
   --block-third-party its host is blocked unless --allow-host names it. A blocked video is not encoded, takes no budget slot and
   adds nothing to the totals (its line says so). A third-party video is labelled "hosted on <host>" and its encode is worded
-  "re-encode and re-upload it, or ask the host". The totals read the same encode figures the lines print (review 6, revised).
+  "re-encode and re-upload it, or ask the host". The totals read the same encode figures the lines print.
 
 ## 0.3.0 (2026-11-15)
 
