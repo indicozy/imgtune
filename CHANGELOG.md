@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+- Route code that the framework prefetches is labelled "prefetched route code". It is not counted as a saving. The text and Markdown output list these files in their own group, with the total.
+- A chunk without a source map gets its module names from a local Next.js build (`.next`). This happens in `audit` and `check` runs with a project root.
+- A chunk the markup loads up front can hold code from two or more folders. When the pages barely use it, imgtune flags it as "bundles A with B".
+
 ## 0.4.0 (2026-11-16)
 
 - A colour-scheme copy (an image hidden in the light scheme and shown in the dark one by the system setting) is loaded and kept as a record with

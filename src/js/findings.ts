@@ -39,7 +39,29 @@ export interface ChunkInput {
   /** Modules from attributeUnused. Empty without a source map. */
   modules: ModuleUnused[];
   hasMap: boolean;
+  /** JS only: whether the markup names the file (script[src] or a preload) on any view. Undefined without the page's requested data. */
+  markupNamed?: boolean;
+  /** JS only: the largest share of the file's bytes that ran on one view. Undefined when it was not measured. */
+  maxViewUsedShare?: number;
+  /** JS with no source map: the module ids the chunk defines (chunk-modules.ts). The run turns them into names (see names). */
+  moduleIds?: string[];
+  /** JS with no source map and a build's manifest: the modules the chunk holds, project files first (next-modules.ts). */
+  names?: ModuleName[];
 }
+
+/** A module a chunk holds, named from a build's manifest: a project file (its path) or a package (its name). */
+export interface ModuleName {
+  name: string;
+  project: boolean;
+}
+
+/** A JS file the page's markup does not name, that ran at most this share on every view, is prefetched route code (isPrefetch). */
+export const PREFETCH_MAX_USED = 0.02;
+/** A chunk loaded on this many scanned pages (at least 3, and 80% of them) counts as loaded on the run's pages (see mixedChunks). */
+const MIXED_MIN_PAGES = 3;
+const MIXED_MIN_SHARE = 0.8;
+/** Rows of the prefetch group in the text output. */
+export const PREFETCH_TEXT_ROWS = 5;
 
 /** The fewest scanned pages that judge "did not run during load" (per route type) and "loaded on all N pages" (per run). */
 export const MIN_JUDGED_PAGES = 2;
@@ -117,6 +139,74 @@ function fileOf(url: string): string {
   } catch {
     return shown(url, 80);
   }
+}
+
+/**
+ * Whether a JS file is prefetched route code: the markup does not name it (so the framework's loader fetched it), and it ran at most
+ * PREFETCH_MAX_USED on every view. With no requested data on the page (markupNamed undefined), nothing is prefetched.
+ */
+export function isPrefetch(c: ChunkInput, pageUrl: string): boolean {
+  if (c.kind !== "js" || c.markupNamed !== false || isInlineChunk(c.url, pageUrl) || c.totalBytes <= 0) return false;
+  return (c.maxViewUsedShare ?? c.usedBytes / c.totalBytes) <= PREFETCH_MAX_USED;
+}
+
+/** A finding that is prefetched route code (its own group in the text output, no saving). */
+export const isPrefetchFinding = (f: ResourceFinding): boolean => f.details?.prefetch === true;
+
+/**
+ * The route or feature folder of a project module: its first two directories, below src/ when the path starts there
+ * (src/customComponents/footer/Footer.tsx gives customComponents/footer). Undefined for a file with no directory.
+ */
+export function folderOf(path: string): string | undefined {
+  const dirs = path.split("/").slice(0, -1);
+  const from = dirs[0] === "src" ? 1 : 0;
+  const folder = dirs.slice(from, from + 2);
+  return folder.length > 0 ? folder.join("/") : undefined;
+}
+
+/**
+ * The chunks that mix unrelated routes' code: a file the markup names (loaded up front), loaded on every scanned page of the run (or
+ * on at least 80% of them, at least 3 pages), at most PREFETCH_MAX_USED used on average, that holds project modules from two or
+ * more folders. Keyed by the file URL, with the first two folders. Without module names nothing is flagged.
+ */
+export function mixedChunks(pages: PageJsCss[]): Map<string, [string, string]> {
+  const out = new Map<string, [string, string]>();
+  if (pages.length < MIN_JUDGED_PAGES) return out;
+  const pagesOf = new Map<string, number>();
+  const copies = new Map<string, ChunkInput[]>();
+  for (const page of pages) {
+    const here = new Set<string>();
+    for (const c of page.chunks) {
+      if (c.kind !== "js" || isInlineChunk(c.url, page.pageUrl)) continue;
+      if (!here.has(c.url)) pagesOf.set(c.url, (pagesOf.get(c.url) ?? 0) + 1);
+      here.add(c.url);
+      copies.set(c.url, [...(copies.get(c.url) ?? []), c]);
+    }
+  }
+  for (const [url, list] of copies) {
+    const n = pagesOf.get(url) ?? 0;
+    const onEnough = n === pages.length || (n >= MIXED_MIN_PAGES && n / pages.length >= MIXED_MIN_SHARE);
+    if (!onEnough || !list.every((c) => c.markupNamed === true)) continue;
+    const used = list.reduce((sum, c) => sum + (c.totalBytes > 0 ? c.usedBytes / c.totalBytes : 1), 0) / list.length;
+    if (used > PREFETCH_MAX_USED) continue;
+    const folders = [...new Set(list.flatMap((c) => (c.names ?? []).filter((m) => m.project).map((m) => folderOf(m.name)).filter((f): f is string => f !== undefined)))];
+    if (folders.length >= 2) out.set(url, [folders[0], folders[1]]);
+  }
+  return out;
+}
+
+/** The module names of a chunk for a label: the first two, and how many more ("a, b +3"). Undefined without names. */
+export function namesLabel(c: ChunkInput): string | undefined {
+  const names = c.names ?? [];
+  if (names.length === 0) return undefined;
+  const more = names.length > 2 ? ` +${names.length - 2}` : "";
+  return `${names.slice(0, 2).map((m) => shown(m.name, 80)).join(", ")}${more}`;
+}
+
+/** The fix line of a mixed chunk (see mixedChunks). */
+export function mixedFixOf(pair: [string, string]): string {
+  const [a, b] = pair;
+  return `this chunk bundles ${a} with ${b}; every page downloads both. Import ${b} only where it is used (or with next/dynamic) so the bundler can split it.`;
 }
 
 /** Transfer bytes per source byte of a file: the compressed size spread over its size. */
@@ -213,8 +303,10 @@ function basenameOf(url: string): string {
  * page's inline blocks (its URL is the page's), so its saving is a share of the document's transfer bytes (see page-input.ts).
  * A framework runtime file (isFrameworkRuntime) is informational: no saving, the unused bytes are named in the details.
  */
-function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: boolean, pageUrl: string, base: number): ResourceFinding {
-  const file = fileOf(c.url);
+function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: boolean, pageUrl: string, base: number, mixed?: [string, string]): ResourceFinding {
+  const plain = fileOf(c.url);
+  const names = namesLabel(c);
+  const file = names === undefined ? plain : `${plain} (${names})`;
   // The unused share applies to what the minify line leaves (base): the two lines add up to at most the file's transfer.
   const saved = unusedShare * base;
   const basis = frameworkBasisOf(c, pageUrl);
@@ -233,6 +325,7 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: bo
       details: { unusedShare, decodedBytes: c.totalBytes, usedBytes: c.usedBytes, frameworkRuntime: true, frameworkBasis: basis, unusedTransfer: saved, ...(inline ? { inline: true } : {}) },
     };
   }
+  const splitLine = `split or lazy-load: ${file} uses ${pct(1 - unusedShare)} on this page`;
   return {
     id: `${c.kind}:${hash(key)}`,
     kind: c.kind,
@@ -241,15 +334,41 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: bo
     savedBytes: saved,
     estimate: true,
     title: `${file}: ${pct(unusedShare)} unused on this page (${kib(saved)} of transfer)`,
-    fix: [`split or lazy-load: ${file} uses ${pct(1 - unusedShare)} on this page`],
+    fix: mixed === undefined ? [splitLine] : [mixedFixOf(mixed), splitLine],
     // The sizes are of the captured text (decoded); the saving is the unused share of the transfer bytes.
-    details: { unusedShare, decodedBytes: c.totalBytes, usedBytes: c.usedBytes, ...(inline ? { inline: true } : {}) },
+    details: {
+      unusedShare,
+      decodedBytes: c.totalBytes,
+      usedBytes: c.usedBytes,
+      ...(inline ? { inline: true } : {}),
+      ...(names !== undefined ? { modules: (c.names ?? []).map((m) => shown(m.name, 200)) } : {}),
+      ...(mixed !== undefined ? { mixed: true } : {}),
+    },
+  };
+}
+
+/**
+ * The finding of a prefetched route file (isPrefetch): no saving, since the page does not run it and the framework fetches it for the
+ * links. Its unused bytes are claimed here (unusedTransfer), so the vendor line does not count them again.
+ */
+function prefetchFinding(c: ChunkInput, key: string): ResourceFinding {
+  const share = c.totalBytes > 0 ? (c.totalBytes - c.usedBytes) / c.totalBytes : 1;
+  return {
+    id: `js:prefetch:${hash(key)}`,
+    kind: "js",
+    url: c.url,
+    bytes: c.transferBytes,
+    savedBytes: 0,
+    estimate: true,
+    title: `${fileOf(c.url)} is prefetched route code (loaded by the page's scripts, never run here): ${kib(c.transferBytes)}`,
+    fix: ["prefetching code for linked pages is normal; turn it off only for links people rarely click (Next.js: <Link prefetch={false}>)"],
+    details: { prefetch: true, unusedShare: share, decodedBytes: c.totalBytes, usedBytes: c.usedBytes, unusedTransfer: share * c.transferBytes },
   };
 }
 
 /** The bytes a finding claims of a file, for the vendor line: a framework runtime line claims its unused bytes, though it saves none. */
 function claimedBytesOf(f: ResourceFinding): number {
-  return f.details?.frameworkRuntime === true && typeof f.details.unusedTransfer === "number" ? f.details.unusedTransfer : f.savedBytes;
+  return (f.details?.frameworkRuntime === true || f.details?.prefetch === true) && typeof f.details.unusedTransfer === "number" ? f.details.unusedTransfer : f.savedBytes;
 }
 
 /** A CSS or minify saving too small to act on: under 1 KB, or under 5% of the file's transfer bytes. Not reported. */
@@ -299,6 +418,8 @@ interface ModuleEntry {
 function modulesOf(page: PageJsCss): Map<string, ModuleEntry> {
   const found = new Map<string, ModuleEntry>();
   for (const c of page.chunks) {
+    // A prefetched file is route code the page did not run (its own finding): it is not a module that never runs.
+    if (isPrefetch(c, page.pageUrl)) continue;
     for (const m of c.modules) {
       if (m.module === c.url) continue;
       const key = `${m.module}@${m.version ?? ""}`;
@@ -431,10 +552,15 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
   // all, whatever their route types. (The per-route rule is for "did not run during load", see neverRunFindings.)
   const runJudged = pages.length >= MIN_JUDGED_PAGES;
   const judged = pages.map(() => runJudged);
+  // A file prefetched on any page is not "loaded on all N pages and unused": its prefetch line is its finding (see prefetchFinding).
+  const prefetchKeys = new Set(
+    pages.flatMap((page, i) => itemsPerPage[i].filter((item) => page.chunks.some((c) => c.url === item.url && isPrefetch(c, page.pageUrl))).map((item) => item.key)),
+  );
   const everywhere = unusedEverywhere(
     pages.flatMap((page, i) => (judged[i] ? [{ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) }] : [])),
-  );
+  ).filter((f) => !prefetchKeys.has(f.key));
   const flaggedKeys = new Set(everywhere.map((f) => f.key));
+  const mixed = mixedChunks(pages);
   for (let i = 0; i < pages.length; i++) {
     const keyOf = new Map(itemsPerPage[i].map((item) => [item.url, item.key]));
     // The id key of each chunk: its URL, and for an inline block (several blocks share the page's URL) the block's index.
@@ -447,6 +573,11 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
     }
     for (const c of pages[i].chunks) {
       const key = idKeyOf.get(c) ?? c.url;
+      // A prefetched file is not unused-everywhere, not a file line and not minified: its prefetch line is the only one (no saving).
+      if (isPrefetch(c, pages[i].pageUrl)) {
+        perPage[i].push(prefetchFinding(c, key));
+        continue;
+      }
       const flagged = judged[i] && flaggedKeys.has(keyOf.get(c.url) ?? c.url);
       // The minify line is decided first, because the unused line is sized from what minifying leaves (val5 tldraw 1). No minify
       // line means no minify claim: a dev-server page (its modules are not minified, so no build saving; val6 review 1), a file all
@@ -460,7 +591,7 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
       const base = c.transferBytes - minifySaved;
       if (fileLine) {
         const inline = isInlineChunk(c.url, pages[i].pageUrl);
-        const file = fileFinding(c, unusedShare, key, inline, pages[i].pageUrl, base);
+        const file = fileFinding(c, unusedShare, key, inline, pages[i].pageUrl, base, inline ? undefined : mixed.get(c.url));
         // A CSS file's or an inline block's tiny saving is not a finding (see tinySaving); a first-party JS file's line stands as before.
         if (!((c.kind === "css" || inline) && tinySaving(file.savedBytes, c))) perPage[i].push(file);
       }
@@ -511,6 +642,9 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
     for (const flagged of judged[i] ? everywhere : []) {
       const item = itemsPerPage[i].find((x) => x.key === flagged.key);
       if (item === undefined) continue;
+      const chunk = pages[i].chunks.find((c) => c.url === item.url);
+      const names = chunk !== undefined ? namesLabel(chunk) : undefined;
+      const pair = mixed.get(item.url);
       out.push({
         id: `js:unused:${hash(flagged.key)}`,
         kind: "js",
@@ -518,9 +652,14 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
         bytes: item.bytes,
         savedBytes: item.bytes,
         estimate: false,
-        title: `${shown(flagged.key, 80)} is loaded on all ${flagged.pages} pages and ${pct(flagged.usedShare)} used`,
-        fix: ["remove it, or load it only where it is used"],
-        details: { pages: flagged.pages, usedShare: flagged.usedShare },
+        title: `${shown(flagged.key, 80)}${names === undefined ? "" : ` (${names})`} is loaded on all ${flagged.pages} pages and ${pct(flagged.usedShare)} used`,
+        fix: pair === undefined ? ["remove it, or load it only where it is used"] : [mixedFixOf(pair), "remove it, or load it only where it is used"],
+        details: {
+          pages: flagged.pages,
+          usedShare: flagged.usedShare,
+          ...(chunk?.names !== undefined ? { modules: chunk.names.map((m) => shown(m.name, 200)) } : {}),
+          ...(pair !== undefined ? { mixed: true } : {}),
+        },
       });
     }
 
