@@ -584,20 +584,15 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
   // all, whatever their route types. (The per-route rule is for "did not run during load", see neverRunFindings.)
   const runJudged = pages.length >= MIN_JUDGED_PAGES;
   const judged = pages.map(() => runJudged);
-  // A file prefetched on any page is not "loaded on all N pages and unused": its prefetch line is its finding (see prefetchFinding).
-  // Only a file prefetched on every page it appears on is dropped: where it is markup-named or lazyUnrun on another page, it still counts.
-  const appearing = new Map<string, number>();
-  const prefetching = new Map<string, number>();
-  pages.forEach((page, i) =>
-    itemsPerPage[i].forEach((item) => {
-      appearing.set(item.key, (appearing.get(item.key) ?? 0) + 1);
-      if (page.chunks.some((c) => c.url === item.url && isPrefetch(c, page.pageUrl))) prefetching.set(item.key, (prefetching.get(item.key) ?? 0) + 1);
-    }),
+  // A file is judged "loaded on all N pages and unused" only on the pages where it is not prefetched route code: where it is
+  // prefetched, its prefetch line is its finding (see prefetchFinding). So a file prefetched on most pages but named by the markup
+  // on one page is counted on that one page only, and is not "on all pages" unless it is up front on enough of them.
+  const itemsJudged = pages.map((page, i) =>
+    itemsPerPage[i].filter((item) => !page.chunks.some((c) => c.url === item.url && isPrefetch(c, page.pageUrl))),
   );
-  const prefetchKeys = new Set([...appearing].filter(([key, n]) => prefetching.get(key) === n).map(([key]) => key));
   const everywhere = unusedEverywhere(
-    pages.flatMap((page, i) => (judged[i] ? [{ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) }] : [])),
-  ).filter((f) => !prefetchKeys.has(f.key));
+    pages.flatMap((page, i) => (judged[i] ? [{ pageUrl: page.pageUrl, items: itemsJudged[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) }] : [])),
+  );
   const flaggedKeys = new Set(everywhere.map((f) => f.key));
   const mixed = mixedChunks(pages);
   for (let i = 0; i < pages.length; i++) {
@@ -679,7 +674,7 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
     }
 
     for (const flagged of judged[i] ? everywhere : []) {
-      const item = itemsPerPage[i].find((x) => x.key === flagged.key);
+      const item = itemsJudged[i].find((x) => x.key === flagged.key);
       if (item === undefined) continue;
       const chunk = pages[i].chunks.find((c) => c.url === item.url);
       const names = chunk !== undefined ? namesLabel(chunk) : undefined;

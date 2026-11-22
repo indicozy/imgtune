@@ -292,11 +292,20 @@ describe("request timing and load time (the prefetch split)", () => {
 });
 
 describe("prefetch judged per page for the cross-page finding", () => {
-  it("keeps a file in the unused-everywhere finding when it is prefetch on only some pages", async () => {
+  it("counts a file only where it is not prefetch: prefetch on one page and up front on another is not 'on all pages'", async () => {
     const prefetch = chunk({ url: ROUTE, usedBytes: 0, markupNamed: false, maxViewUsedShare: 0, transferBytes: 4096 });
     const named = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, maxViewUsedShare: 0, transferBytes: 4096 });
     const perPage = await jsCssFindings([page("/", [prefetch]), page("/cart", [named], "cart")]);
     expect(perPage[0].findings.some((f) => f.details?.prefetch === true)).toBe(true);
+    for (const p of perPage) expect(idOf(p.findings, "js:unused:")).toBeUndefined();
+    const onCart = perPage[1].findings.filter((f) => f.url === ROUTE);
+    expect(onCart.some((f) => f.savedBytes > 0)).toBe(true);
+    expect(perPage[0].findings.filter((f) => f.url === ROUTE).every((f) => f.savedBytes === 0)).toBe(true);
+  });
+
+  it("keeps the unused-everywhere finding for a file up front on every page", async () => {
+    const named = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, maxViewUsedShare: 0, transferBytes: 4096 });
+    const perPage = await jsCssFindings([page("/", [named]), page("/cart", [named], "cart")]);
     expect(idOf(perPage[1].findings, "js:unused:")?.title).toMatch(/is loaded on all 2 pages and 0% used$/);
   });
 
