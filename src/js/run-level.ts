@@ -2,8 +2,8 @@
 // run, so they run once after all pages (here), and their findings are merged into each page's resources. Also the text lines
 // of the JavaScript and CSS section, and the merge of a page's resource findings with these.
 
-import { devServerFindings, isPrefetchFinding, PREFETCH_TEXT_ROWS, type ChunkInput, type ModuleName } from "./findings.js";
-import { namesFor } from "./next-modules.js";
+import { devServerFindings, isPrefetchFinding, PREFETCH_TEXT_ROWS, type ChunkInput } from "./findings.js";
+import { namesOfChunk, type NextBuild } from "./next-modules.js";
 import { EMBED_VENDORS, hostOfVendor } from "../embeds.js";
 import { findingTier, resourceTotalsLine } from "../resources/report.js";
 import type { ResourceFinding } from "../resources/types.js";
@@ -63,29 +63,26 @@ export function withRouteTypes(inputs: PageJsCssInput[], routeTypeOf: (url: stri
   return inputs.map((input) => ({ ...input, routeType: routeTypeOf(input.pageUrl) }));
 }
 
-/** The names of the modules a build's manifests give, by module id (see next-modules.ts). */
-export type ModuleNames = ReadonlyMap<string, ModuleName>;
-
-/** A chunk with the names of its modules, when it has module ids and the build named some of them. */
-function namedChunk(c: ChunkInput, names: ModuleNames): ChunkInput {
+/** A chunk with the names of its modules, when it has module ids and the build names some of them (see namesOfChunk). */
+function namedChunk(c: ChunkInput, build: NextBuild, url: string): ChunkInput {
   if (c.moduleIds === undefined || c.hasMap) return c;
-  const found = namesFor(c.moduleIds, names);
+  const found = namesOfChunk(url, c.moduleIds, build);
   return found === undefined ? c : { ...c, names: found };
 }
 
 /**
  * The run-level pass: the findings of every page with a JS and CSS input, from all of the pages together. `locate` fills the
- * import locators of the findings (see locate-imports.ts) when the run has a project root; it is optional. `moduleNames` names the
+ * import locators of the findings (see locate-imports.ts) when the run has a project root; it is optional. `build` names the
  * modules of the chunks that have no source map (from the project's build, see next-modules.ts); it is optional.
  */
 export async function runJsCssFindings(
   inputs: PageJsCssInput[],
   routeTypeOf: (url: string) => string,
   locate?: (findings: ResourceFinding[]) => Promise<void>,
-  moduleNames?: ModuleNames,
+  build?: NextBuild,
 ): Promise<Map<string, PageJsCssFindings>> {
   const routed = withRouteTypes(inputs, routeTypeOf);
-  const pages = moduleNames === undefined || moduleNames.size === 0 ? routed : routed.map((page) => ({ ...page, chunks: page.chunks.map((c) => namedChunk(c, moduleNames)) }));
+  const pages = build === undefined || build.names.size === 0 ? routed : routed.map((page) => ({ ...page, chunks: page.chunks.map((c) => namedChunk(c, build, c.url)) }));
   const perPage = await jsCssFindings(pages);
   const all = perPage.flatMap((p) => p.findings);
   if (locate !== undefined && all.length > 0) await locate(all);

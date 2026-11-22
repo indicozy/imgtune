@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { namesFor, nameOfKey, NAMES_MAX, parseClientManifest, readNextModules } from "../../src/js/next-modules.js";
+import { moduleRootOf, namesOfChunk, readNextBuild, servedNameOf, namesFor, nameOfKey, NAMES_MAX, parseClientManifest, type NextBuild } from "../../src/js/next-modules.js";
+import { runJsCssFindings } from "../../src/js/run-level.js";
+import type { PageJsCssInput } from "../../src/js/page-input.js";
 
 const MANIFEST = `globalThis.__RSC_MANIFEST["/cart"] = {"clientModules":{` +
   `"[project]/src/customComponents/cart/Cart.jsx":{"id":123,"chunks":["static/chunks/a.js"]},` +
@@ -51,7 +53,7 @@ describe("namesFor", () => {
   });
 });
 
-describe("readNextModules", () => {
+describe("readNextBuild and the chunk guard", () => {
   let root: string;
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "imgtune-next-"));
@@ -60,16 +62,76 @@ describe("readNextModules", () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it("reads the client-reference manifests under .next/server/app", async () => {
-    const dir = join(root, ".next", "server", "app", "cart");
-    await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, "page_client-reference-manifest.js"), MANIFEST);
-    const names = await readNextModules(root);
-    expect(names.get("123")?.name).toBe("src/customComponents/cart/Cart.jsx");
-    expect(names.get("abc")?.name).toBe("framer-motion");
+  async function fixtureBuild(buildId: boolean, chunk = "abc123.js"): Promise<void> {
+    const app = join(root, ".next", "server", "app", "cart");
+    await mkdir(app, { recursive: true });
+    await writeFile(join(app, "page_client-reference-manifest.js"), MANIFEST);
+    await mkdir(join(root, ".next", "static", "chunks"), { recursive: true });
+    await writeFile(join(root, ".next", "static", "chunks", chunk), "");
+    if (buildId) await writeFile(join(root, ".next", "BUILD_ID"), "build-1");
+  }
+
+  it("reads the names and the chunk files when .next/BUILD_ID exists", async () => {
+    await fixtureBuild(true);
+    const build = await readNextBuild(root);
+    expect(build?.names.get("123")?.name).toBe("src/customComponents/cart/Cart.jsx");
+    expect(build?.chunkFiles.has("abc123.js")).toBe(true);
   });
 
-  it("gives no names, and does not fail, without a build folder", async () => {
-    expect((await readNextModules(root)).size).toBe(0);
+  it("gives no build without .next/BUILD_ID, so nothing is named", async () => {
+    await fixtureBuild(false);
+    expect(await readNextBuild(root)).toBeUndefined();
+    expect(await readNextBuild(join(root, "missing"))).toBeUndefined();
+  });
+
+  it("names a served chunk only when its file name is one of the build's chunk files", async () => {
+    await fixtureBuild(true);
+    const build = (await readNextBuild(root)) as NextBuild;
+    expect(namesOfChunk("https://shop.example/_next/static/chunks/abc123.js", ["123"], build)?.[0]?.name).toBe(
+      "src/customComponents/cart/Cart.jsx",
+    );
+    // A chunk the build does not hold (another build, a renamed file) is not named, even with a matching module id.
+    expect(namesOfChunk("https://shop.example/_next/static/chunks/other999.js", ["123"], build)).toBeUndefined();
+    expect(namesOfChunk("not a url", ["123"], build)).toBeUndefined();
+  });
+
+  it("compares the decoded last path segment of the served URL", () => {
+    expect(servedNameOf("https://shop.example/_next/static/chunks/a%20b.js?v=2")).toBe("a b.js");
+  });
+
+  it("does not name a mismatched chunk in a run (the guard reaches the findings)", async () => {
+    await fixtureBuild(true);
+    const build = (await readNextBuild(root)) as NextBuild;
+    const chunk = (url: string) => ({
+      url,
+      kind: "js" as const,
+      totalBytes: 1000,
+      usedBytes: 0,
+      transferBytes: 400,
+      modules: [],
+      hasMap: false,
+      markupNamed: true,
+      moduleIds: ["123"],
+    });
+    const page = (url: string): PageJsCssInput => ({ pageUrl: "https://shop.example/cart", afterScroll: true, chunks: [chunk(url)] });
+    const [named, unnamed] = [
+      await runJsCssFindings([page("https://shop.example/_next/static/chunks/abc123.js")], () => "cart", undefined, build),
+      await runJsCssFindings([page("https://shop.example/_next/static/chunks/other999.js")], () => "cart", undefined, build),
+    ];
+    expect(named.get("https://shop.example/cart")?.findings[0].details?.modules).toEqual(["src/customComponents/cart/Cart.jsx"]);
+    expect(unnamed.get("https://shop.example/cart")?.findings[0].details?.modules).toBeUndefined();
+  });
+});
+
+describe("moduleRootOf: which runs name the modules", () => {
+  const cwd = "/work/app";
+  it("names nothing without --dev or --root", () => {
+    expect(moduleRootOf({}, cwd)).toBeUndefined();
+  });
+
+  it("uses the cwd for --dev alone, and --root (resolved against the cwd) when it is given", () => {
+    expect(moduleRootOf({ dev: "http://localhost:3000" }, cwd)).toBe(resolve(cwd));
+    expect(moduleRootOf({ dev: "http://localhost:3000", root: "web" }, cwd)).toBe(join(cwd, "web"));
+    expect(moduleRootOf({ root: "/abs/app" }, cwd)).toBe("/abs/app");
   });
 });
