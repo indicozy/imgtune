@@ -67,9 +67,11 @@ your own app with a project root. If the root holds a Next.js build in `.next`, 
 `.next/server/app`. It then names the project files and packages each chunk holds, up to eight. imgtune reads the manifests as text.
 It never runs them. A chunk with a source map keeps the names from its source map.
 
-**Mixed chunks.** A chunk that the markup loads up front can hold code from two or more folders. If the pages barely use it, every page
-downloads both. imgtune flags such a chunk. The fix names both folders and says to import the one used only where it is used. The
-bundler can then split the chunk. The saving stays the unused bytes.
+**Mixed chunks.** A chunk that the markup loads up front can hold code that almost every route uses and code that only a few routes
+use. If the pages barely use the chunk, every page downloads both. imgtune flags such a chunk. The route counts come from the client
+manifests, so imgtune sees only modules that a manifest lists ("use client" files that a server component imports). A plain module
+that a client component imports has no manifest entry, so imgtune cannot name it or flag it. The fix names both modules and says to
+import the rarely used one only where it is used. The bundler can then split the chunk. The saving stays the unused bytes.
 
 ## Flags and options
 
