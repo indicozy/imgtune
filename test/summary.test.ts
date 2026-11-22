@@ -69,6 +69,14 @@ describe("renderSummary", () => {
     expect(text).toMatch(/\/p\/one-1\s+200\.0\s+25\.0%\s+25\.0%\s+\+0\.0/);
   });
 
+  it("prints deep pages with no image bytes as 0 KB/view and 0% without NaN, Infinity or a missing value", () => {
+    const deep = [okPage("https://shop.example/a/one-1", 0, 0), okPage("https://shop.example/b/two-1", 0, 0)];
+    const text = renderSummary(input({ deep, survey: [], callSites: [] }));
+    expect(text).toMatch(/^deep: 2 page\(s\) full-scanned, 2 ok, 0 failed \(2 of 2 shown, worst first\)$/m);
+    expect(text).toMatch(/\/a\/one-1\s+0\.0\s+0\.0%\s+0\.0%\s+\+0\.0/);
+    expect(text).not.toMatch(/NaN|Infinity|undefined|null/);
+  });
+
   it("prints a call site by its file:line, or as not located with the reason", () => {
     const text = renderSummary(input());
     expect(text).toMatch(/1\. {3}99\.0 KB {2}not located: search ProductTile in src\/\*\*\/\*\.tsx {2}2 img, 3 page\(s\)/);
