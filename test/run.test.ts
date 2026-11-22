@@ -159,7 +159,9 @@ describe("imgtune run on a local site", () => {
     expect(output).toMatch(/^warnings:$/m);
     expect(output).toMatch(/1 linked stylesheet\(s\) from "127\.0\.0\.1:\d+" did not load/);
     expect(output).not.toMatch(/after the fix/);
-    expect(output).toMatch(/call sites by saving per view/);
+    // The LCP image is listed first, so the title names the LCP order (see summary.ts callSiteBlock).
+    expect(output).toMatch(/call sites, LCP images first, then by saving per view \(top 1 of 1\):/);
+    expect(output).toMatch(/^ {3}1\. {3}14\.3 KB LCP {2}body > img/m);
     expect(output).toMatch(/next:\n {2}locate: imgtune scan <dev-url> --locate-only --from .+\n {2}imgtune hints .+\/deep\/\*\.json --limit 10/);
     expect(logs.some((m) => m.startsWith("survey:"))).toBe(true);
   }, 300_000);
