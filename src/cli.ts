@@ -265,6 +265,7 @@ Options:
   --fail-over <pct>               exit 3 when a deep page's exact + est. share is above this percentage (default: never)
   --markdown <file>               write the PR-comment Markdown summary of the run (the diff's, or the report's)
   --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
+  --keep-drift                    diff check: count the drift-prone resource changes (dev-server, third-party, font, group) too
   -h, --help                      show this help
 `;
 
@@ -316,6 +317,7 @@ Options:
   --fail-over <pct>               exit 3 when a deep page's exact + est. share is above this percentage (default: never)
   --markdown <file>               write the PR-comment Markdown summary of the run (the diff's, or the report's)
   --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
+  --keep-drift                    diff check: count the drift-prone resource changes (dev-server, third-party, font, group) too
   -h, --help                      show this help
 `;
 

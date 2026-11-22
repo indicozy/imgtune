@@ -10,6 +10,7 @@ import type { ImageRecord } from "../images.js";
 import type { PageResult } from "../remote.js";
 import type { ResourceFinding } from "../resources/types.js";
 import type { DiffItem } from "./classify.js";
+import { isGroupFinding } from "./drift.js";
 import { repoPathOf } from "./paths.js";
 
 /** The mean bytes per view of an image or video: the measured viewports' served bytes, averaged (0 when none). */
@@ -148,6 +149,7 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
       detail: [finding.title, ...finding.fix],
       alt: resourceAltOf(finding),
       ...(isRunLevel(finding) ? { runLevel: true } : {}),
+      resource: { kind: finding.kind, url: finding.url, group: isGroupFinding(finding) },
     });
   }
   return items;
