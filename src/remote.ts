@@ -2353,11 +2353,56 @@ async function settledView(
     if (view && navigations() === start) return view;
     if (repeat === MAX_POST_LOAD_NAVIGATIONS) {
       if (last) return last;
+      // A page that navigates in bursts may settle a moment later: one last quick read after its navigations go quiet.
+      const late = await quietReadAfterNavigations(page, navigations, loadCapMs, light, withVideos);
+      if (late) return late;
       throw new Error(`the page kept navigating after load (${MAX_POST_LOAD_NAVIGATIONS + 1} attempts)`);
     }
     quick = true;
     // The new document settles first: its load event, or the cap if it never comes.
     await waitForLoadWithin(page, loadCapMs).catch(() => false);
+  }
+}
+
+/** How long the navigation count must stay the same before a page counts as settled (quietReadAfterNavigations). */
+const NAVIGATIONS_QUIET_MS = 1500;
+
+/**
+ * Resolves once `navigations()` has not changed for `quietMs`, polling every `pollMs`. Gives up at `capMs` in total (it then
+ * resolves anyway, with the page still moving).
+ */
+export async function waitForNavigationsQuiet(navigations: () => number, quietMs: number, capMs: number, pollMs = 100): Promise<void> {
+  const deadline = Date.now() + capMs;
+  let seen = navigations();
+  let since = Date.now();
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    const now = navigations();
+    if (now !== seen) {
+      seen = now;
+      since = Date.now();
+    } else if (Date.now() - since >= quietMs) return;
+  }
+}
+
+/**
+ * The last try of settledView, after every attempt was cut by a navigation: waits until the navigations are quiet, the new
+ * document's load event (or the cap), then one quick light read with no scroll pass. Undefined when that read is cut off too.
+ */
+async function quietReadAfterNavigations(
+  page: Page,
+  navigations: () => number,
+  loadCapMs: number,
+  light: boolean,
+  withVideos: boolean,
+): Promise<PageView | undefined> {
+  await waitForNavigationsQuiet(navigations, NAVIGATIONS_QUIET_MS, loadCapMs);
+  await waitForLoadWithin(page, loadCapMs).catch(() => false);
+  try {
+    return await readView(page, light, withVideos, true);
+  } catch (err) {
+    if (!isNavigationError(err)) throw err;
+    return undefined;
   }
 }
 
