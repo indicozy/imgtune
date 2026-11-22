@@ -534,9 +534,12 @@ function neverRunFindings(pages: PageJsCss[], perPage: ResourceFinding[][], note
   }
 }
 
-/** The note for a route type that has too few scanned pages to judge "never runs" or "loaded on all N pages" (not a finding). */
+/**
+ * The note for a route type that has too few scanned pages to judge the "did not run during load" check (not a finding). It names
+ * the check, and the route type it counts pages of.
+ */
 function notJudgedNote(routeType: string, pagesScanned: number): string {
-  return `not judged: ${shown(routeType, 60)} has ${pagesScanned} scanned page${pagesScanned === 1 ? "" : "s"} (needs ${MIN_JUDGED_PAGES})`;
+  return `not judged: "did not run during load" check for ${shown(routeType, 60)} has ${pagesScanned} scanned page${pagesScanned === 1 ? "" : "s"} of its route type (needs ${MIN_JUDGED_PAGES})`;
 }
 
 /** The duplicate finding for a page: the saving is the transfer bytes of every copy but the largest. */

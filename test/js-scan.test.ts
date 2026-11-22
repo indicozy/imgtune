@@ -92,7 +92,7 @@ describe("the JS and CSS weight check in a scan", () => {
       // its route gets one not-judged line.
       expect(findings.find((f) => f.kind === "js" && f.details?.module === "src/chart.js")).toBeUndefined();
       expect(findings.some((f) => f.title.startsWith("not judged: "))).toBe(false);
-      expect(result.jsNotes).toEqual([expect.stringMatching(/^not judged: .+ has 1 scanned page \(needs 2\)$/)]);
+      expect(result.jsNotes).toEqual([expect.stringMatching(/^not judged: "did not run during load" check for .+ has 1 scanned page of its route type \(needs 2\)$/)]);
 
       // The stylesheet is small: its unused saving is under 1 KB, so no line reports it (a tiny saving is not a finding).
       const unused = findings.find((f) => f.kind === "css" && f.url === `${base}/site.css` && f.savedBytes > 0);

@@ -396,8 +396,8 @@ the module, or of the package, in the project. Other runs leave it out. The JSON
 text output shows the 10 heaviest.
 
 A page file may also have `jsNotes`: an array of strings, absent when there are none. The notes of the JavaScript and CSS check
-that are not findings: a route type with too few scanned pages to judge "never runs" (`not judged: <route> has 1 scanned page
-(needs 2)`), and the dev-server build note (`dev-server build code not judged; scan a production build`). A note is not in
+that are not findings: the "did not run during load" check of a route type with too few scanned pages to judge (`not judged:
+"did not run during load" check for <route> has 1 scanned page of its route type (needs 2)`), and the dev-server build note (`dev-server build code not judged; scan a production build`). A note is not in
 `resources`, the hints, the totals or any saving; it is text for the reader. The text output prints each one as
 `JavaScript: <note>`.
 

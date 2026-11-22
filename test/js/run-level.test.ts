@@ -176,7 +176,7 @@ describe("runJsCssFindings", () => {
     expect(result.get(`${SITE}/p/1`)!.findings.some((f) => f.id.includes(":never:"))).toBe(true);
     expect(result.get(`${SITE}/`)!.findings.some((f) => f.id.includes(":never:"))).toBe(false);
     // The route with one page is not judged: a note of its page, not a finding.
-    expect(result.get(`${SITE}/`)!.notes).toEqual(["not judged: home has 1 scanned page (needs 2)"]);
+    expect(result.get(`${SITE}/`)!.notes).toEqual(["not judged: \"did not run during load\" check for home has 1 scanned page of its route type (needs 2)"]);
     expect(result.get(`${SITE}/`)!.findings.some((f) => f.title.startsWith("not judged"))).toBe(false);
   });
 
@@ -386,7 +386,7 @@ describe("an executed script is not an unused preload, and claims stay within a 
 
 describe("a page's JavaScript notes", () => {
   it("prints a not-judged note as a note of the page, and adds no JavaScript section for it", () => {
-    const note = "not judged: product has 1 scanned page (needs 2)";
+    const note = "not judged: \"did not run during load\" check for product has 1 scanned page of its route type (needs 2)";
     const text = renderPage({ ...okPage(`${SITE}/p/1`, 25, 10), jsNotes: [note] }, false).join("\n");
     expect(text).toContain(`JavaScript: ${note}`);
     expect(text).not.toContain("JavaScript and CSS");

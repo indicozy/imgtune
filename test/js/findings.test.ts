@@ -281,7 +281,7 @@ describe("never runs", () => {
     expect(found.findings.filter((f) => f.id.includes(":never:"))).toEqual([]);
     // The note is not a resource: it is no finding, so no hint, total or saving can come from it.
     expect(found.findings.some((f) => f.title.startsWith("not judged: "))).toBe(false);
-    expect(found.notes).toEqual(["not judged: product has 1 scanned page (needs 2)"]);
+    expect(found.notes).toEqual(["not judged: \"did not run during load\" check for product has 1 scanned page of its route type (needs 2)"]);
   });
 
   it("writes the not-judged note once per route type, not once per file", async () => {
