@@ -376,7 +376,7 @@ need different widths, `shared component: pass sizes per caller` with each page'
 bytes are left out (the scan's `no saving` note; the count is printed). Each
 entry's saving is split into sizes, resize and quality when the scan gave the split. With `--format json` the default output is an
 object with `page`, `groups`, `images`, `offset`, `limit` and `callSites` (each with `key`, `file`, `line`, `component`,
-`count`, `pages`, `saved`, `sizes`, `ids` and its `hints`). With `--flat`, it is `page`, `total`, `offset`, `limit` and
+`count`, `pages`, `saved`, `sizes`, `ids` and its `hints`; `lcp: true` when the call site holds the LCP image, absent otherwise). With `--flat`, it is `page`, `total`, `offset`, `limit` and
 `hints`. Each hint has the fields `id`, `page`, `component`, `file`, `line`, `kind`, `verified`, `testid`, `alt`, `classes`,
 `find`, `selector`, `sizes`, `srcset`, `rendered`, `width`, `quality`, `format`, `bytes`, `rung` and `notes`. The `bytes` field
 has `saved` and `addedForSharpness` (both per page view), and `sizes`, `resize` and `quality` when the scan gave the split. See

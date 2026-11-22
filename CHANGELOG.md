@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+- The run summary still lists call sites with LCP images first. An LCP row is marked, and the list title says so when a shown row is an LCP image. Rows that save 0.0 KB are left out when another row saves. If no row saves, one line says "call sites: no saving found".
+
+- Without `--dev`, no call site is located, so rows no longer repeat "not located: no source found". One line under the block says to re-run with `--dev` to find the file and line of each call site.
+
+- The vector line prints only when an image was traced to a smaller SVG.
+
+- The videos block leaves out a page whose video KB per view, KB per play and saveable are all 0.
+
+- `hints --format json` call sites carry `lcp: true` when the call site holds the LCP image. The key is absent otherwise.
+
 ## 0.4.0 (2026-11-16)
 
 - A colour-scheme copy (an image hidden in the light scheme and shown in the dark one by the system setting) is loaded and kept as a record with

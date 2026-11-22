@@ -1489,6 +1489,23 @@ export function videoTotalsLine(videos: VideoRecord[]): string | undefined {
 }
 
 /**
+ * True when some video of the list has bytes the summary prints as non-zero KB: a per-view, per-play or saveable total, or a
+ * loaded-but-not-shown video. The summary leaves a page out when this is false (the same rounding as the printed line).
+ */
+export function videosHaveBytes(videos: VideoRecord[]): boolean {
+  if (hiddenVideoTotalOf(videos) !== undefined) return true;
+  const files = onePerFile(videos);
+  const savings = files.map(videoSavingOf);
+  const values = [
+    ...files.map((v) => v.bytes.perView),
+    ...files.map((v) => v.bytes.perPlay),
+    ...savings.map((s) => s.view),
+    ...savings.map((s) => s.play),
+  ];
+  return values.some((bytes) => Math.round(bytes / 1024) > 0);
+}
+
+/**
  * The loaded-but-not-shown total of some videos: the records that have a hidden fix, their count and bytes per view. A file
  * several hidden records share (the same src) counts its bytes once, at its largest record, as the images do (hiddenTotalsOf).
  */
@@ -1843,6 +1860,7 @@ export async function hintsCommand(argv: string[], cwd: string): Promise<{ outpu
           count: group.hints.length,
           pages: group.pages.map((p) => pathOf(p)),
           saved: group.saved,
+          ...(group.hints.some((h) => h.lcp === true) ? { lcp: true } : {}),
           sizes: combinedSizes(group),
           sizesFitted: groupSizesOf(group) ?? null,
           srcset: groupSrcsetOf(group) ?? null,

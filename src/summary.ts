@@ -2,7 +2,7 @@
 // MAX_SUMMARY_LINES lines, so an agent decides the next step from it without opening the JSON.
 import { readdir, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { hiddenVideoSummaryLine, hintsCommand, videoTotalsLine } from "./hints.js";
+import { hiddenVideoSummaryLine, hintsCommand, videosHaveBytes, videoTotalsLine } from "./hints.js";
 import { safeText, shellWord } from "./text.js";
 import { APPROX_MARK, APPROX_NOTE, pageFileName, type PageResult, siteNumbers, surveyLabelOf } from "./remote.js";
 import { vectorLine } from "./vector-phase.js";
@@ -41,6 +41,10 @@ export interface CallSite {
   pages: number;
   /** For a call site with no file:line: why it is not located. */
   reason?: string;
+  /** The call site's largest contentful paint at some viewport: listed first, marked LCP. */
+  lcp?: boolean;
+  /** For a call site with no file:line: the element's selector (the label of the row when no component is known). */
+  selector?: string;
 }
 
 /** Everything the renderer prints. The loaders build it from a run directory or from scan files. */
@@ -58,6 +62,8 @@ export interface SummaryInput {
   deep: PageResult[];
   /** Call sites worst first; undefined when the hints were not read. */
   callSites?: CallSite[];
+  /** Whether the run had --dev (so the call sites were located). Undefined (a scan of files): rows print as before. */
+  devRan?: boolean;
   stop?: { reason: string; fix: string };
   warnings: string[];
   next: string[];
@@ -110,11 +116,14 @@ export function renderSummary(input: SummaryInput): string {
   if (input.survey !== undefined) lines.push(...surveyBlock(input.survey, input.surveyLabel, input.routes), "");
   else if (input.surveyLabel !== undefined) lines.push(safeText(input.surveyLabel), "");
   if (input.deep.length > 0) lines.push(...deepBlock(input.deep), "");
-  const vector = vectorLine(input.deep);
+  // The vector line only when an image was traced to a smaller SVG: a line of zeros is noise.
+  const traced = input.deep.some((p) => (p.images ?? []).some((i) => i.fix.vector?.passed === true && (i.fix.vector.savedPerView ?? 0) > 0));
+  const vector = traced ? vectorLine(input.deep) : undefined;
   if (vector !== undefined) lines.push(vector, "");
   const withVideo = input.deep.filter((p) => p.status === "ok" && (p.videos ?? []).length > 0);
-  if (withVideo.length > 0) lines.push(...videoBlock(withVideo), "");
-  if (input.callSites !== undefined) lines.push(...callSiteBlock(input.callSites), "");
+  const videoLines = withVideo.length > 0 ? videoBlock(withVideo) : [];
+  if (videoLines.length > 0) lines.push(...videoLines, "");
+  if (input.callSites !== undefined) lines.push(...callSiteBlock(input.callSites, input.devRan), "");
   if (input.warnings.length > 0) lines.push(...listBlock("warnings", input.warnings, WARNING_ROWS), "");
   if (input.next.length > 0) lines.push(...listBlock("next", input.next, NEXT_ROWS));
   while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
@@ -180,7 +189,10 @@ const exactOf = (page: PageResult): number => {
 };
 
 /** The deep pages with a `<video>`: one line each, the page's video totals (per view, per play, saveable est.). */
-function videoBlock(pages: PageResult[]): string[] {
+function videoBlock(all: PageResult[]): string[] {
+  // A page whose videos show no KB (per view, per play, saveable) is left out; no page left means no block.
+  const pages = all.filter((page) => videosHaveBytes(page.videos ?? []));
+  if (pages.length === 0) return [];
   const shown = Math.min(DEEP_ROWS, pages.length);
   const lines = [`videos: ${pages.length} deep page(s) with <video> (${shown} of ${pages.length} shown)`];
   for (const page of pages.slice(0, DEEP_ROWS)) {
@@ -191,13 +203,14 @@ function videoBlock(pages: PageResult[]): string[] {
   const hiddenLine = hiddenVideoSummaryLine(hidden.map((h) => h.video));
   if (hiddenLine !== undefined) {
     lines.push(`  ${hiddenLine}`);
-    const rows = [...hidden].sort((a, b) => (b.video.hidden?.perViewBytes ?? 0) - (a.video.hidden?.perViewBytes ?? 0)).slice(0, HIDDEN_VIDEO_ROWS);
+    const sizable = [...hidden].filter((h) => Math.round((h.video.hidden?.perViewBytes ?? 0) / 1024) > 0);
+    const rows = sizable.sort((a, b) => (b.video.hidden?.perViewBytes ?? 0) - (a.video.hidden?.perViewBytes ?? 0)).slice(0, HIDDEN_VIDEO_ROWS);
     for (const row of rows) {
       const hiddenFix = row.video.hidden as NonNullable<VideoRecord["hidden"]>;
       const where = row.video.locator.file !== undefined ? `${row.video.locator.file}:${row.video.locator.line ?? 0}` : row.video.locator.selector;
       lines.push(`    ${JSON.stringify(safeText(where))}  hidden at ${hiddenFix.viewports.length} of ${hiddenFix.of}  ${kb(hiddenFix.perViewBytes)}/view  ${hiddenFix.action}`);
     }
-    if (hidden.length > rows.length) lines.push(`    (+${hidden.length - rows.length} more: see imgtune hints)`);
+    if (sizable.length > rows.length) lines.push(`    (+${sizable.length - rows.length} more: see imgtune hints)`);
   }
   return lines;
 }
@@ -205,18 +218,40 @@ function videoBlock(pages: PageResult[]): string[] {
 /** The loaded-but-not-shown video rows the summary lists per run. */
 const HIDDEN_VIDEO_ROWS = 5;
 
-function callSiteBlock(sites: CallSite[]): string[] {
-  if (sites.length === 0) return ["call sites by saving per view: none (no deep page has a fix hint)"];
-  const lines = [`call sites by saving per view (top ${Math.min(CALL_SITE_ROWS, sites.length)} of ${sites.length}):`];
-  sites.slice(0, CALL_SITE_ROWS).forEach((site, index) => {
+/**
+ * The call sites, LCP images first (the order the hints give), then by saving. A row that saves 0.0 KB is left out when some
+ * row saves; with no saving at all, one line says so. `devRan` false (no --dev, nothing located): the rows drop the repeated
+ * "not located: no source found" and one line under the block says how to locate them.
+ */
+function callSiteBlock(all: CallSite[], devRan?: boolean): string[] {
+  if (all.length === 0) return ["call sites by saving per view: none (no deep page has a fix hint)"];
+  const sites = all.filter((site) => (site.saved / 1024).toFixed(1) !== "0.0");
+  if (sites.length === 0) return ["call sites: no saving found"];
+  const shown = sites.slice(0, CALL_SITE_ROWS);
+  const title = shown.some((site) => site.lcp === true) ? "call sites, LCP images first, then by saving per view" : "call sites by saving per view";
+  const lines = [`${title} (top ${shown.length} of ${sites.length}):`];
+  shown.forEach((site, index) => {
     const saved = `${(site.saved / 1024).toFixed(1)} KB`.padStart(9);
-    const where =
-      site.file !== undefined
-        ? `${trim(`${site.file}:${site.line ?? 0}`, 52)}${site.component !== undefined ? ` (${trim(site.component, 20)})` : ""}`
-        : `not located: ${trim(site.reason ?? "no source found", 60)}`;
-    lines.push(`  ${String(index + 1).padStart(2)}. ${saved}  ${where}  ${site.count} img, ${site.pages} page(s)`);
+    const head = `  ${String(index + 1).padStart(2)}. ${saved}${site.lcp === true ? " LCP" : ""}`;
+    const tail = `${site.count} img, ${site.pages} page(s)`;
+    const where = callSiteWhere(site, devRan);
+    lines.push(where === "" ? `${head}  ${tail}` : `${head}  ${where}  ${tail}`);
   });
+  if (devRan === false && shown.some((site) => site.file === undefined)) {
+    lines.push("no source files: re-run with --dev <your dev server origin> to find the file and line of each call site");
+  }
   return lines;
+}
+
+/** The place of a call site row: its file:line, or (not located) its search hint, else its component or selector. */
+function callSiteWhere(site: CallSite, devRan?: boolean): string {
+  if (site.file !== undefined) return `${trim(`${site.file}:${site.line ?? 0}`, 52)}${site.component !== undefined ? ` (${trim(site.component, 20)})` : ""}`;
+  if (devRan === false) {
+    if (site.reason?.startsWith("search ") === true) return trim(site.reason, 60);
+    const label = site.component ?? site.selector;
+    return label === undefined ? "" : trim(label, 60);
+  }
+  return `not located: ${trim(site.reason ?? "no source found", 60)}`;
 }
 
 /** A titled list: the count in the title, and only the first `limit` rows. */
@@ -311,15 +346,16 @@ async function callSitesOf(files: string[], cwd: string, qualities?: string): Pr
 
 /** The call sites of the hints JSON (the `callSites` of `hints --format json`). */
 export function callSitesFromJson(text: string): CallSite[] {
-  const body = JSON.parse(text) as { callSites?: { saved: number; file?: string | null; line?: number | null; component?: string[]; count: number; pages: string[]; hints?: { find?: { component: string; glob: string } }[] }[] };
+  const body = JSON.parse(text) as { callSites?: { saved: number; lcp?: boolean; file?: string | null; line?: number | null; component?: string[]; count: number; pages: string[]; hints?: { selector?: string; find?: { component: string; glob: string } }[] }[] };
   return (body.callSites ?? []).map((site) => {
-    const out: CallSite = { saved: site.saved, count: site.count, pages: site.pages.length };
+    const out: CallSite = { saved: site.saved, count: site.count, pages: site.pages.length, lcp: site.lcp === true };
     if (typeof site.file === "string") {
       out.file = site.file;
       out.line = typeof site.line === "number" ? site.line : 0;
     } else {
       const find = site.hints?.[0]?.find;
       out.reason = find !== undefined ? `search ${find.component} in ${find.glob}` : "no source found";
+      if (typeof site.hints?.[0]?.selector === "string") out.selector = site.hints[0].selector;
     }
     if (site.component?.[0] !== undefined) out.component = site.component[0];
     return out;
@@ -442,6 +478,7 @@ async function runDirInput(dir: string, cwd: string): Promise<{ input: SummaryIn
     routes,
     deep,
     callSites,
+    devRan: manifest.options.dev !== undefined,
     stop: manifest.stop ?? undefined,
     warnings,
     next,

@@ -577,6 +577,16 @@ describe("grouped hints (one entry per call site)", () => {
     expect(text).toContain("ids id0 id1 id2 id3 id4 id5 id6 id7 (+2 more; --flat lists each image)");
   });
 
+  it("marks a call site with an LCP image lcp: true in the grouped JSON, and leaves the flag out of the others", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "imgtune-hints-lcp-"));
+    const file = join(dir, "page.json");
+    const lcpHero = { ...onPage("hero", A, "app/src/Hero.tsx", 3, "160px"), lcpViewports: ["desktop"] };
+    await writeFile(file, JSON.stringify(page([onPage("a", B, card, 217, "160px"), lcpHero])));
+    const body = JSON.parse((await hintsCommand([file, "--format", "json"], dir)).output) as { callSites: { ids: string[]; lcp?: boolean }[] };
+    expect(body.callSites[0]).toMatchObject({ ids: ["hero"], lcp: true });
+    expect(body.callSites[1].lcp).toBeUndefined();
+  });
+
   it("is the default view; --flat keeps the one-entry-per-image view", async () => {
     const dir = await mkdtemp(join(tmpdir(), "imgtune-hints-"));
     const file = join(dir, "page.json");
