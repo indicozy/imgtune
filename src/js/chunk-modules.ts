@@ -16,6 +16,32 @@ const MAX_PUSHES = 64;
 const MARKER_WINDOW = 120;
 const MARKER = /TURBOPACK|webpackChunk/;
 const PUSH = ".push([";
+/** A `/` starts a regex literal (not a division) after one of these: punctuation, or a keyword that takes an operand. */
+const REGEX_AFTER = /(?:[(,=:[!&|?{};+\-*%<>~^]|\b(?:return|typeof|case|do|else|in|of|new|delete|void|throw|instanceof|yield|await))\s*$/;
+/** A module id written in a chunk's text, after the separator before its factory (the fallback of moduleIdsOf). */
+const BARE_ID_FACTORY = /[,[]\s*(\d{3,7}),\s*(?:\(|function\b|[A-Za-z_$][\w$]*=>)/g;
+
+/**
+ * The end offset (the closing `/`) of the regex literal that opens at `at`, or undefined when it does not close on its line. A class
+ * `[...]` may hold a `/`; an escaped character is skipped.
+ */
+function regexEnd(text: string, at: number, limit: number): number | undefined {
+  let inClass = false;
+  for (let j = at + 1; j < limit; j++) {
+    const c = text[j];
+    if (c === "\n") return undefined;
+    if (c === "\\") {
+      j++;
+    } else if (inClass) {
+      if (c === "]") inClass = false;
+    } else if (c === "[") {
+      inClass = true;
+    } else if (c === "/") {
+      return j;
+    }
+  }
+  return undefined;
+}
 
 /**
  * The top-level items of the group that opens at `open` (a `[` or `{`): the [start, end) offsets of the text between its commas.
@@ -35,7 +61,11 @@ function topLevelItems(text: string, open: number): { items: [number, number][];
       continue;
     }
     if (ch === '"' || ch === "'" || ch === "`") quote = ch;
-    else if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === "/" && REGEX_AFTER.test(text.slice(Math.max(0, i - 24), i))) {
+      // A regex literal may hold brackets and quotes that are not code: it is skipped whole (its escaped \) is not a close).
+      const end = regexEnd(text, i, limit);
+      if (end !== undefined) i = end;
+    } else if (ch === "(" || ch === "[" || ch === "{") depth++;
     else if (ch === ")" || ch === "]" || ch === "}") {
       depth--;
       if (depth === 0) {
@@ -92,6 +122,14 @@ export function moduleIdsOf(text: string): string[] {
     }
   } catch {
     // Unexpected text: the ids read so far stand (none is a claim without the manifest anyway).
+  }
+  // The fallback: when the group scan found fewer than two ids (a construct it could not follow), every bare id that starts a
+  // factory in a bundler chunk counts. A false id only matters when the manifest names it.
+  if (ids.length < 2 && MARKER.test(text)) {
+    for (const match of text.matchAll(BARE_ID_FACTORY)) {
+      if (ids.length >= MAX_CHUNK_IDS) break;
+      if (!ids.includes(match[1])) ids.push(match[1]);
+    }
   }
   return ids.slice(0, MAX_CHUNK_IDS);
 }
