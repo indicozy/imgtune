@@ -56,6 +56,18 @@ export interface ChunkInput {
 export interface ModuleName {
   name: string;
   project: boolean;
+  /** Next.js builds only: how many of the build's route manifests list the module, of how many (next-modules.ts). */
+  routes?: { listed: number; of: number };
+}
+
+/** A chunk that bundles shared code with route-specific code (see mixedChunks). */
+export interface MixedChunk {
+  /** A module most routes use (listed by at least MIXED_SHARED_SHARE of them). */
+  shared: string;
+  /** A project module few routes use, and at least one does. */
+  specific: string;
+  listed: number;
+  of: number;
 }
 
 /** A JS file the page's markup does not name, that ran at most this share on every view, is prefetched route code (isPrefetch). */
@@ -63,6 +75,9 @@ export const PREFETCH_MAX_USED = 0.02;
 /** A chunk loaded on this many scanned pages (at least 3, and 80% of them) counts as loaded on the run's pages (see mixedChunks). */
 const MIXED_MIN_PAGES = 3;
 const MIXED_MIN_SHARE = 0.8;
+/** A module listed by at least this share of the build's routes is shared; by at most MIXED_SPECIFIC_SHARE, route-specific. */
+export const MIXED_SHARED_SHARE = 0.8;
+export const MIXED_SPECIFIC_SHARE = 0.2;
 /** Rows of the prefetch group in the text output. */
 export const PREFETCH_TEXT_ROWS = 5;
 
@@ -167,23 +182,14 @@ export function isLazyUnrun(c: ChunkInput, pageUrl: string): boolean {
 export const isPrefetchFinding = (f: ResourceFinding): boolean => f.details?.prefetch === true;
 
 /**
- * The route or feature folder of a project module: its first two directories, below src/ when the path starts there
- * (src/customComponents/footer/Footer.tsx gives customComponents/footer). Undefined for a file with no directory.
+ * The chunks that mix shared code with route-specific code: a file loaded up front (the markup names it, or lazyUnrun), loaded on every
+ * scanned page of the run (or on at least 80% of them, at least 3 pages), at most PREFETCH_MAX_USED used on average, that holds a
+ * module most routes list (at least MIXED_SHARED_SHARE, e.g. a footer) and a project module few routes list (at most
+ * MIXED_SPECIFIC_SHARE, and at least one, e.g. a product page). The route counts come from the build's manifests (ModuleName.routes).
+ * Without route data nothing is flagged, and shared code alone is not mixed.
  */
-export function folderOf(path: string): string | undefined {
-  const dirs = path.split("/").slice(0, -1);
-  const from = dirs[0] === "src" ? 1 : 0;
-  const folder = dirs.slice(from, from + 2);
-  return folder.length > 0 ? folder.join("/") : undefined;
-}
-
-/**
- * The chunks that mix unrelated routes' code: a file the markup names (loaded up front), loaded on every scanned page of the run (or
- * on at least 80% of them, at least 3 pages), at most PREFETCH_MAX_USED used on average, that holds project modules from two or
- * more folders. Keyed by the file URL, with the first two folders. Without module names nothing is flagged.
- */
-export function mixedChunks(pages: PageJsCss[]): Map<string, [string, string]> {
-  const out = new Map<string, [string, string]>();
+export function mixedChunks(pages: PageJsCss[]): Map<string, MixedChunk> {
+  const out = new Map<string, MixedChunk>();
   if (pages.length < MIN_JUDGED_PAGES) return out;
   const pagesOf = new Map<string, number>();
   const copies = new Map<string, ChunkInput[]>();
@@ -202,8 +208,10 @@ export function mixedChunks(pages: PageJsCss[]): Map<string, [string, string]> {
     if (!onEnough || !list.every((c) => c.markupNamed === true || c.requestedEarly === true)) continue;
     const used = list.reduce((sum, c) => sum + (c.totalBytes > 0 ? c.usedBytes / c.totalBytes : 1), 0) / list.length;
     if (used > PREFETCH_MAX_USED) continue;
-    const folders = [...new Set(list.flatMap((c) => (c.names ?? []).filter((m) => m.project).map((m) => folderOf(m.name)).filter((f): f is string => f !== undefined)))];
-    if (folders.length >= 2) out.set(url, [folders[0], folders[1]]);
+    const routed = list.flatMap((c) => (c.names ?? []).flatMap((m) => (m.project && m.routes !== undefined && m.routes.of > 0 ? [{ name: m.name, listed: m.routes.listed, of: m.routes.of }] : [])));
+    const shared = routed.find((m) => m.listed >= MIXED_SHARED_SHARE * m.of);
+    const specific = routed.find((m) => m !== shared && m.listed >= 1 && m.listed <= MIXED_SPECIFIC_SHARE * m.of);
+    if (shared !== undefined && specific !== undefined) out.set(url, { shared: shared.name, specific: specific.name, listed: specific.listed, of: specific.of });
   }
   return out;
 }
@@ -217,9 +225,8 @@ export function namesLabel(c: ChunkInput): string | undefined {
 }
 
 /** The fix line of a mixed chunk (see mixedChunks). */
-export function mixedFixOf(pair: [string, string]): string {
-  const [a, b] = pair;
-  return `this chunk bundles ${a} with ${b}; every page downloads both. Import ${b} only where it is used (or with next/dynamic) so the bundler can split it.`;
+export function mixedFixOf(mixed: MixedChunk): string {
+  return `this chunk bundles ${mixed.shared} (used on every page) with ${mixed.specific} (used on ${mixed.listed} of ${mixed.of} routes); every page downloads both. Import ${mixed.specific} only where it is used (or with next/dynamic) so the bundler can split it.`;
 }
 
 /** Transfer bytes per source byte of a file: the compressed size spread over its size. */
@@ -316,7 +323,7 @@ function basenameOf(url: string): string {
  * page's inline blocks (its URL is the page's), so its saving is a share of the document's transfer bytes (see page-input.ts).
  * A framework runtime file (isFrameworkRuntime) is informational: no saving, the unused bytes are named in the details.
  */
-function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: boolean, pageUrl: string, base: number, mixed?: [string, string]): ResourceFinding {
+function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: boolean, pageUrl: string, base: number, mixed?: MixedChunk): ResourceFinding {
   const plain = fileOf(c.url);
   const names = namesLabel(c);
   const file = names === undefined ? plain : `${plain} (${names})`;
@@ -578,9 +585,16 @@ export async function jsCssFindings(input: PageJsCss[]): Promise<PageJsCssFindin
   const runJudged = pages.length >= MIN_JUDGED_PAGES;
   const judged = pages.map(() => runJudged);
   // A file prefetched on any page is not "loaded on all N pages and unused": its prefetch line is its finding (see prefetchFinding).
-  const prefetchKeys = new Set(
-    pages.flatMap((page, i) => itemsPerPage[i].filter((item) => page.chunks.some((c) => c.url === item.url && isPrefetch(c, page.pageUrl))).map((item) => item.key)),
+  // Only a file prefetched on every page it appears on is dropped: where it is markup-named or lazyUnrun on another page, it still counts.
+  const appearing = new Map<string, number>();
+  const prefetching = new Map<string, number>();
+  pages.forEach((page, i) =>
+    itemsPerPage[i].forEach((item) => {
+      appearing.set(item.key, (appearing.get(item.key) ?? 0) + 1);
+      if (page.chunks.some((c) => c.url === item.url && isPrefetch(c, page.pageUrl))) prefetching.set(item.key, (prefetching.get(item.key) ?? 0) + 1);
+    }),
   );
+  const prefetchKeys = new Set([...appearing].filter(([key, n]) => prefetching.get(key) === n).map(([key]) => key));
   const everywhere = unusedEverywhere(
     pages.flatMap((page, i) => (judged[i] ? [{ pageUrl: page.pageUrl, items: itemsPerPage[i].map(({ key, bytes, usedBytes }) => ({ key, bytes, usedBytes })) }] : [])),
   ).filter((f) => !prefetchKeys.has(f.key));

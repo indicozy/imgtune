@@ -103,4 +103,16 @@ describe("deepRetries", () => {
     const retries = deepRetries([showcase[0]], survey, routes, [showcase[0]]);
     expect(retries.map((r) => r.replacement)).toEqual([showcase[2]]);
   });
+
+  it("does not pick a page that varies between loads while another page of its type is stable", () => {
+    const varying = { ...okPage(`${SHOP}/sa-ar/cart`, 90, 2), variesBetweenLoads: { loads: [3 * 1024 * 1024, 0], images: [] } } as never;
+    const results = [varying, okPage(`${SHOP}/ae-en/cart`, 40, 5)];
+    expect(selectDeepPages(results, groupRoutes(results.map((r) => r.url)), 10).picks.map((p) => p.url)).toEqual([`${SHOP}/ae-en/cart`]);
+  });
+
+  it("picks the varying page when it is the only one of its type", () => {
+    const varying = { ...okPage(`${SHOP}/sa-ar/cart`, 90, 2), variesBetweenLoads: { loads: [3 * 1024 * 1024, 0], images: [] } } as never;
+    expect(selectDeepPages([varying], groupRoutes([`${SHOP}/sa-ar/cart`]), 10).picks.map((p) => p.url)).toEqual([`${SHOP}/sa-ar/cart`]);
+  });
 });
+

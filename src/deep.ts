@@ -86,13 +86,18 @@ export function selectDeepPages(results: PageResult[], routes: RouteGrouping, co
     if (list) list.push(candidate);
     else byType.set(candidate.pattern, [candidate]);
   }
+  // A page whose two loads differ (variesBetweenLoads) is not the type's deep page while another page of the type is stable.
+  const varying = new Set(results.filter((r) => r.variesBetweenLoads !== undefined).map((r) => r.url));
   const ranked = [...byType.entries()]
-    .map(([type, members]) => ({
-      type,
-      members,
-      typeKbPerView: members.reduce((sum, c) => sum + c.kbPerView, 0),
-      worst: heaviest(members),
-    }))
+    .map(([type, members]) => {
+      const stable = members.filter((c) => !varying.has(c.url));
+      return {
+        type,
+        members,
+        typeKbPerView: members.reduce((sum, c) => sum + c.kbPerView, 0),
+        worst: heaviest(stable.length > 0 ? stable : members),
+      };
+    })
     .sort((a, b) => b.typeKbPerView - a.typeKbPerView || a.type.localeCompare(b.type));
   const picks: DeepPick[] = [];
   const leftOut: LeftOutType[] = [];

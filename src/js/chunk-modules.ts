@@ -12,6 +12,8 @@ const MAX_SCAN = 16 * 1024 * 1024;
 export const MAX_CHUNK_IDS = 5000;
 /** Most chunk registrations read per chunk. */
 const MAX_PUSHES = 64;
+/** The longest regex literal that is read (characters). A longer one is not a regex: the scan goes on after its `/`. */
+const REGEX_MAX = 512;
 /** How far before a `.push([` the bundler's name must be. */
 const MARKER_WINDOW = 120;
 const MARKER = /TURBOPACK|webpackChunk/;
@@ -50,6 +52,9 @@ function regexEnd(text: string, at: number, limit: number): number | undefined {
 function topLevelItems(text: string, open: number): { items: [number, number][]; end: number } | undefined {
   const items: [number, number][] = [];
   const limit = Math.min(text.length, open + MAX_SCAN);
+  // The characters the regex scans may read in this group: four times the text, at most MAX_SCAN. Real code reads far less, so a
+  // pathological text cannot make the scan quadratic.
+  let budget = Math.min(4 * text.length, MAX_SCAN);
   let depth = 0;
   let quote = "";
   let start = open + 1;
@@ -63,7 +68,10 @@ function topLevelItems(text: string, open: number): { items: [number, number][];
     if (ch === '"' || ch === "'" || ch === "`") quote = ch;
     else if (ch === "/" && REGEX_AFTER.test(text.slice(Math.max(0, i - 24), i))) {
       // A regex literal may hold brackets and quotes that are not code: it is skipped whole (its escaped \) is not a close).
-      const end = regexEnd(text, i, limit);
+      const regexLimit = Math.min(limit, i + REGEX_MAX);
+      const end = regexEnd(text, i, regexLimit);
+      budget -= (end ?? regexLimit) - i;
+      if (budget <= 0) return undefined;
       if (end !== undefined) i = end;
     } else if (ch === "(" || ch === "[" || ch === "{") depth++;
     else if (ch === ")" || ch === "]" || ch === "}") {

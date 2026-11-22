@@ -62,3 +62,13 @@ describe("moduleIdsOf: what it does not read", () => {
     expect(ids[0]).toBe("1");
   });
 });
+
+describe("moduleIdsOf: pathological text", () => {
+  it("finishes fast and does not throw on regex-looking openers that never close", () => {
+    const text = `(self.webpackChunk_x=self.webpackChunk_x||[]).push([` + "(/[".repeat(200000);
+    const started = performance.now();
+    expect(() => moduleIdsOf(text)).not.toThrow();
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
+

@@ -53,9 +53,16 @@ function balancedBlock(text: string, open: number): string | undefined {
  * The project path or package name of a manifest key, or undefined when the key is not a plain project file or a package.
  * `[project]/src/a.tsx <module evaluation>` gives `src/a.tsx`; a file under node_modules gives its package name.
  */
-export function nameOfKey(key: string): ModuleName | undefined {
+export function nameOfKey(key: string, root?: string): ModuleName | undefined {
   if (key.length > MAX_SOURCE_NAME || CONTROL.test(key)) return undefined;
-  const path = key.replace(/^\[project\]\//, "").replace(KEY_SUFFIX, "");
+  let rest = key;
+  if (rest.startsWith("/")) {
+    // An absolute path (a webpack build) names a file only inside the project root the build was read from.
+    const base = root === undefined ? undefined : resolve(root);
+    if (base === undefined || base === "/" || !rest.startsWith(`${base}/`)) return undefined;
+    rest = rest.slice(base.length + 1);
+  }
+  const path = rest.replace(/^\[project\]\//, "").replace(KEY_SUFFIX, "");
   if (path === "" || path.startsWith("/") || path.startsWith("[") || path.split("/").includes("..")) return undefined;
   if (path.includes("node_modules/")) {
     const pkg = packageOf(path);
@@ -65,7 +72,7 @@ export function nameOfKey(key: string): ModuleName | undefined {
 }
 
 /** The module id → name map of one manifest's text. Only the clientModules objects are read; the first id wins. */
-export function parseClientManifest(text: string): Map<string, ModuleName> {
+export function parseClientManifest(text: string, root?: string): Map<string, ModuleName> {
   const out = new Map<string, ModuleName>();
   try {
     let from = 0;
@@ -84,7 +91,7 @@ export function parseClientManifest(text: string): Map<string, ModuleName> {
         } catch {
           continue;
         }
-        const name = nameOfKey(key);
+        const name = nameOfKey(key, root);
         if (name !== undefined && !out.has(id)) out.set(id, name);
       }
       from = open + body.length;
@@ -130,6 +137,9 @@ export async function readNextBuild(root: string): Promise<NextBuild | undefined
     return undefined;
   }
   const names = new Map<string, ModuleName>();
+  // Each route's manifest lists the modules the route uses: the count per module name, and the manifests read (the routes).
+  const listedBy = new Map<string, number>();
+  let routes = 0;
   let bytes = 0;
   try {
     const manifests = await filesUnder(join(root, ".next", "server", "app"), (name) => name.endsWith("client-reference-manifest.js"), MANIFEST_MAX_FILES * 2);
@@ -138,7 +148,10 @@ export async function readNextBuild(root: string): Promise<NextBuild | undefined
         const size = (await stat(file)).size;
         if (size > MANIFEST_MAX_FILE || bytes + size > MANIFEST_MAX_BYTES) continue;
         bytes += size;
-        for (const [id, name] of parseClientManifest(await readFile(file, "utf8"))) if (!names.has(id)) names.set(id, name);
+        const parsed = parseClientManifest(await readFile(file, "utf8"), root);
+        routes++;
+        for (const [id, name] of parsed) if (!names.has(id)) names.set(id, name);
+        for (const listed of new Set([...parsed.values()].map((m) => m.name))) listedBy.set(listed, (listedBy.get(listed) ?? 0) + 1);
       } catch {
         // An unreadable manifest gives no names; the scan goes on.
       }
@@ -146,8 +159,9 @@ export async function readNextBuild(root: string): Promise<NextBuild | undefined
   } catch {
     // No server folder: no names from manifests.
   }
+  const withRoutes = new Map([...names].map(([id, m]) => [id, routes === 0 ? m : { ...m, routes: { listed: listedBy.get(m.name) ?? 0, of: routes } }] as const));
   const chunks = await filesUnder(join(root, ".next", "static", "chunks"), (name) => name.endsWith(".js"), MAX_ENTRIES).catch((): string[] => []);
-  return { names, chunkFiles: new Set(chunks.map((file) => basename(file))) };
+  return { names: withRoutes, chunkFiles: new Set(chunks.map((file) => basename(file))) };
 }
 
 /** The file name a served URL names (its last path segment, decoded), or undefined when there is none. */

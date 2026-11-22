@@ -135,3 +135,23 @@ describe("moduleRootOf: which runs name the modules", () => {
     expect(moduleRootOf({ root: "/abs/app" }, cwd)).toBe("/abs/app");
   });
 });
+
+describe("absolute manifest keys (a webpack build)", () => {
+  const manifest = (key: string) => `{"clientModules":{"${key}":{"id":7,"chunks":[]}}}`;
+
+  it("names a file inside the project root by its path relative to the root", () => {
+    expect(parseClientManifest(manifest("/srv/shop/src/cart/Cart.jsx <module evaluation>"), "/srv/shop").get("7")).toEqual({ name: "src/cart/Cart.jsx", project: true });
+    expect(nameOfKey("/srv/shop/src/cart/Cart.jsx", "/srv/shop")).toEqual({ name: "src/cart/Cart.jsx", project: true });
+  });
+
+  it("names nothing outside the root, a sibling folder with the same prefix, or a key with '..'", () => {
+    expect(parseClientManifest(manifest("/etc/passwd.js"), "/srv/shop").size).toBe(0);
+    expect(parseClientManifest(manifest("/srv/shopping/x.js"), "/srv/shop").size).toBe(0);
+    expect(parseClientManifest(manifest("/srv/shop/../etc/x.js"), "/srv/shop").size).toBe(0);
+  });
+
+  it("names nothing without a root", () => {
+    expect(nameOfKey("/srv/shop/src/cart/Cart.jsx")).toBeUndefined();
+  });
+});
+

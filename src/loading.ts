@@ -170,15 +170,17 @@ export function servedImagePreloadsOf(html: string, base: string): string[] {
 }
 
 /** The most script URLs one served page is read for (servedScriptsOf). */
-const SERVED_SCRIPTS_CAP = 500;
+const SERVED_SCRIPTS_CAP = 2000;
 
 /**
  * The script URLs the served HTML names, absolute: each <script src>, and each <link rel=preload as=script> or <link rel=modulepreload>.
  * A script the framework's loader inserts after the page runs is not in the HTML, so it is not here. HTML comments are skipped; attribute
- * order, quoting and case do not matter. Capped at SERVED_SCRIPTS_CAP. Never throws.
+ * order, quoting and case do not matter. Undefined when the page names more than SERVED_SCRIPTS_CAP scripts: a cut list would make the
+ * rest look unnamed, so the page gets no markup judgement (no prefetch label). Never throws.
  */
-export function servedScriptsOf(html: string, base: string): string[] {
+export function servedScriptsOf(html: string, base: string): string[] | undefined {
   const out: string[] = [];
+  let overflow = false;
   try {
     const attr = (tag: string, name: string): string | undefined => {
       const value = new RegExp(`(?:^|\\s)${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag);
@@ -186,9 +188,11 @@ export function servedScriptsOf(html: string, base: string): string[] {
     };
     const withoutComments = html.replace(/<!--[\s\S]*?-->/g, "");
     const add = (href: string | undefined): void => {
-      if (href === undefined || href.trim() === "" || out.length >= SERVED_SCRIPTS_CAP) return;
+      if (href === undefined || href.trim() === "" || overflow) return;
       const url = absoluteOf(href.trim(), base);
-      if (url !== undefined) out.push(url);
+      if (url === undefined) return;
+      if (out.length >= SERVED_SCRIPTS_CAP) overflow = true;
+      else out.push(url);
     };
     for (const tag of withoutComments.match(/<script\b[^>]*>/gi) ?? []) add(attr(tag, "src"));
     for (const tag of withoutComments.match(/<link\b[^>]*>/gi) ?? []) {
@@ -198,7 +202,7 @@ export function servedScriptsOf(html: string, base: string): string[] {
   } catch {
     // A page that cannot be scanned names no scripts: the caller then has no served list for it.
   }
-  return out;
+  return overflow ? undefined : out;
 }
 
 /**

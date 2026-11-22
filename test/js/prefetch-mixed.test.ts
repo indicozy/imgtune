@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { folderOf, jsCssFindings, mixedChunks, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
+import { jsCssFindings, mixedChunks, type ChunkInput, type PageJsCss } from "../../src/js/findings.js";
 import { loadTimingOf, markupOf, pageJsCssInput, type ViewEvidence } from "../../src/js/page-input.js";
 import { jsCssLinesOf } from "../../src/js/run-level.js";
 import type { ResourceFinding } from "../../src/resources/types.js";
@@ -134,14 +134,12 @@ describe("markupNamed from the served document", () => {
   });
 });
 
-describe("module names: folders and mixed chunks", () => {
+describe("module names: shared code and route-specific code in one chunk", () => {
   const named = (...names: string[]) => names.map((name) => ({ name, project: true }));
-
-  it("takes the first two folders below src/", () => {
-    expect(folderOf("src/customComponents/footer/Footer.tsx")).toBe("customComponents/footer");
-    expect(folderOf("src/components/Button.tsx")).toBe("components");
-    expect(folderOf("Root.tsx")).toBeUndefined();
-  });
+  // A module that the route manifests list on `listed` of `of` routes.
+  const mod = (name: string, listed: number, of = 10) => ({ name, project: true, routes: { listed, of } });
+  const SHARED = "src/components/footer/Footer.tsx";
+  const SPECIFIC = "src/customComponents/pdp/Pdp.tsx";
 
   it("names a chunk with no source map in its title and details, and shows the names in the fix line", async () => {
     const pages = [page("/", [chunk({ url: ROUTE, usedBytes: 300, markupNamed: true, names: named("src/x/Cart.jsx", "src/x/Item.jsx") })])];
@@ -157,33 +155,51 @@ describe("module names: folders and mixed chunks", () => {
     expect(found.details?.modules).toBeUndefined();
   });
 
-  it("flags a named chunk that holds two folders, loaded on 4 of 5 pages and nearly unused", async () => {
-    const mixed = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, names: named("src/customComponents/footer/Footer.tsx", "src/customComponents/pdp/Pdp.tsx") });
+  it("flags a named chunk that holds a shared module and a route-specific one, on 4 of 5 pages and nearly unused", async () => {
+    const mixed = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, names: [mod(SHARED, 10), mod(SPECIFIC, 1)] });
     const pages = [0, 1, 2, 3].map((i) => page(`/p${i}`, [mixed])).concat([page("/other", [])]);
-    expect(mixedChunks(pages).get(ROUTE)).toEqual(["customComponents/footer", "customComponents/pdp"]);
+    expect(mixedChunks(pages).get(ROUTE)).toEqual({ shared: SHARED, specific: SPECIFIC, listed: 1, of: 10 });
     const [found] = (await jsCssFindings(pages))[0].findings;
     expect(found.details?.mixed).toBe(true);
     expect(found.savedBytes).toBe(400);
     expect(found.fix[0]).toBe(
-      "this chunk bundles customComponents/footer with customComponents/pdp; every page downloads both. Import customComponents/pdp only where it is used (or with next/dynamic) so the bundler can split it.",
+      `this chunk bundles ${SHARED} (used on every page) with ${SPECIFIC} (used on 1 of 10 routes); every page downloads both. Import ${SPECIFIC} only where it is used (or with next/dynamic) so the bundler can split it.`,
     );
   });
 
   it("flags the same chunk on every page through the unused-everywhere finding", async () => {
-    const mixed = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, names: named("src/a/One.tsx", "src/b/Two.tsx") });
+    const mixed = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, names: [mod("src/a/One.tsx", 10), mod("src/b/Two.tsx", 2)] });
     const pages = [page("/", [mixed]), page("/cart", [mixed], "cart"), page("/help", [mixed], "help")];
     const found = idOf((await jsCssFindings(pages))[0].findings, "js:unused:");
     expect(found?.details?.mixed).toBe(true);
-    expect(found?.fix[0]).toMatch(/^this chunk bundles a with b;/);
+    expect(found?.fix[0]).toMatch(/^this chunk bundles src\/a\/One\.tsx \(used on every page\) with src\/b\/Two\.tsx \(used on 2 of 10 routes\);/);
   });
 
-  it("does nothing for one folder, a chunk not named by the markup, or a chunk used above 2%", async () => {
-    const one = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, names: named("src/a/One.tsx", "src/a/Two.tsx") });
-    const lazy = chunk({ url: ROUTE, usedBytes: 0, markupNamed: false, names: named("src/a/One.tsx", "src/b/Two.tsx") });
-    const busy = chunk({ url: ROUTE, usedBytes: 500, markupNamed: true, names: named("src/a/One.tsx", "src/b/Two.tsx") });
-    for (const c of [one, lazy, busy]) {
-      const pages = [0, 1, 2, 3].map((i) => page(`/p${i}`, [c]));
-      expect(mixedChunks(pages).size).toBe(0);
+  it("does not flag shared code alone (a layout and a component both used on every route)", () => {
+    const shared = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, names: [mod("app/layout.tsx", 10), mod("app/components/Nav.tsx", 10)] });
+    const pages = [0, 1, 2, 3].map((i) => page(`/p${i}`, [shared]));
+    expect(mixedChunks(pages).size).toBe(0);
+  });
+
+  it("does not flag two route-specific modules with no shared one, or a shared module with a module most routes use", () => {
+    const specificOnly = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, names: [mod("src/a/One.tsx", 1), mod("src/b/Two.tsx", 2)] });
+    const almostShared = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, names: [mod("src/a/One.tsx", 10), mod("src/b/Two.tsx", 5)] });
+    for (const c of [specificOnly, almostShared]) {
+      expect(mixedChunks([0, 1, 2, 3].map((i) => page(`/p${i}`, [c]))).size).toBe(0);
+    }
+  });
+
+  it("flags nothing without route data (names from a build with no manifests)", () => {
+    const noRoutes = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, names: named(SHARED, SPECIFIC) });
+    expect(mixedChunks([0, 1, 2, 3].map((i) => page(`/p${i}`, [noRoutes]))).size).toBe(0);
+  });
+
+  it("does nothing for a chunk not loaded up front, or a chunk used above 2%", () => {
+    const names = [mod(SHARED, 10), mod(SPECIFIC, 1)];
+    const lazy = chunk({ url: ROUTE, usedBytes: 0, markupNamed: false, names });
+    const busy = chunk({ url: ROUTE, usedBytes: 500, markupNamed: true, names });
+    for (const c of [lazy, busy]) {
+      expect(mixedChunks([0, 1, 2, 3].map((i) => page(`/p${i}`, [c]))).size).toBe(0);
     }
   });
 });
@@ -219,10 +235,13 @@ describe("loaded during page load but never run (lazyUnrun)", () => {
     expect(found.fix[0]).toBe("split or lazy-load: cart-route.js uses 40% on this page");
   });
 
-  it("is mixed when it holds two folders, on every page, with the loaded-up-front rule", () => {
-    const names = [{ name: "src/cart/Cart.jsx", project: true }, { name: "src/footer/Footer.jsx", project: true }];
+  it("is mixed when it holds shared and route-specific code, on every page, with the loaded-up-front rule", () => {
+    const names = [
+      { name: "src/footer/Footer.jsx", project: true, routes: { listed: 10, of: 10 } },
+      { name: "src/b/Pdp.tsx", project: true, routes: { listed: 1, of: 10 } },
+    ];
     const pages = [page("/", [lazyChunk({ names })]), page("/cart", [lazyChunk({ names })], "cart")];
-    expect(mixedChunks(pages).get(ROUTE)).toEqual(["cart", "footer"]);
+    expect(mixedChunks(pages).get(ROUTE)?.specific).toBe("src/b/Pdp.tsx");
   });
 });
 
@@ -271,3 +290,20 @@ describe("request timing and load time (the prefetch split)", () => {
     expect(loadTimingOf(undefined)).toEqual({});
   });
 });
+
+describe("prefetch judged per page for the cross-page finding", () => {
+  it("keeps a file in the unused-everywhere finding when it is prefetch on only some pages", async () => {
+    const prefetch = chunk({ url: ROUTE, usedBytes: 0, markupNamed: false, maxViewUsedShare: 0, transferBytes: 4096 });
+    const named = chunk({ url: ROUTE, usedBytes: 0, markupNamed: true, maxViewUsedShare: 0, transferBytes: 4096 });
+    const perPage = await jsCssFindings([page("/", [prefetch]), page("/cart", [named], "cart")]);
+    expect(perPage[0].findings.some((f) => f.details?.prefetch === true)).toBe(true);
+    expect(idOf(perPage[1].findings, "js:unused:")?.title).toMatch(/is loaded on all 2 pages and 0% used$/);
+  });
+
+  it("drops a file that is prefetch on every page it appears on", async () => {
+    const prefetch = chunk({ url: ROUTE, usedBytes: 0, markupNamed: false, maxViewUsedShare: 0, transferBytes: 4096 });
+    const perPage = await jsCssFindings([page("/", [prefetch]), page("/cart", [prefetch], "cart")]);
+    for (const p of perPage) expect(idOf(p.findings, "js:unused:")).toBeUndefined();
+  });
+});
+

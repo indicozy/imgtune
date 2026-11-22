@@ -44,11 +44,17 @@ describe("servedScriptsOf", () => {
     expect(servedScriptsOf("", PAGE)).toEqual([]);
   });
 
-  it("caps the list at 500 URLs", () => {
-    const html = Array.from({ length: 600 }, (_, i) => `<script src="/s${i}.js"></script>`).join("");
+  it("gives no served list when the page names more than 2000 scripts (a cut list would mark the rest unnamed)", () => {
+    const html = Array.from({ length: 2001 }, (_, i) => `<script src="/s${i}.js"></script>`).join("");
+    expect(servedScriptsOf(html, PAGE)).toBeUndefined();
+  });
+
+  it("keeps all 2000 URLs when the page names exactly the cap", () => {
+    const html = Array.from({ length: 2000 }, (_, i) => `<script src="/s${i}.js"></script>`).join("");
     const out = servedScriptsOf(html, PAGE);
-    expect(out).toHaveLength(500);
-    expect(out[499]).toBe("https://shop.example/s499.js");
+    expect(out).toHaveLength(2000);
+    expect(out?.[1999]).toBe("https://shop.example/s1999.js");
+
   });
 
   it("never throws on odd input", () => {
