@@ -72,6 +72,22 @@ A plain preview with no index (a Vercel preview with no source maps, for example
 the import graph, and the asset join. Its "touched" findings then come only from changed assets, since there is no `file:line`, and
 the report says so in one line.
 
+## Drift-prone changes
+
+Some resource findings change between two scans of the same commit. The diff check does not count these as added, grew or
+fixed unless the PR touches their file. It lists them as untouched and adds one line to the report, for example:
+"3 drift-prone resource changes ignored: dev-server 2, font 1".
+
+The reasons:
+
+- third-party: the file comes from a host outside the page's registrable domain.
+- dev-server: the URL is a dev-server module path (such as `/@vite/`, `/@fs/` or `/node_modules/.vite/`), or it has a
+  cache-busting `?v=` or `?t=` query.
+- font: a font file. Its size and load order change between scans.
+- group: a JS or CSS finding over several files (the files of one vendor, or a module copied across chunks).
+
+Images and videos are never counted as drift. Pass `--keep-drift` to count these changes as usual.
+
 ## Limits
 
 - The index is over-inclusive on purpose: a shared chunk or layout puts a page under many files. The cap and the route-type order

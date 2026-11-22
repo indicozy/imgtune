@@ -76,6 +76,8 @@ to read" list built from the run.
   gated. It combines with `--fail-on-added`, and either gate exits 3 on a run that otherwise succeeded.
 - `--diff-ignore <glob,...>`: more paths to ignore, on top of the defaults (tests, stories, docs outside routes, `.github/`,
   `*.d.ts`, nested lockfiles).
+- `--keep-drift`: count the drift-prone resource changes (third-party, dev-server, font and group findings) as added, grew or
+  fixed. By default they are untouched unless the PR touches their file. The pr-diff guide explains the reasons.
 - `--index <file|auto>`: the dev-server index the pick reads (default `auto`). `auto` takes the index of the base commit (the
   merge-base of the ref and HEAD), or of its nearest ancestor that has one, at most 50 commits back, and adds the files changed
   between that ancestor and the base to the change. A file names one index. `--changed-files` has no base commit, so `auto` logs
