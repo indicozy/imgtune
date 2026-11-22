@@ -353,6 +353,7 @@ function fileFinding(c: ChunkInput, unusedShare: number, key: string, inline: bo
  */
 function prefetchFinding(c: ChunkInput, key: string): ResourceFinding {
   const share = c.totalBytes > 0 ? (c.totalBytes - c.usedBytes) / c.totalBytes : 1;
+  const names = namesLabel(c);
   return {
     id: `js:prefetch:${hash(key)}`,
     kind: "js",
@@ -360,9 +361,16 @@ function prefetchFinding(c: ChunkInput, key: string): ResourceFinding {
     bytes: c.transferBytes,
     savedBytes: 0,
     estimate: true,
-    title: `${fileOf(c.url)} is prefetched route code (loaded by the page's scripts, never run here): ${kib(c.transferBytes)}`,
+    title: `${fileOf(c.url)}${names !== undefined ? ` (${names})` : ""} is prefetched route code (loaded by the page's scripts, never run here): ${kib(c.transferBytes)}`,
     fix: ["prefetching code for linked pages is normal; turn it off only for links people rarely click (Next.js: <Link prefetch={false}>)"],
-    details: { prefetch: true, unusedShare: share, decodedBytes: c.totalBytes, usedBytes: c.usedBytes, unusedTransfer: share * c.transferBytes },
+    details: {
+      prefetch: true,
+      unusedShare: share,
+      decodedBytes: c.totalBytes,
+      usedBytes: c.usedBytes,
+      unusedTransfer: share * c.transferBytes,
+      ...(names !== undefined ? { modules: (c.names ?? []).map((m) => shown(m.name, 200)) } : {}),
+    },
   };
 }
 

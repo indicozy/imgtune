@@ -29,6 +29,13 @@ describe("prefetch: route code the markup does not name", () => {
     expect(found.fix[0]).toBe("prefetching code for linked pages is normal; turn it off only for links people rarely click (Next.js: <Link prefetch={false}>)");
   });
 
+  it("names the modules of a prefetched chunk when the build gives them", async () => {
+    const names = [{ name: "src/cart/Cart.jsx", project: true }];
+    const [found] = (await jsCssFindings([page("/", [chunk({ url: ROUTE, usedBytes: 0, markupNamed: false, maxViewUsedShare: 0, transferBytes: 4096, names })])]))[0].findings;
+    expect(found.title).toBe("cart-route.js (src/cart/Cart.jsx) is prefetched route code (loaded by the page's scripts, never run here): 4.0 KB");
+    expect(found.details?.modules).toEqual(["src/cart/Cart.jsx"]);
+  });
+
   it("keeps a file the markup does not name that ran above the threshold as a normal lazy chunk", async () => {
     const [found] = (await jsCssFindings([page("/", [chunk({ url: ROUTE, usedBytes: 400, markupNamed: false, maxViewUsedShare: 0.4 })])]))[0].findings;
     expect(found.details?.prefetch).toBeUndefined();
