@@ -91,8 +91,10 @@ import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceSco
 import { compareByRank, dedupeOncePerSite, distinctById, isOncePerSite, resourceLinesOf, savingOf, siteResourceTotalsLine } from "./resources/report.js";
 import { sortFindings } from "./resources/phase.js";
 import { startCoverage, stopCoverage, type CoverageRead } from "./js/capture.js";
-import { pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
-import { isJsCss, jsCssLinesOf, mergeResources, runJsCssFindings } from "./js/run-level.js";
+import { markupOf, pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
+import { moduleRootOf, readNextBuild } from "./js/next-modules.js";
+import { isJsCss, jsCssLinesOf, mergeResources, prefetchSummaryOf, runJsCssFindings } from "./js/run-level.js";
+import { isPrefetchFinding } from "./js/findings.js";
 import { locateImports } from "./js/locate-imports.js";
 
 /** Resource findings listed in the PR-comment Markdown (the JSON and the text output have more). */
@@ -4516,6 +4518,11 @@ export interface ScanOptions {
   cwd: string;
   /** --root, absolute: the folder source files are read from (default: see source-root.ts). */
   root?: string;
+  /**
+   * Absolute folder whose Next.js build (.next) names the modules of the chunks with no source map (see js/next-modules.ts). Set by
+   * `scan --root` and by `run` with --dev or --root. Independent of locateImports, which only sets the import locators.
+   */
+  nameModulesIn?: string;
   /** Viewports of this page loaded at once (default VIEWPORT_CONCURRENCY). Recheck lowers it when pages run together. */
   viewportConcurrency?: number;
   /** Read and write the result cache under the scan's folder (default true; --no-cache turns it off). */
@@ -4881,7 +4888,7 @@ async function jsInputOf(ctx: Omit<AnalysisContext, "store">, observations: View
       () =>
         pageJsCssInput(
           ctx.pageUrl,
-          observations.map((o) => ({ coverage: o.coverage, resources: o.resources })),
+          observations.map((o) => ({ coverage: o.coverage, resources: o.resources, markup: markupOf(o.pageContext) })),
           (chunk) => loadSourceMap(ctx, chunk),
           (key, compute) => heavyValue(key, compute),
         ),
@@ -5516,13 +5523,17 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
       const routeTypeOf = opts.routeTypeOf ?? groupRoutes(urls).typeOf;
       const jsInputs = [...(run.deps.jsCss?.values() ?? [])].filter((input) => analysedPages.some((p) => p.url === input.pageUrl));
       if (jsInputs.length > 0) {
-        const locate = opts.locateImports === true
+        // The import locators: audit and check with a project root (see projectRootFor). The modules of chunks with no source map are
+        // named from the project's build (.next, read once per run) in those runs too, and in scan --root and run --dev or --root.
+        const projectRoot = opts.locateImports === true ? await projectRootFor(opts.cwd, opts.root) : undefined;
+        const locate = projectRoot !== undefined
           ? async (findings: ResourceFinding[]): Promise<void> => {
-              const root = await projectRootFor(opts.cwd, opts.root);
-              if (root !== undefined) await locateImports(findings, root);
+              await locateImports(findings, projectRoot);
             }
           : undefined;
-        const jsFindings = await withResourceScope(run.deps.cache, () => runJsCssFindings(jsInputs, routeTypeOf, locate), run.deps.resourceRun);
+        const nameRoot = opts.nameModulesIn ?? projectRoot;
+        const build = nameRoot !== undefined ? await readNextBuild(nameRoot) : undefined;
+        const jsFindings = await withResourceScope(run.deps.cache, () => runJsCssFindings(jsInputs, routeTypeOf, locate, build), run.deps.resourceRun);
         for (const entry of analysedPages) {
           const added = jsFindings.get(entry.url);
           if (added === undefined) continue;
@@ -5897,13 +5908,16 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
   if (resourceTotals !== undefined) {
     // Written by imgtune (no page text in it): not escaped, or the colon and tilde show as entities.
     lines.push("", resourceTotals);
-    const largest = [...resourceRows].sort(compareByRank).slice(0, RESOURCE_MARKDOWN_ROWS);
+    // A prefetched file is no saving: it is listed in its own line below, not among the ranked rows.
+    const largest = resourceRows.filter((finding) => !isPrefetchFinding(finding)).sort(compareByRank).slice(0, RESOURCE_MARKDOWN_ROWS);
     for (const finding of largest) {
       // The same saving text as the hints and the text report: "saves 3 KB/view" (a favicon's is per first visit, see resources/report.ts),
       // with the estimate labelled. The line used to stop at "saves 3 KB" and a bare mark (react-router-rc8 1).
       const saved = finding.savedBytes > 0 ? ` ${savingOf(finding)}${finding.estimate ? " (est.)" : ""}` : "";
       lines.push(`- ${mdCode(`${finding.kind}: ${safeText(finding.title)}`)}${saved}`);
     }
+    const prefetched = resourceRows.filter(isPrefetchFinding);
+    if (prefetched.length > 0) lines.push(mdCode(prefetchSummaryOf(prefetched)));
   }
   const plan = planQualityCap(results, maxQualities);
   if (plan !== undefined) lines.push("", mdCode(qualitiesLine(plan)));
@@ -6066,6 +6080,8 @@ export async function scanCommand(
     outDir: resolve(cwd, args.out),
     cwd,
     root,
+    // scan --root names the JS modules of chunks with no source map from the folder's .next build (see js/next-modules.ts).
+    nameModulesIn: moduleRootOf({ root: args.root }, cwd),
     signal,
     aggressive: args.aggressive,
     quality: plan.quality,

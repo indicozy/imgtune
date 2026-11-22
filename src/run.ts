@@ -33,6 +33,7 @@ import { showPath, summaryCommand } from "./summary.js";
 import { safeText, shellWord } from "./text.js";
 import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
 import { IMGTUNE_VERSION } from "./version.js";
+import { moduleRootOf } from "./js/next-modules.js";
 import type { Viewport } from "./types.js";
 
 /** Where a run's directory goes when --out is not given: a timestamped folder under this. */
@@ -364,6 +365,8 @@ export async function runCommand(
     gpu: args.gpu,
     svgBudget: args.svgBudget,
     expectImages: (url) => expected.get(url),
+    // The project's build names the JS modules (--dev or --root given: the project root, else the cwd; see next-modules.ts).
+    nameModulesIn: moduleRootOf({ dev: args.dev, root: args.root }, cwd),
   });
   phases.push(phaseOf("deep", deepStart, deep));
   for (const page of deep) recordBroken(broken, "deep", page);

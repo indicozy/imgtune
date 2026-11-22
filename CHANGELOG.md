@@ -2,6 +2,10 @@
 
 ## 0.4.1 (unreleased)
 
+- Route code that the framework prefetches is labelled "prefetched route code". It is not counted as a saving. The text and Markdown output list these files in their own group, with the total.
+- A chunk without a source map gets its module names from a local Next.js build (`.next`). This happens in `audit` and `check` runs with a project root.
+- A chunk the markup loads up front can hold code from two or more folders. When the pages barely use it, imgtune flags it as "bundles A with B".
+
 - The run summary still lists call sites with LCP images first. An LCP row is marked, and the list title says so when a shown row is an LCP image. Rows that save 0.0 KB are left out when another row saves. If no row saves, one line says "call sites: no saving found".
 
 - Without `--dev`, no call site is located, so rows no longer repeat "not located: no source found". One line under the block says to re-run with `--dev` to find the file and line of each call site.

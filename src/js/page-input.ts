@@ -10,13 +10,27 @@ import { attributeUnused, type ModuleUnused } from "./attribute.js";
 import type { CoverageRead } from "./capture.js";
 import { coverageByFile } from "./coverage.js";
 import { DEV_SERVER_URL, inlineStyleKey, type ChunkInput, type PageJsCss } from "./findings.js";
+import { moduleIdsOf } from "./chunk-modules.js";
 import { minifyCacheKey, minifyVerdict } from "./minify.js";
+import type { PageContextData } from "../resources/capture.js";
 import { vendorOf } from "./vendors.js";
 
-/** One viewport's evidence: its coverage (js/capture.ts) and its resource records (for the transfer bytes). */
+/** One viewport's evidence: its coverage (js/capture.ts), its resource records (for the transfer bytes) and the markup names. */
 export interface ViewEvidence {
   coverage?: CoverageRead;
   resources?: ResourceRecord[];
+  /** The script and preload URLs the markup names on this view (see markupOf); undefined without the page's requested data. */
+  markup?: string[];
+}
+
+/**
+ * The URLs the markup of a view names: its script[src] elements and its preload and modulepreload links. A file in this list is
+ * loaded up front by the page, never prefetched. Undefined when the view has no requested data (an old scan, a light read).
+ */
+export function markupOf(context: PageContextData | undefined): string[] | undefined {
+  if (context?.requested === undefined) return undefined;
+  const preloads = (context.preloads ?? []).filter((link) => link.rel === "preload" || link.rel === "modulepreload").map((link) => link.href);
+  return [...context.requested.scripts, ...preloads];
 }
 
 /** Runs `compute` inside the run's budget (heavyValue in resources/cache.ts): undefined when the budget is spent. */
@@ -39,6 +53,16 @@ export async function pageJsCssInput(
   if (!views.some((v) => v.coverage !== undefined)) return undefined;
   const js = coverageByFile(views.map((v) => v.coverage?.js ?? []));
   const css = coverageByFile(views.map((v) => v.coverage?.css ?? []));
+  // Whether the markup names a file on any view; a page with no requested data on any view has no answer (undefined).
+  const markupKnown = views.some((v) => v.markup !== undefined);
+  const named = new Set(views.flatMap((v) => v.markup ?? []));
+  // The largest share of a file's bytes that ran on one view. A file absent from a view ran nothing there.
+  const viewShare = new Map<string, number>();
+  for (const v of views) {
+    for (const file of coverageByFile([v.coverage?.js ?? []])) {
+      if (file.totalBytes > 0) viewShare.set(file.url, Math.max(viewShare.get(file.url) ?? 0, file.usedBytes / file.totalBytes));
+    }
+  }
   // The text of each file, by URL and length (the key coverageByFile groups by).
   const texts = new Map<string, string>();
   for (const v of views) {
@@ -89,12 +113,16 @@ export async function pageJsCssInput(
       const transferBytes = uncompressed ? Math.min(served, gzipSync(text).length) : served;
       let modules: ModuleUnused[] = [];
       let hasMap = false;
+      // The ids a chunk without a source map defines (its modules are named from a build's manifest, see next-modules.ts).
+      let moduleIds: string[] = [];
       if (kind === "js" && vendorOf(file.url, pageUrl) === undefined) {
         const map = await sourceMapOf(file.url);
         if (map !== undefined) {
           hasMap = true;
           const attributed = await budgeted(`js:attr:${file.url}:${digestOf(text)}`, async () => attributeUnused(file, text, map));
           modules = attributed ?? [];
+        } else {
+          moduleIds = moduleIdsOf(text);
         }
       }
       const minify = await budgeted(minifyCacheKey(kind, digestOf(text)), () => minifyVerdict(text, kind));
@@ -108,6 +136,9 @@ export async function pageJsCssInput(
         ...(minify !== undefined && minify !== null ? { minify } : {}),
         modules,
         hasMap,
+        ...(kind === "js" && markupKnown ? { markupNamed: named.has(file.url) } : {}),
+        ...(kind === "js" && viewShare.has(file.url) ? { maxViewUsedShare: viewShare.get(file.url) } : {}),
+        ...(moduleIds.length > 0 ? { moduleIds } : {}),
       });
     }
   }

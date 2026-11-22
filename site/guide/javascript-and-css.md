@@ -51,6 +51,23 @@ cover that.
   locate imports.
 - Duplicates and polyfills name the package, its versions, or the polyfill, with the fix line.
 
+## Prefetched code, module names and mixed chunks
+
+**Prefetched route code.** Next.js and similar frameworks download the code for linked pages after the first render, at low priority.
+The page never runs that code. imgtune marks a JavaScript file as prefetched when the markup does not name it and the page ran at most
+2% of it on every view. A prefetched file has no saving. It is listed apart, with the total. The fix says prefetching is normal. Turn it
+off only for links people rarely click. In Next.js, use `<Link prefetch={false}>`. Without the page's requested data (an old scan or a
+light read), no file is marked as prefetched.
+
+**Module names without a source map.** Many sites ship no source maps, so a chunk shows only a hash file name. Run `audit` or `check` on
+your own app with a project root. If the root holds a Next.js build in `.next`, imgtune reads the client manifests in
+`.next/server/app`. It then names the project files and packages each chunk holds, up to eight. imgtune reads the manifests as text.
+It never runs them. A chunk with a source map keeps the names from its source map.
+
+**Mixed chunks.** A chunk that the markup loads up front can hold code from two or more folders. If the pages barely use it, every page
+downloads both. imgtune flags such a chunk. The fix names both folders and says to import the one used only where it is used. The
+bundler can then split the chunk. The saving stays the unused bytes.
+
 ## Flags and options
 
 - `--no-resources` turns this check off with the other resource checks.

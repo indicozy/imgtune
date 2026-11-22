@@ -41,6 +41,10 @@ const OPTION_HELP = {
     "--root <dir>",
     "folder project source files are read from (default: the nearest folder above the cwd that holds the file, else the nearest with a package.json or .git)",
   ],
+  scanRoot: [
+    "--root <dir>",
+    "the project folder, for naming JS modules from its .next build (a build with .next/BUILD_ID); source files are read from it too",
+  ],
   aggressive: ["--aggressive", "also report a delta 4 column (never used for the claim)"],
   viewports: ["--viewports <names>", "comma-separated viewport names to measure (default: all six)"],
   survey: [
@@ -171,7 +175,7 @@ const SCAN_HELP = commandHelp(
   ],
   [
     "out",
-    "root",
+    "scanRoot",
     "noCache",
     "noResources",
     "checks",
@@ -379,7 +383,7 @@ Options:
   --no-cache                      do not read or write the result cache
   --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
-  --root <dir>                    the source folder for --dev (a monorepo sub-folder)
+  --root <dir>                    the source folder for --dev (a monorepo sub-folder); with --dev or --root, the JS modules are named from its .next build
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   -h, --help                      show this help
