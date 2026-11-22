@@ -223,7 +223,7 @@ describe("run.json is checked before anything from it is printed", () => {
   });
 
   it("refuses a phase name that is not one of the known phases (no escape sequence reaches the heading)", () => {
-    rejects(withPatch({ phases: [{ name: "\u001b[2Jsurvey", seconds: 1 }] }), /phases\[\]\.name must be one of survey, deep, locate, hints/);
+    rejects(withPatch({ phases: [{ name: "\u001b[2Jsurvey", seconds: 1 }] }), /phases\[\]\.name must be one of survey, recheck, deep, locate, hints/);
   });
 
   it("refuses a mode that is not a run mode, and a report that is not a plain file name", () => {

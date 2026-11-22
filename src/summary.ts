@@ -8,11 +8,12 @@ import { APPROX_MARK, APPROX_NOTE, pageFileName, type PageResult, siteNumbers, s
 import { vectorLine } from "./vector-phase.js";
 import type { VideoRecord } from "./video-analysis.js";
 import { candidatesOf, patternRanking } from "./worst.js";
+import { variesOf } from "./load-variance.js";
 import { groupRoutes, parseRouteMap, type RouteGrouping } from "./routes.js";
 import type { RunManifest } from "./run.js";
 
 /** The phases a manifest may name: the only values a manifest's phase name can take when it is printed. */
-export const PHASE_NAMES = ["survey", "deep", "locate", "hints"] as const;
+export const PHASE_NAMES = ["survey", "recheck", "deep", "locate", "hints"] as const;
 /** A plain file name in the run directory: letters, digits, dots, dashes and underscores, not starting with a dot. */
 const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The modes a manifest may name: a plain run leaves `mode` out, a check or an audit writes one of these. */
@@ -52,6 +53,8 @@ export interface SummaryInput {
   surveyLabel?: string;
   /** The survey's pages (every status). Absent for a scan of files. */
   survey?: PageResult[];
+  /** The survey pages per route type that captured resources (--resource-sample; 0 is none). Absent: not a run, or --no-resources. */
+  resourceSample?: number;
   /** The route types of the survey's URLs (with the run's --route-map). Absent: grouped without a map. */
   routes?: RouteGrouping;
   /** The full-scan pages (every status), in the order they were scanned. */
@@ -107,7 +110,7 @@ export function renderSummary(input: SummaryInput): string {
   if (input.stop !== undefined) {
     lines.push(`STOPPED before the deep phase: ${safeText(input.stop.reason)}`, `  fix: ${safeText(input.stop.fix)}`, "");
   }
-  if (input.survey !== undefined) lines.push(...surveyBlock(input.survey, input.surveyLabel, input.routes), "");
+  if (input.survey !== undefined) lines.push(...surveyBlock(input.survey, input.surveyLabel, input.routes, input.resourceSample), "");
   else if (input.surveyLabel !== undefined) lines.push(safeText(input.surveyLabel), "");
   if (input.deep.length > 0) lines.push(...deepBlock(input.deep), "");
   const vector = vectorLine(input.deep);
@@ -126,7 +129,7 @@ export function renderSummary(input: SummaryInput): string {
 }
 
 /** The survey: its page counts, the label (exact only), the site totals, and the worst route patterns. */
-function surveyBlock(survey: PageResult[], label: string | undefined, routes?: RouteGrouping): string[] {
+function surveyBlock(survey: PageResult[], label: string | undefined, routes?: RouteGrouping, resourceSample?: number): string[] {
   const grouping = routes ?? groupRoutes(survey.map((p) => p.url));
   const ok = survey.filter((p) => p.status === "ok" && p.page !== undefined);
   const count = (status: string) => survey.filter((p) => p.status === status).length;
@@ -135,13 +138,18 @@ function surveyBlock(survey: PageResult[], label: string | undefined, routes?: R
   const other = survey.length - ok.length - broken - failed;
   const lines: string[] = [`survey: ${survey.length} page(s), ${ok.length} ok, ${broken} broken, ${failed} failed, ${other} not measured`];
   if (label !== undefined) lines.push(`  ${safeText(label.replace(/^survey: /, ""))}`);
-  const numbers = ok.map((p) => p.page as NonNullable<PageResult["page"]>);
+  if (resourceSample !== undefined) lines.push(`  ${resourcesLineOf(survey, resourceSample)}`);
+  // A page whose image weight changed between two loads keeps its first numbers, but is left out of the mean and the ranking.
+  const varied = survey.filter(variesOf);
+  const steady = ok.filter((p) => !variesOf(p));
+  const numbers = steady.map((p) => p.page as NonNullable<PageResult["page"]>);
   lines.push(
     numbers.length === 0
       ? "  site: no page measured"
       : `  site (${numbers.length} ok, mean): image KB/view ${kbText(siteNumbers(numbers).meanImageBytes / 1024)} · exact ${pctText(siteNumbers(numbers).exactPct)} · exact + est. ${pctText(siteNumbers(numbers).exactEstPct)}${siteNumbers(numbers).estApprox === true ? APPROX_MARK : ""}`,
   );
-  const ranks = patternRanking(candidatesOf(survey, grouping.typeOf));
+  if (varied.length > 0) lines.push(...variesLinesOf(varied));
+  const ranks = patternRanking(candidatesOf(steady, grouping.typeOf));
   if (ranks.length > 0) {
     const shown = Math.min(PATTERN_ROWS, ranks.length);
     lines.push(`  worst route types (mean exact KB/view per page, ${shown} of ${ranks.length} shown):`);
@@ -149,6 +157,27 @@ function surveyBlock(survey: PageResult[], label: string | undefined, routes?: R
       lines.push(`    ${trim(rank.pattern, 22).padEnd(22)} ${String(rank.pages).padStart(3)} page(s)  ${kbText(rank.meanExactKB).padStart(6)} KB  worst ${trim(labelOf(rank.worst.url), 30)}`);
     }
   }
+  return lines;
+}
+
+/** The resources line of the survey: how many pages captured them, and how many per route type (0: none in the survey). */
+function resourcesLineOf(survey: PageResult[], resourceSample: number): string {
+  if (resourceSample === 0) return "resources: none in the survey (--resource-sample 0); the deep pages have them";
+  const on = survey.filter((p) => p.options?.resources === true).length;
+  return `resources on ${on} of ${survey.length} pages (${resourceSample} per route type)`;
+}
+
+/** The lines of the pages that changed between two loads: the count, one example, and up to three of them. */
+function variesLinesOf(varied: PageResult[]): string[] {
+  const mb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  const describe = (page: PageResult) => {
+    const mark = page.variesBetweenLoads as NonNullable<PageResult["variesBetweenLoads"]>;
+    const image = mark.images[0] !== undefined ? `; an image that loads only sometimes: ${trim(mark.images[0], 60)}` : "";
+    return `${trim(labelOf(page.url), 30)}: ${mb(mark.loads[0])} vs ${mb(mark.loads[1])}${image}`;
+  };
+  const first = describe(varied[0]);
+  const lines = [`  ${varied.length} page(s) changed between two loads (e.g. ${first}): left out of the site mean`];
+  for (const page of varied.slice(0, 3)) lines.push(`    ${describe(page)}`);
   return lines;
 }
 
@@ -439,6 +468,7 @@ async function runDirInput(dir: string, cwd: string): Promise<{ input: SummaryIn
     timings: manifest.phases.map((p) => ({ name: p.name, seconds: p.seconds })),
     surveyLabel: survey !== undefined ? surveyLabelOf(survey) : undefined,
     survey,
+    resourceSample: manifest.options.resourceSample,
     routes,
     deep,
     callSites,

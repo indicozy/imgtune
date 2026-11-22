@@ -8,6 +8,7 @@ import { imageCommand } from "./image-file.js";
 import { compareCommand } from "./compare.js";
 import { reportCommand } from "./report.js";
 import { runCommand, DEFAULT_RUN_DIR, DEFAULT_DEEP } from "./run.js";
+import { DEFAULT_RESOURCE_SAMPLE } from "./resource-sample.js";
 import { hintsDiffCommand, pagesCommand } from "./diff/pages-command.js";
 import { checkCommand, DEFAULT_CHECK_DIR, DEFAULT_CHECK_SAMPLE } from "./check.js";
 import { auditCommand, DEFAULT_AUDIT_DIR, DEFAULT_MAX_LOCALES } from "./audit.js";
@@ -379,6 +380,9 @@ Options:
   --no-cache                      do not read or write the result cache
   --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
+  --resource-sample <N>           survey pages per route type that capture resources (JavaScript, CSS, fonts, favicons...), spread over the
+                                  type, 0 to 1000 (default ${DEFAULT_RESOURCE_SAMPLE}); the deep pages always capture them. Unsampled survey pages say so
+  --no-recheck                    do not measure the outlier pages a second time; a page whose image weight changes between two loads is then not marked
   --root <dir>                    the source folder for --dev (a monorepo sub-folder)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)

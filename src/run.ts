@@ -1,7 +1,7 @@
 // `imgtune run`: the whole agent flow in one command. Survey every URL, full-scan the worst pages, locate them on a dev
 // server (optional), group the fix hints by call site, and write a run directory with a manifest that names every file and
 // every command it ran. The summary it prints is the one `imgtune summary <run dir>` prints.
-import { mkdir, readdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DEFAULT_VIEWPORTS } from "./config.js";
 import { writeFileAtomic } from "./atomic.js";
@@ -27,6 +27,8 @@ import {
   type StorageState,
 } from "./remote.js";
 import { sampleByPattern, urlsFromSource } from "./urls.js";
+import { DEFAULT_RESOURCE_SAMPLE, MAX_RESOURCE_SAMPLE, resourceSampleOf, withSampleBasis } from "./resource-sample.js";
+import { markVaries, recheckUrls, RECHECK_CAP, variesBetweenLoads, variesOf, type VariesBetweenLoads } from "./load-variance.js";
 import { groupRoutes, parseRouteMap, type RouteGrouping, type RouteMapRule } from "./routes.js";
 import { selectDeepPages, type DeepPick, type LeftOutType } from "./deep.js";
 import { showPath, summaryCommand } from "./summary.js";
@@ -56,6 +58,10 @@ export interface RunArgs {
   gpuEncode?: boolean;
   /** --no-resources: no resource capture and no resource analysis (see resources/). */
   noResources?: boolean;
+  /** --resource-sample: the survey pages per route type that capture resources (see resource-sample.ts). Undefined: the default. */
+  resourceSample?: number;
+  /** --no-recheck: the outlier pages are not measured a second time (see load-variance.ts). */
+  noRecheck?: boolean;
   /** --resource-time: the heavy resource work per run, in seconds. */
   resourceTime?: number;
   /** --dev: the origin of the dev server; the deep pages are located at the same paths on it. */
@@ -74,7 +80,7 @@ export interface RunArgs {
 }
 
 const RUN_USAGE =
-  "usage: imgtune run <url> [<url> ...] | --urls-from <file|sitemap> [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--dev origin] [--qualities list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--root dir] [--storage-state file] [--ignore-robots] [--block-third-party] [--allow-host h1,h2]";
+  "usage: imgtune run <url> [<url> ...] | --urls-from <file|sitemap> [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--dev origin] [--qualities list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--resource-sample N] [--no-recheck] [--root dir] [--storage-state file] [--ignore-robots] [--block-third-party] [--allow-host h1,h2]";
 
 function parseHttpUrl(text: string, what: string): string {
   let url: URL;
@@ -97,6 +103,7 @@ export function parseRunArgs(argv: string[]): RunArgs {
     if (arg === "--no-cache") args.noCache = true;
     else if (arg === "--gpu-encode") args.gpuEncode = true;
     else if (arg === "--no-resources") args.noResources = true;
+    else if (arg === "--no-recheck") args.noRecheck = true;
     else if (arg === "--checks") {
       args.checks = parseChecks(checksValueAt(argv, i));
       i++;
@@ -123,7 +130,8 @@ export function parseRunArgs(argv: string[]): RunArgs {
       arg === "--root" ||
       arg === "--storage-state" ||
       arg === "--allow-host" ||
-      arg === "--route-map"
+      arg === "--route-map" ||
+      arg === "--resource-sample"
     ) {
       const value = argValue(argv, i, arg);
       i++;
@@ -140,6 +148,7 @@ export function parseRunArgs(argv: string[]): RunArgs {
       else if (arg === "--root") args.root = value;
       else if (arg === "--allow-host") allowHosts = parseAllowHosts(value);
       else if (arg === "--route-map") args.routeMap = value;
+      else if (arg === "--resource-sample") args.resourceSample = parseRange(arg, value, 0, MAX_RESOURCE_SAMPLE);
       else args.storageState = value;
     } else if (arg.startsWith("--")) {
       throw new Error(`Unknown option ${safeText(arg)} (${RUN_USAGE})`);
@@ -196,7 +205,7 @@ export async function routeMapOf(args: RunArgs, cwd: string): Promise<RouteMapRu
 
 /** One step of the run, as the manifest records it. */
 interface PhaseRecord {
-  name: "survey" | "deep" | "locate" | "hints";
+  name: "survey" | "recheck" | "deep" | "locate" | "hints";
   seconds: number;
   pages?: number;
   ok?: number;
@@ -236,7 +245,17 @@ export interface RunManifest {
     allowHosts?: string[];
     /** The --route-map file as it was given (relative to the cwd). Absent when there is none. */
     routeMap?: string;
+    /** The survey pages per route type that capture resources (see resource-sample.ts). Absent with --no-resources. */
+    resourceSample?: number;
+    /** --no-recheck: the outlier pages were not measured a second time. Absent when the recheck ran. */
+    noRecheck?: true;
   };
+  /** The survey pages that capture resources (their options say so; the others were surveyed without). Absent with --no-resources. */
+  resourcePages?: string[];
+  /** The outlier pages measured a second time, and how many (cap RECHECK_CAP). Absent when none was measured again. */
+  recheck?: { pages: number; cap: number };
+  /** The survey pages whose image weight changed between two loads, with their numbers (see load-variance.ts). */
+  variesBetweenLoads?: ({ url: string } & VariesBetweenLoads)[];
   deep: string[];
   /** The route types that were not deep-scanned, heaviest first, and why (the cap, or no images). */
   deepLeftOut: LeftOutType[];
@@ -299,23 +318,38 @@ export async function runCommand(
   const flagWords = runFlags(args);
   const types = routes.types.length;
 
-  // 1. Survey: every URL, fast and exact only.
+  // 1. Survey: every URL, fast and exact only. Resources are captured on a sample of each route type (--resource-sample): the
+  // sampled pages are one scan and the others another, into the same folder, so each page's options say whether it has them.
   const surveyDir = join(outRoot, "survey");
-  commands.push({
-    phase: "survey",
-    command: ["imgtune scan", "--urls-from", shellWord(show(urlsFile)), "--survey", "--out", shellWord(show(surveyDir)), ...flagWords.survey].join(" "),
-  });
-  log(`survey: ${urls.length} URL(s)`);
+  const resourceSize = args.resourceSample ?? DEFAULT_RESOURCE_SAMPLE;
+  const sampled = args.noResources !== true && resourceSize > 0 ? resourceSampleOf(urls, routes.typeOf, resourceSize) : new Set<string>();
+  const withResources = urls.filter((url) => sampled.has(url));
+  const withoutResources = urls.filter((url) => !sampled.has(url));
+  const surveyNoResources = args.noResources === true ? flagWords.survey : [...flagWords.survey, "--no-resources"];
+  const surveyCommand = (list: string[], flags: string[], dir: string, extra: string[] = []) =>
+    ["imgtune scan", ...list.map(shellWord), "--survey", ...extra, "--out", shellWord(show(dir)), ...flags].join(" ");
+  if (withResources.length > 0) commands.push({ phase: "survey", command: surveyCommand(withResources, flagWords.survey, surveyDir) });
+  if (withoutResources.length > 0) commands.push({ phase: "survey", command: surveyCommand(withoutResources, surveyNoResources, surveyDir) });
+  log(`survey: ${urls.length} URL(s), resources on ${withResources.length} (${resourceSize} per route type)`);
   const surveyStart = performance.now();
-  const survey = await runScan(urls, {
-    ...common,
-    outDir: surveyDir,
-    viewports: viewportsOf(surveyPlan.viewports),
-    quality: surveyPlan.quality,
-    survey: true,
-    pageConcurrency: surveyPlan.pageConcurrency,
-    idleTimeoutMs: surveyPlan.idleTimeoutMs,
-  });
+  const scanSurvey = (list: string[], resources: boolean, outDir: string, cache: boolean) =>
+    list.length === 0
+      ? Promise.resolve<PageResult[]>([])
+      : runScan(list, {
+          ...common,
+          cache,
+          outDir,
+          resources,
+          viewports: viewportsOf(surveyPlan.viewports),
+          quality: surveyPlan.quality,
+          survey: true,
+          pageConcurrency: surveyPlan.pageConcurrency,
+          idleTimeoutMs: surveyPlan.idleTimeoutMs,
+          routeTypeOf: routes.typeOf,
+        });
+  const surveyed = [...(await scanSurvey(withResources, true, surveyDir, !args.noCache)), ...(await scanSurvey(withoutResources, false, surveyDir, !args.noCache))];
+  const position = new Map(urls.map((url, index) => [url, index]));
+  let survey = surveyed.sort((a, b) => (position.get(a.url) ?? 0) - (position.get(b.url) ?? 0));
   phases.push(phaseOf("survey", surveyStart, survey));
   for (const page of survey) recordBroken(broken, "survey", page);
 
@@ -336,10 +370,47 @@ export async function runCommand(
       stop: { phase: "survey", reason: stop.reason ?? "", fix: stop.fix ?? "" },
       warnings,
       exitCode,
+      resourceSample: args.noResources === true ? undefined : resourceSize,
+      resourcePages: args.noResources === true ? undefined : [...sampled].sort(),
     });
     log(`stopped before the deep phase: ${stop.reason}`);
     return { output: (await summaryCommand([outRoot], cwd)).output, exitCode: manifest.exitCode };
   }
+
+  // 1b. Recheck: the outlier pages are measured once more (same survey options, no cache). A page whose image bytes change
+  // between the two loads is marked: its numbers stay the first load's, and the summary leaves it out of the site mean.
+  let recheck: RunManifest["recheck"];
+  const measuredPages = survey;
+  if (args.noRecheck !== true) {
+    const candidates = recheckUrls(survey, routes.typeOf);
+    if (candidates.length > 0) {
+      const recheckStart = performance.now();
+      const recheckDir = join(outRoot, "recheck");
+      const again = new Map<string, PageResult>();
+      const rechecked = [...(await scanSurvey(candidates.filter((u) => sampled.has(u)), true, recheckDir, false)), ...(await scanSurvey(candidates.filter((u) => !sampled.has(u)), false, recheckDir, false))];
+      for (const page of rechecked) again.set(page.url, page);
+      await rm(recheckDir, { recursive: true, force: true });
+      const again1 = candidates.filter((u) => sampled.has(u));
+      const again2 = candidates.filter((u) => !sampled.has(u));
+      if (again1.length > 0) commands.push({ phase: "recheck", command: surveyCommand(again1, flagWords.survey, recheckDir, ["--no-cache"]) });
+      if (again2.length > 0) commands.push({ phase: "recheck", command: surveyCommand(again2, surveyNoResources, recheckDir, ["--no-cache"]) });
+      survey = survey.map((page) => {
+        const second = again.get(page.url);
+        const mark = second === undefined ? null : variesBetweenLoads(page, second);
+        return mark === null ? page : markVaries(page, mark);
+      });
+      recheck = { pages: candidates.length, cap: RECHECK_CAP };
+      phases.push({ name: "recheck", seconds: secondsSince(recheckStart), pages: candidates.length, ok: rechecked.filter((p) => p.status === "ok").length });
+      log(`recheck: ${candidates.length} outlier page(s) measured again`);
+    }
+  }
+  // The basis of the resource findings that rest on a sample, then every survey page that changed is written again.
+  const annotated = withSampleBasis(survey, urls, routes.typeOf, sampled);
+  for (const [index, page] of annotated.entries()) {
+    if (page === measuredPages[index]) continue;
+    await writeFileAtomic(join(surveyDir, pageFileName(new URL(page.url))), `${JSON.stringify(page, null, 2)}\n`, { root: surveyDir });
+  }
+  survey = annotated;
 
   // 2. Deep: the worst pages (by exact KB per view, at least one per worst route pattern), full scan.
   const selection = selectDeepPages(survey, routes, args.deep);
@@ -424,6 +495,10 @@ export async function runCommand(
     stop: null,
     warnings,
     exitCode,
+    resourceSample: args.noResources === true ? undefined : resourceSize,
+    resourcePages: args.noResources === true ? undefined : [...sampled].sort(),
+    recheck,
+    variesBetweenLoads: survey.filter(variesOf).map((page) => ({ url: page.url, ...page.variesBetweenLoads! })),
   });
   return { output: (await summaryCommand([outRoot], cwd)).output, exitCode };
 }
@@ -532,6 +607,10 @@ export async function writeManifest(
     stop: RunManifest["stop"];
     warnings: string[];
     exitCode: number;
+    resourceSample?: number;
+    resourcePages?: string[];
+    recheck?: RunManifest["recheck"];
+    variesBetweenLoads?: RunManifest["variesBetweenLoads"];
   },
 ): Promise<RunManifest> {
   const { args } = run;
@@ -559,7 +638,12 @@ export async function writeManifest(
       thirdParty: args.thirdParty.block ? "blocked" : "allowed",
       ...(args.thirdParty.block && args.thirdParty.allowHosts.length > 0 ? { allowHosts: [...args.thirdParty.allowHosts] } : {}),
       ...(args.routeMap !== undefined ? { routeMap: args.routeMap } : {}),
+      ...(run.resourceSample !== undefined ? { resourceSample: run.resourceSample } : {}),
+      ...(args.noRecheck ? { noRecheck: true as const } : {}),
     },
+    ...(run.resourcePages !== undefined ? { resourcePages: run.resourcePages } : {}),
+    ...(run.recheck !== undefined ? { recheck: run.recheck } : {}),
+    ...(run.variesBetweenLoads !== undefined && run.variesBetweenLoads.length > 0 ? { variesBetweenLoads: run.variesBetweenLoads } : {}),
     deep: run.deep,
     deepLeftOut: run.deepLeftOut,
     phases: run.phases,

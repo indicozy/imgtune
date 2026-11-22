@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1 (unreleased)
+
+- `run` captures resources (JavaScript, CSS, fonts, favicons) in the survey on a sample of each route type. It does not capture them on every page. `--resource-sample <N>` sets the sample size (default 3, 0 for none). The deep pages keep their resources. A survey page without resources says so. The summary's survey line gives the number of pages that had them.
+- `run` measures the outlier pages a second time. If a page's image bytes differ by more than 20% between the two loads, the page is marked `variesBetweenLoads` in its survey JSON and in `run.json`. Marked pages are left out of the site mean and the route-type ranking. `--no-recheck` turns the second measurement off.
+
 ## 0.4.0 (2026-11-16)
 
 - A colour-scheme copy (an image hidden in the light scheme and shown in the dark one by the system setting) is loaded and kept as a record with

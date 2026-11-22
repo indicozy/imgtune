@@ -80,6 +80,7 @@ import {
   type MediaResults,
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
+import type { VariesBetweenLoads } from "./load-variance.js";
 import { analyzersFor } from "./resources/index.js";
 import type { RangeInfo } from "./media-encode.js";
 import { noteRealSize, recordCachedResources, recordCachedSizes, type RealSize } from "./cached-sizes.js";
@@ -3990,6 +3991,8 @@ export interface PageResult {
   harness?: true;
   /** Written once the page is done: a page without it (an interrupted run) is scanned again by --resume. */
   complete?: true;
+  /** Set when the page's image bytes changed between two loads (see load-variance.ts): its numbers are the first load's. */
+  variesBetweenLoads?: VariesBetweenLoads;
   /** The options the page was scanned with: --resume reuses a page only when they are the same. */
   options?: ScanRecordOptions;
   /** Set on a page that `scan --locate-only` read the sources of from a dev page (see locate-join.ts). */
