@@ -35,6 +35,32 @@ function assetPathOf(url: string | undefined, pageUrl: string, repoFiles: Readon
   return repoFiles.has(candidate) ? candidate : undefined;
 }
 
+/**
+ * The source file a same-host URL names, in the repo base: its path (percent-decoded, query dropped) under the app folder, when the
+ * repo has that file. A dev server serves each source module under its own path (`/src/lib/a.svelte?x=y`), so this is the file the
+ * module is built from. Another host's URL names no file of the repo.
+ */
+function sourceAssetOf(url: string | undefined, pageUrl: string, repoFiles: ReadonlySet<string>, appDir: string): string | undefined {
+  if (url === undefined || url === "") return undefined;
+  let resolved: URL;
+  let page: URL;
+  try {
+    resolved = new URL(url, pageUrl);
+    page = new URL(pageUrl);
+  } catch {
+    return undefined;
+  }
+  if (resolved.host !== page.host) return undefined;
+  let path: string;
+  try {
+    path = decodeURIComponent(resolved.pathname);
+  } catch {
+    return undefined;
+  }
+  const candidate = posix.join(appDir, path.slice(1));
+  return path.length > 1 && repoFiles.has(candidate) ? candidate : undefined;
+}
+
 /** A source file a dev server names (app-relative) in the repo base, or undefined. */
 function repoFileOf(file: string | undefined, appDir: string, repoFiles: ReadonlySet<string>): string | undefined {
   return file === undefined ? undefined : (repoPathOf(file, appDir, repoFiles, "app") ?? undefined);
@@ -145,7 +171,7 @@ export function diffItemsOf(result: PageResult, ctx: ItemContext): DiffItem[] {
       noClaim: finding.savedBytes <= 0,
       file: repoFileOf(finding.locator?.file, appDir, ctx.repoFiles),
       line: finding.locator?.line,
-      assetPath: assetPathOf(finding.url, result.url, ctx.repoFiles, appDir),
+      assetPath: assetPathOf(finding.url, result.url, ctx.repoFiles, appDir) ?? sourceAssetOf(finding.url, result.url, ctx.repoFiles, appDir),
       detail: [finding.title, ...finding.fix],
       alt: resourceAltOf(finding),
       ...(isRunLevel(finding) ? { runLevel: true } : {}),

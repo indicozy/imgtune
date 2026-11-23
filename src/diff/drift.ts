@@ -27,11 +27,24 @@ export function isGroupFinding(finding: ResourceFinding): boolean {
   return (finding.kind === "js" || finding.kind === "css") && /^(js|css):(vendor|dup):/.test(finding.id);
 }
 
-/** The dev-server artifact in a URL's path or query, or false. */
-function isDevArtifact(url: URL): boolean {
+/** A source module that only a dev server serves as a module (a Vite, Svelte, Next or Astro source file, not a built file). */
+const SOURCE_MODULE = /\.(?:svelte|vue|tsx?|mts|cts|jsx|astro|scss|sass|less|styl)$/;
+
+/** The URL's path, percent-decoded (the path as it is when it does not decode). */
+function decodedPathOf(url: URL): string {
+  try {
+    return decodeURIComponent(url.pathname);
+  } catch {
+    return url.pathname;
+  }
+}
+
+/** The dev-server artifact in a URL's path or query, or false. `kind` is the resource kind (a JS or CSS source module counts). */
+function isDevArtifact(url: URL, kind: string): boolean {
   const path = url.pathname;
   const text = `${path}${url.search}`;
   if (/\/node_modules\/\.vite\/|\/@vite\/|\/@fs\/|\/@id\/|\/@react-refresh|\/\.svelte-kit\/generated\/|__turbopack/.test(text)) return true;
+  if ((kind === "js" || kind === "css") && SOURCE_MODULE.test(decodedPathOf(url))) return true;
   // Vite's cache-busting query on a script or style: ?v=<hash> or ?t=<digits>.
   return /\.(?:m?js|css)$/.test(path) && (url.searchParams.has("t") && /^\d+$/.test(url.searchParams.get("t") ?? "") || /^[0-9a-f]{6,}$/.test(url.searchParams.get("v") ?? ""));
 }
@@ -53,7 +66,7 @@ export function driftProneOf(item: { resource?: ResourceRef }, pageUrl: string):
     return undefined;
   }
   if (registrableOf(url.hostname) !== registrableOf(page.hostname)) return "third-party";
-  if (isDevArtifact(url)) return "dev-server";
+  if (isDevArtifact(url, ref.kind)) return "dev-server";
   if (ref.kind === "font") return "font";
   if (ref.group) return "group";
   return undefined;

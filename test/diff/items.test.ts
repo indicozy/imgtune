@@ -201,3 +201,34 @@ describe("diffItemsOf: an app in a sub-folder of the repository", () => {
     expect(item).toMatchObject({ file: "docs/src/Hero.tsx", assetPath: "docs/public/hero.jpg" });
   });
 });
+
+describe("diffItemsOf: a source module a dev server serves", () => {
+  const resourceAt = (url: string) =>
+    ({
+      id: "js:0",
+      kind: "js",
+      url,
+      title: "a.svelte",
+      bytes: 5000,
+      savedBytes: 0,
+      fix: [],
+    }) as never;
+  const sourceOf = (url: string, repoFiles: string[], appDir?: string) =>
+    diffItemsOf(pageOf({ resources: [resourceAt(url)] }), { page: PAGE, repoFiles: new Set(repoFiles), ...(appDir ? { appDir } : {}) })[0]
+      .assetPath;
+
+  it("names the repo source file of a same-host module, query dropped", () => {
+    expect(sourceOf("https://shop.example/src/lib/a.svelte?flattened=x", ["src/lib/a.svelte"])).toBe("src/lib/a.svelte");
+  });
+
+  it("names it under the app folder when the page is in a sub-folder", () => {
+    expect(sourceOf("https://shop.example/src/lib/a.svelte?flattened=x", ["apps/web/src/lib/a.svelte"], "apps/web")).toBe(
+      "apps/web/src/lib/a.svelte",
+    );
+  });
+
+  it("names no file when the repo does not have it, or the URL is on another host", () => {
+    expect(sourceOf("https://shop.example/src/lib/a.svelte?flattened=x", [])).toBeUndefined();
+    expect(sourceOf("https://cdn.other.net/src/lib/a.svelte", ["src/lib/a.svelte"])).toBeUndefined();
+  });
+});

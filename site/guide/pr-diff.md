@@ -84,7 +84,7 @@ The reasons:
 
 - third-party: the file comes from a host outside the page's registrable domain.
 - dev-server: the URL is a dev-server module path (such as `/@vite/`, `/@fs/` or `/node_modules/.vite/`), or it has a
-  cache-busting `?v=` or `?t=` query.
+  cache-busting `?v=` or `?t=` query. A JS or CSS URL with a source extension (`.svelte`, `.vue`, `.ts`, `.tsx`, `.jsx`, `.astro`, `.scss`) is one too. A dev server serves each source file as its own module. If the PR changed that source file, the finding still counts.
 - font: a font file. Its size and load order change between scans.
 - group: a JS or CSS finding over several files (the files of one vendor, or a module copied across chunks).
 

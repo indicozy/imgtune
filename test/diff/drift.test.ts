@@ -156,3 +156,39 @@ describe("--keep-drift", () => {
     expect(() => checkDiffOptions(bare)).toThrow("--keep-drift");
   });
 });
+
+describe("driftProneOf: source modules a dev server serves", () => {
+  const host = "https://www.example.com";
+  it("flags a JS or CSS source module by its extension, query ignored", () => {
+    expect(driftProneOf(resource(`${host}/src/lib/a.svelte?x=y`), PAGE)).toBe("dev-server");
+    expect(driftProneOf(resource(`${host}/src/routes/(app)/(layout)/blocks/[category]/+page.ts`), PAGE)).toBe("dev-server");
+    expect(driftProneOf(resource(`${host}/src/components/B.vue`), PAGE)).toBe("dev-server");
+    expect(driftProneOf(resource(`${host}/src/components/C.tsx`), PAGE)).toBe("dev-server");
+    expect(driftProneOf(resource(`${host}/src/styles/a.scss`, "css"), PAGE)).toBe("dev-server");
+    expect(driftProneOf(resource(`${host}/src/styles/a%2Eless`, "css"), PAGE)).toBe("dev-server");
+  });
+
+  it("does not flag a built .js, .mjs or .css by extension", () => {
+    expect(driftProneOf(resource(`${host}/assets/app.js`), PAGE)).toBeUndefined();
+    expect(driftProneOf(resource(`${host}/assets/app.mjs`), PAGE)).toBeUndefined();
+    expect(driftProneOf(resource(`${host}/assets/app.css`, "css"), PAGE)).toBeUndefined();
+  });
+
+  it("does not flag a source extension on an image", () => {
+    expect(driftProneOf(resource(`${host}/img/a.svelte`, "image"), PAGE)).toBeUndefined();
+  });
+});
+
+describe("classifyFindings: a source module", () => {
+  const module = (extra: Partial<DiffItem> = {}) => resource("https://www.example.com/src/lib/a.svelte?flattened=nova", "js", false, extra);
+
+  it("makes an added module untouched, with the dev-server reason", () => {
+    const head = [module()];
+    expect(summary(classifyFindings([], head, []))).toEqual([[head[0].key, "untouched", "dev-server"]]);
+  });
+
+  it("keeps the same module added when the PR changed its source file", () => {
+    const head = [module({ assetPath: "src/lib/a.svelte" })];
+    expect(summary(classifyFindings([], head, [changedFile("src/lib/a.svelte")]))).toEqual([[head[0].key, "added", undefined]]);
+  });
+});
