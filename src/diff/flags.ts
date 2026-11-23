@@ -25,6 +25,8 @@ export interface DiffOptions {
    * its nearest ancestor's. Undefined: not given (auto applies).
    */
   index?: string;
+  /** --keep-drift: keep the drift-prone resource changes as added, grew or fixed (see drift.ts). Default off. */
+  keepDrift?: boolean;
 }
 
 /** The diff flags, each with its value (the flags that take one). */
@@ -32,7 +34,7 @@ export const DIFF_FLAGS: readonly string[] = ["--since", "--changed-files", "--b
 
 /** The usage text of the diff flags, for the help of check, audit and pages. */
 export const DIFF_USAGE =
-  "[--since <ref> | --changed-files <file|->] [--base-scan <dir> | --base-url <url>] [--max-pages N] [--fail-on-added KB] [--diff-ignore <glob,...>]";
+  "[--since <ref> | --changed-files <file|->] [--base-scan <dir> | --base-url <url>] [--max-pages N] [--fail-on-added KB] [--diff-ignore <glob,...>] [--keep-drift]";
 
 export function newDiffOptions(): DiffOptions {
   return { diffIgnore: [] };
@@ -84,6 +86,7 @@ export function hasDiffFlags(options: DiffOptions): boolean {
     options.maxPages !== undefined ||
     options.failOnAdded !== undefined ||
     options.index !== undefined ||
+    options.keepDrift === true ||
     options.diffIgnore.length > 0
   );
 }
@@ -97,7 +100,7 @@ export function checkDiffOptions(options: DiffOptions): void {
   }
   if (!hasDiffFlags(options)) return;
   if (options.since === undefined && options.changedFiles === undefined) {
-    throw new Error("--base-scan, --base-url, --max-pages, --fail-on-added and --diff-ignore need --since or --changed-files");
+    throw new Error("--base-scan, --base-url, --max-pages, --fail-on-added, --diff-ignore and --keep-drift need --since or --changed-files");
   }
 }
 

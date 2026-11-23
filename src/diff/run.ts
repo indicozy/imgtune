@@ -312,6 +312,8 @@ export function diffRunOf(input: {
   base?: Map<string, PageResult>;
   baseLabel: string;
   headLabel: string;
+  /** --keep-drift: drift-prone changes are classed as usual (see drift.ts). */
+  keepDrift?: boolean;
 }): DiffRun {
   const { plan } = input;
   const failedPages = new Set(input.head.filter((p) => p.status !== "ok").map((p) => p.url));
@@ -344,9 +346,10 @@ export function diffRunOf(input: {
       withoutBase.push(...headItems);
     }
   }
+  const keepDrift = input.keepDrift === true;
   const classified = [
-    ...classifyFindings(withBase, headWithBase, plan.changed, { failedPages }),
-    ...classifyFindings(undefined, withoutBase, plan.changed, { failedPages }),
+    ...classifyFindings(withBase, headWithBase, plan.changed, { failedPages, keepDrift }),
+    ...classifyFindings(undefined, withoutBase, plan.changed, { failedPages, keepDrift }),
   ];
   return {
     base: input.baseLabel,

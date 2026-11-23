@@ -108,6 +108,10 @@ export function parseCheckFlags(argv: string[]): CheckArgs {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--no-cache") args.noCache = true;
+    else if (arg === "--keep-drift") {
+      diff ??= newDiffOptions();
+      diff.keepDrift = true;
+    }
     else if (arg === "--index" || arg.startsWith("--index=")) {
       // --index <file|auto> reads the index of a diff run; a bare --index writes the index of a full run. The value is taken only
       // when it is `auto` or a .json file (a URL or a bare flag never is), so a URL that follows a bare --index is still the target.
@@ -611,10 +615,11 @@ export async function diffResultOf(input: {
   extraCommands: RunManifest["commands"];
 }): Promise<DiffRun> {
   const { plan, scans, args } = input;
-  if (plan.siteWide) return diffRunOf({ plan, head: [], baseLabel: "none", headLabel: input.headLabel });
+  const keepDrift = args.diff?.keepDrift === true;
+  if (plan.siteWide) return diffRunOf({ plan, head: [], baseLabel: "none", headLabel: input.headLabel, keepDrift });
   if (plan.baseScan !== undefined) {
     checkBaseSettings(plan.baseScan, scans.deep);
-    return diffRunOf({ plan, head: scans.deep, base: plan.baseScan.pages, baseLabel: `base-scan ${plan.baseScan.dir}`, headLabel: input.headLabel });
+    return diffRunOf({ plan, head: scans.deep, base: plan.baseScan.pages, baseLabel: `base-scan ${plan.baseScan.dir}`, headLabel: input.headLabel, keepDrift });
   }
   const origin = args.diff?.baseUrl;
   if (origin !== undefined) {
@@ -638,9 +643,9 @@ export async function diffResultOf(input: {
       const page = byUrl.get(baseUrls[i]);
       if (page !== undefined) base.set(url, page);
     });
-    return diffRunOf({ plan, head: scans.deep, base, baseLabel: `base-url ${origin}`, headLabel: input.headLabel });
+    return diffRunOf({ plan, head: scans.deep, base, baseLabel: `base-url ${origin}`, headLabel: input.headLabel, keepDrift });
   }
-  return diffRunOf({ plan, head: scans.deep, baseLabel: "none", headLabel: input.headLabel });
+  return diffRunOf({ plan, head: scans.deep, baseLabel: "none", headLabel: input.headLabel, keepDrift });
 }
 
 /**

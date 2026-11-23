@@ -5,6 +5,7 @@
 // failed page would have fixed is "failed" instead: a page that fails in the head has no reliable head findings. Without a
 // base only touched and untouched apply. The noise floor is the larger of 2 KB and 1% of the base bytes per view. Pure functions.
 import type { ChangedFile } from "./git-diff.js";
+import { driftProneOf, type ResourceRef } from "./drift.js";
 
 /** The class of one finding in the diff. */
 export type DiffClass = "added" | "grew" | "fixed" | "touched" | "untouched" | "failed";
@@ -46,6 +47,8 @@ export interface DiffItem {
    * never added, and an unpaired base one is never fixed: it is touched or untouched, with delta 0.
    */
   runLevel?: boolean;
+  /** A resource finding's kind, URL and group flag (drift.ts). Images and videos have none. */
+  resource?: ResourceRef;
 }
 
 export interface ClassifyOptions {
@@ -55,6 +58,8 @@ export interface ClassifyOptions {
   floorShare?: number;
   /** Pages that fail in the head scan. A base finding on one of them that would be fixed is "failed" instead. */
   failedPages?: Set<string>;
+  /** True keeps drift-prone changes as they are (--keep-drift). Default false: they are untouched unless the PR touches them. */
+  keepDrift?: boolean;
 }
 
 export interface Classified {
@@ -65,6 +70,8 @@ export interface Classified {
  * others, the metric that moved more. Added is its size, gone is its negative size. 0 without a base.
  */
   delta: number;
+  /** The reason the item is drift-prone, when a change of it was set to untouched (see driftProneOf). */
+  drift?: string;
 }
 
 const DEFAULT_FLOOR_BYTES = 2048;
@@ -140,7 +147,10 @@ export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[],
   const floorBytes = opts.floorBytes ?? DEFAULT_FLOOR_BYTES;
   const floorShare = opts.floorShare ?? DEFAULT_FLOOR_SHARE;
   const failed = opts.failedPages ?? new Set<string>();
+  const keepDrift = opts.keepDrift === true;
   const out: Classified[] = [];
+  /** The drift reason of a change that is not touched by the PR: such a change is untouched, not added, grew or fixed. */
+  const driftOf = (item: DiffItem): string | undefined => (keepDrift || touchedBy(item, changed) ? undefined : driftProneOf(item, item.page));
 
   if (base === undefined) {
     for (const h of head) out.push({ item: h, class: touchedBy(h, changed) ? "touched" : "untouched", delta: 0 });
@@ -192,15 +202,21 @@ export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[],
       continue;
     }
     if (b === undefined) {
-      out.push({ item: h, class: "added", delta: Math.max(h.bytesPerView, h.saving) });
+      const drift = driftOf(h);
+      if (drift !== undefined) out.push({ item: h, class: "untouched", delta: 0, drift });
+      else out.push({ item: h, class: "added", delta: Math.max(h.bytesPerView, h.saving) });
       continue;
     }
     if (grew(h, b, floorBytes, floorShare)) {
       const { bytes, saving } = deltasOf(h, b);
-      out.push({ item: h, class: "grew", delta: Math.max(bytes, saving) });
+      const drift = driftOf(h);
+      if (drift !== undefined) out.push({ item: h, class: "untouched", delta: change(h, b), drift });
+      else out.push({ item: h, class: "grew", delta: Math.max(bytes, saving) });
     } else if (shrank(h, b, floorBytes, floorShare)) {
       const { bytes, saving } = deltasOf(h, b);
-      out.push({ item: h, class: failed.has(h.page) ? "failed" : "fixed", delta: Math.min(bytes, saving) });
+      const drift = failed.has(h.page) ? undefined : driftOf(h);
+      if (drift !== undefined) out.push({ item: h, class: "untouched", delta: change(h, b), drift });
+      else out.push({ item: h, class: failed.has(h.page) ? "failed" : "fixed", delta: Math.min(bytes, saving) });
     } else {
       out.push({ item: h, class: touchedBy(h, changed) ? "touched" : "untouched", delta: change(h, b) });
     }
@@ -208,7 +224,9 @@ export function classifyFindings(base: DiffItem[] | undefined, head: DiffItem[],
 
   for (const b of base) {
     if (b.unjoinable || b.runLevel === true || pairedBase.has(b)) continue;
-    out.push({ item: b, class: failed.has(b.page) ? "failed" : "fixed", delta: Math.min(-b.bytesPerView, -b.saving) });
+    const drift = failed.has(b.page) ? undefined : driftOf(b);
+    if (drift !== undefined) out.push({ item: b, class: "untouched", delta: 0, drift });
+    else out.push({ item: b, class: failed.has(b.page) ? "failed" : "fixed", delta: Math.min(-b.bytesPerView, -b.saving) });
   }
   return out;
 }

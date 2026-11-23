@@ -76,6 +76,19 @@ export function headlineOf(summary: DiffSummary): string {
   return `This change: +${summary.addedKB.toFixed(1)} KB per view on ${summary.pages} pages (added ${summary.added}, grew ${summary.grew}), fixed ${summary.fixedKB.toFixed(1)} KB`;
 }
 
+/**
+ * The line that counts the drift-prone changes ignored (see drift.ts): "N drift-prone resource changes ignored: dev-server 12,
+ * third-party 2". Undefined when none was ignored (or the filter is off). Reasons with more changes come first.
+ */
+export function driftLineOf(run: DiffRun): string | undefined {
+  const counts = new Map<string, number>();
+  for (const f of run.findings) if (f.drift !== undefined) counts.set(f.drift, (counts.get(f.drift) ?? 0) + 1);
+  if (counts.size === 0) return undefined;
+  const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
+  const parts = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([reason, n]) => `${reason} ${n}`);
+  return `${total} drift-prone resource ${total === 1 ? "change" : "changes"} ignored: ${parts.join(", ")}`;
+}
+
 /** The gate of --fail-on-added: true when the added and grew bytes per view are over the limit (KB). */
 export function overAddedLimit(summary: DiffSummary, limitKB: number | undefined): boolean {
   return limitKB !== undefined && summary.addedKB > limitKB;
@@ -95,7 +108,7 @@ export function diffJson(run: DiffRun): {
   head: string;
   since: string | null;
   pages: { url: string; reasons: string[] }[];
-  findings: { class: DiffClass; delta: number; item: Omit<DiffItem, "detail"> }[];
+  findings: { class: DiffClass; delta: number; drift?: string; item: Omit<DiffItem, "detail"> }[];
   unmapped: { file: string; why: string }[];
   capped: { url: string; reasons: string[] }[];
   siteWide: { file: string; reason: string }[];
@@ -105,7 +118,7 @@ export function diffJson(run: DiffRun): {
     head: run.head,
     since: run.since,
     pages: run.pages,
-    findings: run.findings.map((f) => ({ class: f.class, delta: f.delta, item: jsonItem(f.item) })),
+    findings: run.findings.map((f) => ({ class: f.class, delta: f.delta, ...(f.drift !== undefined ? { drift: f.drift } : {}), item: jsonItem(f.item) })),
     unmapped: run.unmapped,
     capped: run.capped,
     siteWide: run.siteWide,
@@ -131,6 +144,8 @@ export function diffLines(run: DiffRun, mode: "text" | "markdown"): string[] {
   // The headline is our own text (numbers only), so it is not escaped: the colon stays a colon in the Markdown.
   const out: string[] = [mode === "markdown" ? `## ${headlineOf(summary)}` : headlineOf(summary)];
   out.push(`base: ${esc(run.base)}${run.noBase ? " (touched and untouched only: no base to compare with)" : ""}`);
+  const drift = driftLineOf(run);
+  if (drift !== undefined) out.push(drift);
   const findingLines = (f: Classified): string[] => {
     const size = `${f.delta >= 0 ? "+" : ""}${kb(f.delta)} KB/view`;
     if (f.item.detail !== undefined && f.item.detail.length > 0) {
