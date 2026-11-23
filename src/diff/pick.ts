@@ -41,6 +41,8 @@ export interface PickInput {
   samplePerPattern: number;
   /** Page URL to bytes per view in the base scan, for the cap order. */
   baseBytes?: Map<string, number>;
+  /** The sample the sampled check scans (per route type). Its pages are diffed when a change is site-wide; absent: no sample. */
+  siteSample?: string[];
 }
 
 export interface PickResult {
@@ -348,6 +350,11 @@ export async function pickPages(input: PickInput): Promise<PickResult> {
       else why = "no page";
       unmapped.push({ file: path, why });
     }
+  }
+
+  // A site-wide change diffs the sample the sampled check scans, each sampled page with a reason per site-wide file.
+  if (input.siteSample !== undefined) {
+    for (const url of input.siteSample) for (const s of siteWide) addPage(url, `site-wide sample (${s.file})`);
   }
 
   const candidates = [...pages.entries()].map(([url, reasons]) => ({

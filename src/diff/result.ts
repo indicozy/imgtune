@@ -22,6 +22,8 @@ export interface DiffRun {
   siteWide: { file: string; reason: string }[];
   /** True when no base was given: only touched and untouched are classed. */
   noBase: boolean;
+  /** The site-wide sample whose pages are diffed: how many URLs it holds, of how many listed. */
+  sample?: { sampled: number; listed: number };
 }
 
 /** The numbers of the headline and the gate. Sizes are KB per view. */
@@ -112,6 +114,7 @@ export function diffJson(run: DiffRun): {
   unmapped: { file: string; why: string }[];
   capped: { url: string; reasons: string[] }[];
   siteWide: { file: string; reason: string }[];
+  sample?: { sampled: number; listed: number };
 } {
   return {
     base: run.base,
@@ -122,6 +125,7 @@ export function diffJson(run: DiffRun): {
     unmapped: run.unmapped,
     capped: run.capped,
     siteWide: run.siteWide,
+    ...(run.sample !== undefined ? { sample: run.sample } : {}),
   };
 }
 
@@ -169,7 +173,8 @@ export function diffLines(run: DiffRun, mode: "text" | "markdown"): string[] {
   }
   if (summary.untouched > 0) out.push("", `${summary.untouched} untouched finding(s), not listed.`);
   if (run.siteWide.length > 0) {
-    out.push("", "Site-wide (the whole URL list was checked by sample):", ...run.siteWide.map((s) => `- ${code(s.file)}: ${esc(s.reason)}`));
+    const title = run.sample !== undefined ? `Site-wide (the pages are a sample: ${run.sample.sampled} of ${run.sample.listed} URL(s)):` : "Site-wide (the whole URL list was checked by sample):";
+    out.push("", title, ...run.siteWide.map((s) => `- ${code(s.file)}: ${esc(s.reason)}`));
   }
   if (run.unmapped.length > 0) out.push("", "Changed, not mapped to a page:", ...run.unmapped.map((u) => `- ${code(u.file)}: ${esc(u.why)}`));
   if (run.capped.length > 0) {

@@ -474,7 +474,8 @@ other runs.
 - `unmapped[]`: changed files that map to no page: `{ file, why }`, where `why` is `no page`, `not a page file`,
   `dynamic route, no known URL` or `unresolved import`.
 - `capped[]`: picked pages over `--max-pages`: `{ url, reasons }`.
-- `siteWide[]`: site-wide changes: `{ file, reason }`. When any is present, the run was the sampled check and `pages` is empty.
+- `siteWide[]`: site-wide changes: `{ file, reason }`. With a base, when any is present, `pages` is the sample (see `sample`). Without a base, the run used the sampled check and `pages` is empty.
+- `sample`: `{ sampled, listed }`. Present when a site-wide sample is diffed. `sampled` is how many URLs the sample holds, `listed` how many URLs were listed.
 
 The rendered hint lines are not in the JSON. `hints --diff <run dir>` prints them from `diff-hints.txt`.
 

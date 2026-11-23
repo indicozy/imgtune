@@ -58,6 +58,13 @@ describe("the text and Markdown lines", () => {
   const withDetail = row("added", 4 * KB, { detail: ["1. <img> hero.jpg at src/Hero.tsx:12", "   saves 4.0 KB"] }, "img-hero");
   const r = run([withDetail, row("touched", 0, {}, "img-touched"), row("untouched", 0, {}, "img-quiet")], { siteWide: [{ file: "package.json", reason: "package.json" }] });
 
+  it("says the site-wide pages are a sample of N of M URLs when the sample is diffed", () => {
+    const sampled = run([], { siteWide: [{ file: "package.json", reason: "package.json" }], sample: { sampled: 3, listed: 40 } });
+    expect(diffLines(sampled, "text")).toContain("Site-wide (the pages are a sample: 3 of 40 URL(s)):");
+    expect(diffJson(sampled).sample).toEqual({ sampled: 3, listed: 40 });
+    expect(diffJson(r).sample).toBeUndefined();
+  });
+
   it("leads with the headline, then the added findings with their hint lines", () => {
     const lines = diffLines(r, "text");
     expect(lines[0]).toBe("This change: +4.0 KB per view on 2 pages (added 1, grew 0), fixed 0.0 KB");

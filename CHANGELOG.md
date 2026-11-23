@@ -3,6 +3,7 @@
 ## 0.4.1 (unreleased)
 
 - The diff check no longer counts drift-prone resource changes (third-party, dev-server, font and JS/CSS group findings) as added, grew or fixed unless the PR touches their file. It reports how many it ignored. `--keep-drift` turns this off.
+- A site-wide change (a shared layout, `package.json`, global CSS) diffs a sample of the URL list when there is a base. The sample is the URLs the sampled check would scan, capped at `--max-pages`. Before, such a PR was never compared with the base.
 - `run` captures resources (JavaScript, CSS, fonts, favicons) in the survey on a sample of each route type. It does not capture them on every page. `--resource-sample <N>` sets the sample size (default 3, 0 for none). The deep pages keep their resources. A survey page without resources says so. The summary's survey line gives the number of pages that had them.
 - `run` measures the outlier pages a second time. If a page's image bytes differ by more than 20% between the two loads, the page is marked `variesBetweenLoads` in its survey JSON and in `run.json`. Marked pages are left out of the site mean and the route-type ranking. `--no-recheck` turns the second measurement off.
 - Route code that the framework prefetches is labelled "prefetched route code". It is not counted as a saving. The text and Markdown output list these files in their own group, with the total. A file the page's own scripts load during page load, but never run, is a normal waste finding with its saving. A file requested after the load event is prefetched.

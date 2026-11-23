@@ -18,8 +18,10 @@ how a changed file becomes pages, and what each framework gets, so you know what
    a Server Component, a page built from a CMS, a shared chunk.
 
 A `public/` asset maps through the base scan (the pages that loaded that URL), or, without a base, through the text files that
-name its path. A file in at least 90% of the indexed pages (and at least ten indexed pages) is treated as site-wide: a shared
-layout or a global style. A site-wide change falls back to the sampled check of the whole list.
+name its path. A file in at least 90% of the indexed pages (and at least ten indexed pages) counts as site-wide. Examples are a shared
+layout or a global style. With a base, the diff covers a sample of the list: the URLs the sampled check would scan, capped at
+`--max-pages` like other pages. The report gives the sample size. Without a base, the run uses the sampled check of the whole
+list and does no per-page diff.
 
 Every changed file is accounted for. A file that reaches no page is listed as unmapped, with the reason: `no page`, `not a page
 file` (a server-only file), `dynamic route, no known URL`, or `unresolved import`.

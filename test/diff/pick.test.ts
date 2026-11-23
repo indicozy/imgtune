@@ -219,6 +219,28 @@ describe("pickPages on a Next-style app", () => {
     expect(one.pages.map((p) => p.url)).toEqual([`${ORIGIN}/blog/a`]);
     expect(one.capped.map((p) => p.url)).toEqual([`${ORIGIN}/about`, `${ORIGIN}/blog/b`]);
   });
+
+  it("diffs the site-wide sample with the site-wide reason, and picks nothing for a site-wide file without a sample", async () => {
+    const sampled = await runNext(["package.json"], { siteSample: [`${ORIGIN}/`, `${ORIGIN}/about`] });
+    expect(sampled.siteWide).toEqual([{ file: "package.json", reason: "package.json" }]);
+    expect(sampled.pages).toEqual([
+      { url: `${ORIGIN}/`, reasons: ["site-wide sample (package.json)"] },
+      { url: `${ORIGIN}/about`, reasons: ["site-wide sample (package.json)"] },
+    ]);
+    const none = await runNext(["package.json"]);
+    expect(none.pages).toEqual([]);
+  });
+
+  it("caps the site-wide sample at maxPages the same way as the picked pages", async () => {
+    const baseBytes = new Map([
+      [`${ORIGIN}/about`, 100],
+      [`${ORIGIN}/blog/a`, 900],
+      [`${ORIGIN}/blog/b`, 800],
+    ]);
+    const r = await runNext(["package.json"], { siteSample: [`${ORIGIN}/about`, `${ORIGIN}/blog/a`, `${ORIGIN}/blog/b`], maxPages: 2, baseBytes });
+    expect(r.pages.map((p) => p.url)).toEqual([`${ORIGIN}/about`, `${ORIGIN}/blog/a`]);
+    expect(r.capped.map((p) => p.url)).toEqual([`${ORIGIN}/blog/b`]);
+  });
 });
 
 describe("pickPages on a Vite-style app with an index and no routes", () => {

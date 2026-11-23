@@ -87,8 +87,9 @@ to read" list built from the run.
   Its value is taken only when it is `auto` or a `.json` file, so a URL after a bare `--index` is still the target.
 
 Without a base, the report has the touched and untouched findings only. A site-wide change (the root lockfile, `package.json`,
-a framework config, a root layout, middleware, global CSS, or a file in 90% of the indexed pages) runs the sampled check over
-the whole list instead.
+a framework config, a root layout, middleware, global CSS, or a file in 90% of the indexed pages) diffs a sample of the list
+when there is a base. The sample is the URLs the sampled check would scan, capped at `--max-pages`. Without a base, the run
+uses the sampled check over the whole list and does no per-page diff.
 
 The file list is `git ls-files` of the repo; the diff check needs a git repository.
 

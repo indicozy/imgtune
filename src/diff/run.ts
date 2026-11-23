@@ -12,6 +12,8 @@ import { changedFromGit, parseChangedInput, type ChangedFile } from "./git-diff.
 import { appPathOf, indexInRepoBase, repoPathOf, resolveAppDir } from "./paths.js";
 import { buildReverseGraph, isScannable, type ReverseGraph } from "./imports.js";
 import { pickPages, type PickResult } from "./pick.js";
+import { groupRoutes, type RouteMapRule } from "../routes.js";
+import { sampleByPattern } from "../urls.js";
 import { AUTO_MAX_COMMITS, filesChangedBetween, filesMapOf, findAutoIndex, mergeBaseOf, readIndex, type ProjectIndex } from "./index-file.js";
 import { classifyFindings, type DiffItem } from "./classify.js";
 import { diffItemsOf } from "./items.js";
@@ -117,10 +119,14 @@ export interface DiffPlan {
   graph: ReverseGraph;
   routes: AppRoute[];
   pick: PickResult;
-  /** The pages a head scan measures: the picked pages and the agent's URLs, in pick order. Empty when the change is site-wide. */
+  /** The pages a head scan measures: the picked pages and the agent's URLs, in pick order. */
   scanUrls: string[];
-  /** The site-wide changes: when there are any, the run falls back to the sampled check of the whole list. */
+  /** The site-wide changes: when there are any, the pages are the sample (with a base) or the run falls back to the sampled check. */
   siteWide: boolean;
+  /** True when the run diffs pages: always, except a site-wide change with no base (the sampled check, no per-page diff). */
+  diffed: boolean;
+  /** The site-wide sample: how many URLs the sample holds, of how many listed. Set when the sample's pages are diffed. */
+  sample?: { sampled: number; listed: number };
   /** The base scan, when --base-scan was given (read and version-checked). */
   baseScan?: BaseScan;
   /** The agent URLs (--urls-from with reasons), with their reasons. */
@@ -143,6 +149,8 @@ export async function planDiff(input: {
   urls: string[];
   agent: AgentUrl[];
   samplePerPattern: number;
+  /** The route map of the check (--route-map): the sample groups the URLs the way the sampled check does. */
+  routeMap?: RouteMapRule[];
   log: (message: string) => void;
   env?: NodeJS.ProcessEnv;
 }): Promise<DiffPlan> {
@@ -165,6 +173,9 @@ export async function planDiff(input: {
   const extra = dev.extra.filter((e) => !changedInput.some((c) => c.path === e.path));
   const changed = [...changedInput, ...extra].map((c) => toRepoChange(c, appDir, tracked));
   const routes = routesOfApp(files, appDir);
+  // With a base, a site-wide change diffs the sample the sampled check would scan (the same URLs, per route type).
+  const hasBase = baseScan !== undefined || options.baseUrl !== undefined;
+  const siteSample = hasBase ? sampleByPattern(urls, input.samplePerPattern, groupRoutes(urls, { routeMap: input.routeMap })).urls : undefined;
   const pick = await pickPages({
     changed,
     ignore: options.diffIgnore,
@@ -178,13 +189,16 @@ export async function planDiff(input: {
     readFile: read,
     maxPages: options.maxPages ?? DEFAULT_MAX_PAGES,
     samplePerPattern: input.samplePerPattern,
+    siteSample,
   });
   const siteWide = pick.siteWide.length > 0;
+  const sampled = siteWide && siteSample !== undefined;
   log(`diff: ${changed.length} changed file(s)${since !== null ? ` since ${safeText(since, 100)}` : ""}, ${pick.pages.length} page(s) picked`);
   if (appDir !== "") log(`app folder: ${safeText(appDir, 200)}`);
   for (const s of pick.siteWide) log(`site-wide: ${safeText(s.file, 200)} (${safeText(s.reason, 200)})`);
-  if (siteWide) log("site-wide change: the sampled check runs over the whole list; no per-page diff");
-  const pages = siteWide ? [] : mergePages(pick.pages, agent);
+  if (siteWide && siteSample !== undefined) log(`site-wide change: diffing a sample of ${siteSample.length} of ${urls.length} URL(s) on head and base`);
+  if (siteWide && siteSample === undefined) log("site-wide change: the sampled check runs over the whole list; no per-page diff");
+  const pages = siteWide && !sampled ? [] : mergePages(pick.pages, agent);
   for (const page of pages) log(`page ${safeText(page.url, 200)}: ${page.reasons.map((r) => safeText(r, 200)).join("; ")}`);
   for (const u of pick.unmapped) log(`unmapped: ${safeText(u.file, 200)} (${u.why})`);
   for (const c of pick.capped) log(`capped (over --max-pages): ${safeText(c.url, 200)}`);
@@ -199,6 +213,8 @@ export async function planDiff(input: {
     pick: { ...pick, pages },
     scanUrls: pages.map((p) => p.url),
     siteWide,
+    diffed: !siteWide || sampled,
+    sample: sampled ? { sampled: siteSample.length, listed: urls.length } : undefined,
     baseScan,
     agent,
     repoFiles: tracked,
@@ -317,7 +333,7 @@ export function diffRunOf(input: {
 }): DiffRun {
   const { plan } = input;
   const failedPages = new Set(input.head.filter((p) => p.status !== "ok").map((p) => p.url));
-  if (plan.siteWide) {
+  if (!plan.diffed) {
     return {
       base: input.baseLabel,
       head: input.headLabel,
@@ -361,6 +377,7 @@ export function diffRunOf(input: {
     capped: plan.pick.capped,
     siteWide: plan.pick.siteWide,
     noBase: input.base === undefined,
+    sample: plan.sample,
   };
 }
 
