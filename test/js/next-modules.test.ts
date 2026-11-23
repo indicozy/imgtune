@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { moduleRootOf, namesOfChunk, readNextBuild, servedNameOf, namesFor, nameOfKey, NAMES_MAX, parseClientManifest, type NextBuild } from "../../src/js/next-modules.js";
+import { moduleRootOf, namesOfChunk, readNextBuild, servedNameOf, namesFor, nameOfKey, NAMES_MAX, parseClientManifest, scanClientManifest, type NextBuild } from "../../src/js/next-modules.js";
 import { runJsCssFindings } from "../../src/js/run-level.js";
 import type { PageJsCssInput } from "../../src/js/page-input.js";
 
@@ -24,6 +24,60 @@ describe("parseClientManifest", () => {
   it("gives nothing for text with no client modules", () => {
     expect(parseClientManifest('{"entryCSSFiles":{}}').size).toBe(0);
     expect(parseClientManifest("not a manifest {{{").size).toBe(0);
+  });
+});
+
+describe("scanClientManifest: a name counts as listed only when its chunks are not empty", () => {
+  it("names both modules, but lists only the one with chunks", () => {
+    const text = `{"clientModules":{` +
+      `"[project]/src/a/ModA.jsx":{"id":1,"name":"*","chunks":[],"async":false},` +
+      `"[project]/src/b/ModB.jsx":{"id":2,"name":"*","chunks":["x.js"],"async":false}}}`;
+    const scan = scanClientManifest(text);
+    expect(scan.names.get("1")).toEqual({ name: "src/a/ModA.jsx", project: true });
+    expect(scan.names.get("2")).toEqual({ name: "src/b/ModB.jsx", project: true });
+    expect([...scan.listed]).toEqual(["src/b/ModB.jsx"]);
+  });
+
+  it("counts an entry with no chunks key as listed (the old behavior)", () => {
+    const text = `{"clientModules":{"[project]/src/c/ModC.jsx":{"id":3,"name":"*"}}}`;
+    expect([...scanClientManifest(text).listed]).toEqual(["src/c/ModC.jsx"]);
+  });
+
+  it("does not let one entry's chunks key bleed into the next entry", () => {
+    const text = `{"clientModules":{` +
+      `"[project]/src/d/ModD.jsx":{"id":4,"name":"*","chunks":[]},` +
+      `"[project]/src/e/ModE.jsx":{"id":5,"name":"*","chunks":["y.js"]}}}`;
+    expect([...scanClientManifest(text).listed]).toEqual(["src/e/ModE.jsx"]);
+  });
+
+  it("keeps parseClientManifest's id to name map unchanged", () => {
+    const text = `{"clientModules":{"[project]/src/f/ModF.jsx":{"id":6,"name":"*","chunks":[]}}}`;
+    expect(parseClientManifest(text).get("6")).toEqual({ name: "src/f/ModF.jsx", project: true });
+  });
+});
+
+describe("readNextBuild counts a module as listed by the routes that load it", () => {
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "imgtune-next-listed-"));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  it("gives routes.listed 1 of 2 for a module used by one of two routes", async () => {
+    const used = `{"clientModules":{"[project]/src/cart/CartDrawer.jsx":{"id":9,"name":"*","chunks":["cart.js"],"async":false}}}`;
+    const unused = `{"clientModules":{"[project]/src/cart/CartDrawer.jsx":{"id":9,"name":"*","chunks":[],"async":false}}}`;
+    for (const [route, text] of [["home", unused], ["checkout", used]] as const) {
+      const dir = join(root, ".next", "server", "app", route);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "page_client-reference-manifest.js"), text);
+    }
+    await mkdir(join(root, ".next", "static", "chunks"), { recursive: true });
+    await writeFile(join(root, ".next", "BUILD_ID"), "build-2");
+    const build = await readNextBuild(root);
+    expect(build?.names.get("9")?.name).toBe("src/cart/CartDrawer.jsx");
+    expect(build?.names.get("9")?.routes).toEqual({ listed: 1, of: 2 });
   });
 });
 

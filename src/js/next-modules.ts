@@ -71,9 +71,19 @@ export function nameOfKey(key: string, root?: string): ModuleName | undefined {
   return { name: path, project: true };
 }
 
-/** The module id → name map of one manifest's text. Only the clientModules objects are read; the first id wins. */
-export function parseClientManifest(text: string, root?: string): Map<string, ModuleName> {
-  const out = new Map<string, ModuleName>();
+/** The `"chunks"` key of one entry, and an empty `[]` value right after it. The entry's text is capped and cut at its `}`. */
+const CHUNKS_KEY = /"chunks"\s*:/;
+const EMPTY_CHUNKS = /^"chunks"\s*:\s*\[\s*\]/;
+const ENTRY_SPAN = 4096;
+
+/**
+ * The module id → name map of one manifest's text, and the names a route actually loads. A webpack build lists a module in every
+ * route's manifest, with `"chunks":[]` on the routes that do not load it; so a name is listed only by an entry whose chunks array is not
+ * empty. An entry with no `chunks` key at all counts as listed (an unknown format keeps the old behavior).
+ */
+export function scanClientManifest(text: string, root?: string): { names: Map<string, ModuleName>; listed: Set<string> } {
+  const names = new Map<string, ModuleName>();
+  const listed = new Set<string>();
   try {
     let from = 0;
     for (let block = 0; block < MAX_BLOCKS; block++) {
@@ -92,14 +102,27 @@ export function parseClientManifest(text: string, root?: string): Map<string, Mo
           continue;
         }
         const name = nameOfKey(key, root);
-        if (name !== undefined && !out.has(id)) out.set(id, name);
+        if (name === undefined) continue;
+        if (!names.has(id)) names.set(id, name);
+        // The entry's own fields: from the end of its id to its first `}`, at most ENTRY_SPAN characters.
+        const start = match.index + match[0].length;
+        const fields = body.slice(start, Math.min(body.length, start + ENTRY_SPAN));
+        const close = fields.indexOf("}");
+        const own = close < 0 ? fields : fields.slice(0, close);
+        const chunksKey = CHUNKS_KEY.exec(own);
+        if (chunksKey === null || !EMPTY_CHUNKS.test(own.slice(chunksKey.index))) listed.add(name.name);
       }
       from = open + body.length;
     }
   } catch {
     // A manifest that does not parse gives the names read so far.
   }
-  return out;
+  return { names, listed };
+}
+
+/** The module id → name map of one manifest's text. Only the clientModules objects are read; the first id wins. */
+export function parseClientManifest(text: string, root?: string): Map<string, ModuleName> {
+  return scanClientManifest(text, root).names;
 }
 
 /** What a project's Next.js build gives: the module names by id, and the file names of its client chunks. */
@@ -148,10 +171,10 @@ export async function readNextBuild(root: string): Promise<NextBuild | undefined
         const size = (await stat(file)).size;
         if (size > MANIFEST_MAX_FILE || bytes + size > MANIFEST_MAX_BYTES) continue;
         bytes += size;
-        const parsed = parseClientManifest(await readFile(file, "utf8"), root);
+        const scan = scanClientManifest(await readFile(file, "utf8"), root);
         routes++;
-        for (const [id, name] of parsed) if (!names.has(id)) names.set(id, name);
-        for (const listed of new Set([...parsed.values()].map((m) => m.name))) listedBy.set(listed, (listedBy.get(listed) ?? 0) + 1);
+        for (const [id, name] of scan.names) if (!names.has(id)) names.set(id, name);
+        for (const listed of scan.listed) listedBy.set(listed, (listedBy.get(listed) ?? 0) + 1);
       } catch {
         // An unreadable manifest gives no names; the scan goes on.
       }
