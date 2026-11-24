@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import { withBase } from "vitepress";
 import DropTarget from "./DropTarget.vue";
 import ReplayViewer from "./ReplayViewer.vue";
 import WidthPicker from "./WidthPicker.vue";
@@ -43,8 +44,8 @@ function copy() {
         </div>
         <p class="fine">Nothing leaves your machine except the requests your own site makes.</p>
         <p class="links">
-          <a href="/imgtune/guide/getting-started">Getting started</a>
-          <a href="/imgtune/demo">Open the demo</a>
+          <a :href="withBase('/guide/getting-started')">Getting started</a>
+          <a :href="withBase('/demo')">Open the demo</a>
           <a href="https://github.com/indicozy/imgtune">Source on GitHub</a>
         </p>
       </div>
@@ -84,7 +85,7 @@ function copy() {
         </article>
       </div>
       <p class="fine">
-        In CI, the <a href="/imgtune/guide/ci-action">GitHub Action</a> comments on each pull request with the image weight of
+        In CI, the <a :href="withBase('/guide/ci-action')">GitHub Action</a> comments on each pull request with the image weight of
         each page, its savings and the top fix hints, and can fail the job above a <code>fail-over</code> budget.
       </p>
     </section>
@@ -128,7 +129,7 @@ function copy() {
         </p>
         <SurveyStats :tiles="['medianKb', 'medianSaving', 'share20']" />
         <SavingDistribution compact />
-        <a class="survey-go" href="/imgtune/study/#more-sites">See the full survey &rarr;</a>
+        <a class="survey-go" :href="withBase('/study/#more-sites')">See the full survey &rarr;</a>
       </div>
     </section>
 
@@ -138,9 +139,9 @@ function copy() {
         <span class="idx">05 / docs</span>
       </div>
       <div class="cta-grid">
-        <a href="/imgtune/guide/getting-started"><b>Guide</b><span>Scan a live site, have your agent fix it, and run the scan in CI.</span></a>
-        <a href="/imgtune/reference/cli"><b>Reference</b><span>Every command and flag, and the fields of the scan JSON.</span></a>
-        <a href="/imgtune/study/"><b>Study</b><span>How the demand study was run, its results, and what it does not prove.</span></a>
+        <a :href="withBase('/guide/getting-started')"><b>Guide</b><span>Scan a live site, have your agent fix it, and run the scan in CI.</span></a>
+        <a :href="withBase('/reference/cli')"><b>Reference</b><span>Every command and flag, and the fields of the scan JSON.</span></a>
+        <a :href="withBase('/study/')"><b>Study</b><span>How the demand study was run, its results, and what it does not prove.</span></a>
       </div>
       <p class="scan-note">Scan replay: fresh scans of 2026-10-30 with imgtune 0.1.0. Study numbers: v4 of 2026-10-28. Browser estimates in the demo are not the CLI's numbers.</p>
     </section>

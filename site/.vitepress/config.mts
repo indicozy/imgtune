@@ -13,7 +13,6 @@ export default defineConfig({
   appearance: true,
   lastUpdated: false,
   head: [
-    ["link", { rel: "icon", href: "/imgtune/favicon.svg", type: "image/svg+xml" }],
     ["meta", { name: "theme-color", content: "#0B0F10" }],
     ["link", { rel: "preconnect", href: "https://fonts.googleapis.com" }],
     ["link", { rel: "preconnect", href: "https://fonts.gstatic.com", crossorigin: "" }],
@@ -25,6 +24,11 @@ export default defineConfig({
       },
     ],
   ],
+  // VitePress does not prefix head tags with the base, and `--base` can override the config value,
+  // so the favicon href is computed from the resolved base at build time.
+  transformHead({ siteConfig }) {
+    return [["link", { rel: "icon", href: `${siteConfig.site.base}favicon.svg`, type: "image/svg+xml" }]];
+  },
   vite: {
     build: {
       // Keep the demo's WASM as separate files: the codecs must never be inlined into JS.
