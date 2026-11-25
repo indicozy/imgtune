@@ -1,3 +1,7 @@
+---
+description: "Find JavaScript, CSS, HTML and JSON responses that a page sends with no Content-Encoding, and the bytes that would save."
+---
+
 # Compression
 
 A text response with no `Content-Encoding` header is sent at full size. The usual cases are a stylesheet, a bundle, a JSON

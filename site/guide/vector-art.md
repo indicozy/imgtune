@@ -1,3 +1,7 @@
+---
+description: "Find flat raster images that could be SVG files, trace the heaviest, and check the trace before reporting a saving."
+---
+
 # Vector art
 
 A flat logo, icon or illustration served as a PNG, WebP or JPEG can often be an SVG: smaller, and sharp at every pixel

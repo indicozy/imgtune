@@ -1,3 +1,7 @@
+---
+description: "Run the ImgTune GitHub Action on pull requests: inputs, the page-weight comment it posts, and exit codes when a page exceeds the fail-over budget."
+---
+
 # CI action
 
 `action.yml` at the root of the repository scans the pages of each pull request and comments the page weight on it, images first. One comment

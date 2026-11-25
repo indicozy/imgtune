@@ -1,3 +1,7 @@
+---
+description: "Measure glTF and GLB 3D models a page loads, with the saving from meshopt repacking."
+---
+
 # 3D models
 
 `scan` finds the 3D models a page loads and reports each one with its bytes per view, the bytes a fix saves, and the command

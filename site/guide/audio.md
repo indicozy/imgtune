@@ -1,3 +1,7 @@
+---
+description: "Find audio files a page loads that could be re-encoded to Opus, with bytes per view and the command to apply it."
+---
+
 # Audio
 
 `scan` finds the audio files a page loads and reports each one with its bytes per view, the bytes a re-encode saves, and the

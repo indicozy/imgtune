@@ -1,8 +1,14 @@
+---
+description: "Install ImgTune, run a first scan of a live page, and read the per-image fix hints and the bytes each fix saves."
+---
+
 # Getting started
 
 ImgTune measures the images of a live page: size, quality and format together, per image, at six viewports. Each image gets
 a fix hint with the sizes, quality and format to use, and the bytes the fix saves. It runs on your machine, and it never edits
 your code. Your AI agent makes the change from the hints, and a rescan checks it. See [Fix it with your agent](./fix-with-your-agent).
+
+Want a quick look first? Run the free audit at [imgtune.indicozy.dev](https://imgtune.indicozy.dev/), no install.
 
 ## Install
 

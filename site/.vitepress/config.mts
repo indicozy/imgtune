@@ -1,6 +1,9 @@
-import { defineConfig } from "vitepress";
+import { defineConfig, type HeadConfig } from "vitepress";
+import llmstxt from "vitepress-plugin-llms";
 
 const REPO = "https://github.com/indicozy/imgtune";
+// The docs are served at this URL in production. Canonical and social URLs always use it.
+const DOCS_URL = "https://imgtune.indicozy.dev/docs/";
 
 export default defineConfig({
   base: "/imgtune/",
@@ -10,6 +13,9 @@ export default defineConfig({
   description:
     "Finds the wasted bytes on live pages (images, video, hidden downloads, fonts, compression, 3D and audio) and gives the fix for each, checked with SSIMULACRA2 and VMAF. Image and video fixes name the file and line when they resolve.",
   cleanUrls: false,
+  sitemap: {
+    hostname: DOCS_URL,
+  },
   appearance: true,
   lastUpdated: false,
   head: [
@@ -26,10 +32,38 @@ export default defineConfig({
   ],
   // VitePress does not prefix head tags with the base, and `--base` can override the config value,
   // so the favicon href is computed from the resolved base at build time.
-  transformHead({ siteConfig }) {
-    return [["link", { rel: "icon", href: `${siteConfig.site.base}favicon.svg`, type: "image/svg+xml" }]];
+  // Canonical and social URLs always point at the public docs URL (DOCS_URL), whatever the build base.
+  transformHead({ siteConfig, pageData }) {
+    const icon: HeadConfig = ["link", { rel: "icon", href: `${siteConfig.site.base}favicon.svg`, type: "image/svg+xml" }];
+    if (pageData.isNotFound || pageData.relativePath === "404.md") return [icon];
+    // index.md -> directory URL (guide/index.md -> guide/), other pages -> .html
+    const path = pageData.relativePath.replace(/index\.md$/, "").replace(/\.md$/, ".html");
+    const url = `${DOCS_URL}${path}`;
+    const isArticle = /^(guide|study)\//.test(pageData.relativePath);
+    const title = pageData.title || "ImgTune";
+    const description = pageData.description || siteConfig.site.description;
+    return [
+      icon,
+      ["link", { rel: "canonical", href: url }],
+      ["meta", { property: "og:title", content: title }],
+      ["meta", { property: "og:description", content: description }],
+      ["meta", { property: "og:url", content: url }],
+      ["meta", { property: "og:image", content: "https://imgtune.indicozy.dev/og.png" }],
+      ["meta", { property: "og:site_name", content: "ImgTune" }],
+      ["meta", { property: "og:type", content: isArticle ? "article" : "website" }],
+      ["meta", { name: "twitter:card", content: "summary_large_image" }],
+    ];
   },
   vite: {
+    // llms.txt, llms-full.txt and one .md per page. The plugin takes its link base from the resolved Vite base,
+    // which `vitepress build --base /docs/` sets, so links read https://imgtune.indicozy.dev/docs/...
+    plugins: [
+      llmstxt({
+        domain: "https://imgtune.indicozy.dev",
+        // 404 has no source file, but keep it out if one is ever added. demo and replay are interactive tools.
+        ignoreFiles: ["404.md", "demo.md", "replay.md"],
+      }),
+    ],
     build: {
       // Keep the demo's WASM as separate files: the codecs must never be inlined into JS.
       assetsInlineLimit: 0,
@@ -46,6 +80,7 @@ export default defineConfig({
       { text: "Guide", link: "/guide/", activeMatch: "/guide/" },
       { text: "Reference", link: "/reference/", activeMatch: "/reference/" },
       { text: "Study", link: "/study/", activeMatch: "/study/" },
+      { text: "Free audit", link: "https://imgtune.indicozy.dev/", target: "_self" },
       { text: "GitHub", link: REPO },
     ],
     sidebar: {
@@ -55,6 +90,8 @@ export default defineConfig({
           items: [
             { text: "Getting started", link: "/guide/getting-started" },
             { text: "Fix it with your agent", link: "/guide/fix-with-your-agent" },
+            { text: "MCP server", link: "/guide/mcp-server" },
+            { text: "HTTP API", link: "/guide/api" },
             { text: "Scanning any site", link: "/guide/scanning-any-site" },
             { text: "Repo images and file mode", link: "/guide/repo-images" },
             { text: "CI action", link: "/guide/ci-action" },
@@ -89,7 +126,10 @@ export default defineConfig({
       "/study/": [
         {
           text: "Study",
-          items: [{ text: "Results and method", link: "/study/" }],
+          items: [
+            { text: "Results and method", link: "/study/" },
+            { text: "Earlier study (Oct 2026)", link: "/study/2026-10" },
+          ],
         },
       ],
     },

@@ -1,8 +1,12 @@
+---
+description: "What ImgTune does not measure, where its estimates are floors, and answers to common questions about scans."
+---
+
 # Limitations and FAQ
 
 ## Limitations
 
-- **Six deciders.** The production study is a signal, not proof. Its sample leans toward sites without bot walls. See the
+- **The study is a signal.** It is not proof. Its sample leans toward sites without bot walls. See the
   [study](/study/).
 - **Part of the estimate is an estimate.** Re-encodes are local encodes scored against the original, not bytes a server sent.
   Where a loader could not be scored, the estimate is a floor.

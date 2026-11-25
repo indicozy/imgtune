@@ -1,3 +1,7 @@
+---
+description: "Every npx imgtune command and flag, including scan --recheck, with their defaults."
+---
+
 # CLI commands and flags
 
 ```sh

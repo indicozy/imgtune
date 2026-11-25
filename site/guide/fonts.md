@@ -1,3 +1,7 @@
+---
+description: "Check web font files for WOFF2 re-encoding, subsetting to the page's text, unused faces and static weights."
+---
+
 # Fonts
 
 `scan` also measures the web fonts a page downloads. For each font file it reports the bytes per view, what the page's text

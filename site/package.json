@@ -19,6 +19,7 @@
     "@jsquash/resize": "2.1.1",
     "@jsquash/webp": "1.5.0",
     "vitepress": "1.6.4",
+    "vitepress-plugin-llms": "1.15.0",
     "wasm-feature-detect": "1.9.0"
   },
   "pnpm": {

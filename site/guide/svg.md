@@ -1,3 +1,7 @@
+---
+description: "Check each SVG file a page loads against an SVGO-optimised copy, and report a saving only when it is at least 20%."
+---
+
 # SVG files
 
 ImgTune checks each SVG file the page loads (2 KB or more, up to 5 MB) against an optimised copy made with SVGO.

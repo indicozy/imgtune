@@ -1,3 +1,7 @@
+---
+description: "Measure animated GIF, WebP and APNG files and self-hosted video: what is detected, what is left out, and the ffmpeg it needs."
+---
+
 # Video and animated images
 
 `scan` also measures animated media: animated GIFs, animated WebP and APNG, and self-hosted `<video>` elements with a plain file

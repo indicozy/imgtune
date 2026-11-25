@@ -1,8 +1,14 @@
+---
+description: "Install the ImgTune agent skill so your AI agent applies each image fix, then rescans to check it. Works in any framework."
+---
+
 # Fix it with your agent
 
 ImgTune measures the images of a live page. It does not edit your code. Your AI agent does the editing: it reads each hint,
 finds the image in your source, makes the change, and checks it with a rescan. This page covers installing the skill, the
 loop it follows, and the rules it keeps. It works in any framework.
+
+Agents that cannot load the skill can call ImgTune directly through the [MCP server](./mcp-server) or the [HTTP API](./api).
 
 ## Install the skill
 

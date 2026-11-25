@@ -1,3 +1,7 @@
+---
+description: "Field reference for ImgTune scan files. It covers the page, each image with its fix hint, and the summary."
+---
+
 # Output JSON fields
 
 `scan` writes one JSON file per page into `--out` (default `.imgtune/scan`). `--summary-json` writes one file with every page.

@@ -1,3 +1,7 @@
+---
+description: "Find images and videos a page downloads but never shows: display, visibility, opacity, zero-size and clipped copies."
+---
+
 # Loaded but not shown
 
 Some images and videos are downloaded and never seen. A browser fetches an `<img>` whether or not it is displayed, and

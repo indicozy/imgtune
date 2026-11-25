@@ -67,7 +67,6 @@ function stubHtml(url) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>This page moved | ImgTune</title>
-<meta name="robots" content="noindex">
 <link rel="canonical" href="${attr}">
 <meta http-equiv="refresh" content="0; url=${attr}">
 <script>location.replace(${JSON.stringify(url)} + location.search + location.hash);</script>
@@ -87,7 +86,6 @@ function notFoundHtml() {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>This page moved | ImgTune</title>
-<meta name="robots" content="noindex">
 <link rel="canonical" href="${escapeHtml(root + "/")}">
 <script>
 (function () {

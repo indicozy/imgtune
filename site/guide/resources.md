@@ -1,3 +1,7 @@
+---
+description: "Overview of ImgTune's non-image checks: compression, favicons, fonts, SVG, Lottie, 3D and audio, with their budget and flags."
+---
+
 # Resources
 
 `scan` records every response a page makes, not only images, and runs seven checks on the non-image ones. They are reported

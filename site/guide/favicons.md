@@ -1,3 +1,7 @@
+---
+description: "Check favicons and apple-touch-icons a page declares, and flag any over 10 KB (or 30 KB for apple-touch-icon)."
+---
+
 # Favicons
 
 A favicon is fetched once per site, on a first visit, so its bytes are paid once by every new visitor. imgtune checks the
