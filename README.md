@@ -500,9 +500,5 @@ image-heavy commerce.
 
 ## License
 
-imgtune 0.4.0 and later is licensed under the Functional Source License 1.1 with MIT future license (FSL-1.1-MIT): free to
-use, modify and run, including in companies and CI, except to offer a competing product or service; each release becomes
-MIT two years after it is published. Versions 0.3.0 and earlier remain MIT. For a commercial license (e.g. hosting imgtune
-as a service), contact the author through [GitHub issues](https://github.com/indicozy/imgtune/issues). See
-[LICENSE](LICENSE). Third-party attributions, including the Optiq-derived SSIM code and the vendored
+MIT. See [LICENSE](LICENSE). Third-party attributions, including the Optiq-derived SSIM code and the vendored
 SSIMULACRA2 WebAssembly module, are in [NOTICE](NOTICE).

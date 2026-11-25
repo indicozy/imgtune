@@ -2,7 +2,7 @@
   "name": "imgtune-site",
   "private": true,
   "description": "ImgTune website: VitePress homepage, in-browser demo and docs",
-  "license": "FSL-1.1-MIT",
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@10.8.0",
   "engines": {

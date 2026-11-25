@@ -219,9 +219,7 @@
 
 - Programmatic engine API: `imgtune/engine` (createEngine, scanPage) for running scans in-process with a shared browser,
   progress events and abort.
-- License: imgtune 0.4.0 and later is licensed under FSL-1.1-MIT (free to use, modify and run, including in companies and CI,
-  except to offer a competing product or service; each release becomes MIT two years after it is published). Versions 0.3.0
-  and earlier remain MIT.
+- License: stays MIT.
 - A tracking beacon is not a page image. An element drawn at 2 by 2 CSS pixels or less whose file is a 2 by 2 pixel image, has no body, or was never fetched (an ad tag's pixel) is left out of the image list, the findings, the totals and the page's image URL set hash. Before, such a pixel could be reported as an image and made a page look like a different page on the next run.
 - A navigation that a replayed redirect aborts (a redirect that lands on a 204, `ERR_ABORTED`) no longer ends the run. The
   page it belongs to has its own result. Any other internal unhandled rejection is printed, the run goes on, and the exit code
@@ -352,8 +350,7 @@
 
 ### Upgrading from 0.3
 
-- **License.** imgtune 0.4.0 and later is licensed under FSL-1.1-MIT instead of MIT. Using the CLI and running it in CI
-  is unaffected. Hosting imgtune as a service needs a commercial license.
+- **License.** imgtune stays MIT. The CLI and its use in CI are unchanged.
 - **New commands (beta).** `imgtune pages --since <ref> | --changed-files <file|->` prints the pages a change can affect, with the
   reason of each, without scanning. `imgtune index <origin | --urls-from>` writes the dev-server index a diff check reads.
   `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.

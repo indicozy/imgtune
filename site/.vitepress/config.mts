@@ -99,7 +99,7 @@ export default defineConfig({
     outline: { level: [2, 3], label: "On this page" },
     docFooter: { prev: "Previous", next: "Next" },
     footer: {
-      message: "FSL-1.1-MIT from 0.4.0 (each release becomes MIT after two years; 0.3.0 and earlier are MIT). Third-party code is listed in NOTICE.",
+      message: "MIT License. Third-party code is listed in NOTICE.",
       copyright: "made by @indicozy",
     },
   },
