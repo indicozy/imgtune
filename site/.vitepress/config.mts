@@ -34,7 +34,7 @@ export default defineConfig({
   // so the favicon href is computed from the resolved base at build time.
   // Canonical and social URLs always point at the public docs URL (DOCS_URL), whatever the build base.
   transformHead({ siteConfig, pageData }) {
-    const icon: HeadConfig = ["link", { rel: "icon", href: `${siteConfig.site.base}favicon.svg`, type: "image/svg+xml" }];
+    const icon: HeadConfig = ["link", { rel: "icon", href: `${siteConfig.site.base}brand/favicon.svg`, type: "image/svg+xml" }];
     if (pageData.isNotFound || pageData.relativePath === "404.md") return [icon];
     // index.md -> directory URL (guide/index.md -> guide/), other pages -> .html
     const path = pageData.relativePath.replace(/index\.md$/, "").replace(/\.md$/, ".html");
@@ -74,6 +74,7 @@ export default defineConfig({
   },
   themeConfig: {
     siteTitle: "ImgTune",
+    logo: { light: "/brand/mark.svg", dark: "/brand/mark-dark.svg" },
     nav: [
       { text: "Demo", link: "/demo" },
       { text: "Replay", link: "/replay" },
