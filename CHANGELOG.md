@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.1 (unreleased)
+## 0.4.1 (2026-11-29)
 
 - The diff check no longer counts drift-prone resource changes (third-party, dev-server, font and JS/CSS group findings) as added, grew or fixed unless the PR touches their file. It reports how many it ignored. `--keep-drift` turns this off.
 - A site-wide change (a shared layout, `package.json`, global CSS) diffs a sample of the URL list when there is a base. The sample is the URLs the sampled check would scan, capped at `--max-pages`. Before, such a PR was never compared with the base.
