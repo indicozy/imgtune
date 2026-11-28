@@ -1,3 +1,7 @@
+---
+description: "Scan any live site by URL with imgtune scan: the viewports it loads, the output flags, and the limits."
+---
+
 # Scanning any site
 
 `scan` measures live pages by URL. It needs no source, no config file and no dev server.

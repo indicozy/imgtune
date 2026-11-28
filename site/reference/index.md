@@ -1,3 +1,7 @@
+---
+description: "Exact names, flags and output fields for the ImgTune CLI, for when you already know what you need."
+---
+
 # Reference
 
 Exact names, flags and fields. Use these pages when you know what you need and want the precise form.

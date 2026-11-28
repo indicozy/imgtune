@@ -1,3 +1,7 @@
+---
+description: "Measure image files in your repo or at a URL with imgtune image. See the bytes now, the smallest format and quality that pass, and the widths."
+---
+
 # Repo images and file mode
 
 `imgtune image` measures image files without a page. Use it for the images in your repository, such as `public/`, or for a

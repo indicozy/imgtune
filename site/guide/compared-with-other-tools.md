@@ -1,3 +1,7 @@
+---
+description: "How ImgTune differs from compressors, image CDNs, next/image and Lighthouse. Most of them fix one lever or only measure."
+---
+
 # Compared with other tools
 
 An image is as heavy as its pixels, its quality and its format together. Fix one and the other two keep the waste. Each common tool

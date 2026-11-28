@@ -17,6 +17,6 @@ description: Fresh imgtune scans of five open-source sites, replayed by name, wi
 - The **estimated saving** is the number to act on. Its hatched part is an estimate, never presented as measured. See
   [How it measures](/guide/how-it-measures) for how the estimate is built.
 - **Slot** is the CSS width the image fills; **needed** is the device pixels it needs at the widest viewport; **served** is the file's own width.
-- The numbers are the same as the [study](/study/) method, on fresh scans. The [Study page](/study/) keeps the v4 table of 2026-10-28.
+- The numbers use the method of the [earlier study](/study/2026-10), on fresh scans. That page keeps the v4 table of 2026-10-28.
 
 </div>

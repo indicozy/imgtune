@@ -1,3 +1,7 @@
+---
+description: "Measure Lottie animations: size, embedded raster images, frame rate, and the saving from a .lottie repack."
+---
+
 # Lottie animations
 
 Lottie animations are JSON files (and `.lottie` archives, a zip of JSON and image files) that players draw in the browser.

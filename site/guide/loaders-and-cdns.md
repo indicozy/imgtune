@@ -1,3 +1,7 @@
+---
+description: "Which image loaders and CDNs ImgTune can read, and which ones let it measure against the original and change quality."
+---
+
 # Image loaders and CDNs
 
 ImgTune detects the loader from the URL each image renders. Two questions decide what it can propose:

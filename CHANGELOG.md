@@ -535,6 +535,10 @@
   adds nothing to the totals (its line says so). A third-party video is labelled "hosted on <host>" and its encode is worded
   "re-encode and re-upload it, or ask the host". The totals read the same encode figures the lines print.
 
+- The old docs on GitHub Pages now point to the new docs at https://imgtune.indicozy.dev/docs/. Each old page redirects to the same page on the new site. A link to a guide page opens that guide page.
+- Any other path under the old docs goes to the same path under the new docs root.
+- The Pages deploy now publishes these redirect stubs instead of the VitePress build. The script that makes them is `site/scripts/redirect-stubs.mjs`.
+
 ## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an

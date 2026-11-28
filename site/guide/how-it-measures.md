@@ -1,3 +1,7 @@
+---
+description: "How ImgTune scores each image: resolution, quality and format per viewport, and what the estimated saving and SSIMULACRA2 check mean."
+---
+
 # How it measures
 
 ImgTune looks at three levers for each image: **resolution** (the pixels the browser actually needs), **quality** (the encoder

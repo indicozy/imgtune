@@ -31,9 +31,12 @@ jobs:
       - name: Build the site
         working-directory: site
         run: pnpm run build
+      - name: Build the redirect stubs
+        working-directory: site
+        run: node scripts/redirect-stubs.mjs --src .vitepress/dist --out .vitepress/redirect-stubs
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site/.vitepress/dist
+          path: site/.vitepress/redirect-stubs
 
   deploy:
     needs: build

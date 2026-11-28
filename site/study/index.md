@@ -1,242 +1,184 @@
 ---
-title: Study
-description: "The demand study behind ImgTune: which sites were scanned, how savings are counted, and what the numbers do and do not show."
+title: "Web weight study: 1,000 sites, 5 pages each"
+description: "Method, limits and full tables of the study of image, JavaScript, CSS and font weight on 1,000 live websites."
 outline: [2, 3]
 ---
 
-# Study: results and method
-
-ImgTune was checked against real sites before it was packaged. Six production sites decided whether it was worth building;
-eight open-source apps were scanned for comparison and do not decide. The site list was fixed before the first scan and
-kept private, because it names the production sites. Here they are anonymous: A1 to A6.
-
 <script setup>
-import study from "../data/study.json";
-import survey from "../data/survey.json";
-import SurveyStats from "../.vitepress/theme/components/survey/SurveyStats.vue";
-import SavingDistribution from "../.vitepress/theme/components/survey/SavingDistribution.vue";
-import CategoryBars from "../.vitepress/theme/components/survey/CategoryBars.vue";
-import WeightVsSaving from "../.vitepress/theme/components/survey/WeightVsSaving.vue";
-import TechBars from "../.vitepress/theme/components/survey/TechBars.vue";
-import MediaBars from "../.vitepress/theme/components/survey/MediaBars.vue";
-import VersionBars from "../.vitepress/theme/components/survey/VersionBars.vue";
-import media from "../data/media-survey.json";
+import study from "../data/study-1000.json";
 
-const stacks = survey.summary.byTech.filter((t) => t.tech !== "Other / unknown");
-const unknownCount = survey.summary.byTech.find((t) => t.tech === "Other / unknown")?.count ?? 0;
-const stackNames = stacks.map((t) => t.tech).join(", ");
+const m = study.method;
+const sum = study.summary;
+const web = study.web;
 
-const scanWhen =
-  survey.scannedFrom === survey.scannedTo ? survey.scannedFrom : `${survey.scannedFrom} to ${survey.scannedTo}`;
+const n = (x) => x.toLocaleString("en-US");
+const pct = (x) => `${Number(x.toFixed(1))}%`;
+const kb = (x) => (x >= 1024 ? `${(x / 1024).toFixed(1)} MB` : `${Math.round(x).toLocaleString("en-US")} KB`);
+const checkValue = (c, v) => (c.unit === "kb" ? kb(v) : pct(v));
 
-const fmt = (n) => n.toLocaleString("en-US");
-const tldr = survey.summary;
-const shareCount = survey.sites.filter((s) => s.exactEstPct >= 20).length;
+const scanWhen = m.scannedFrom === m.scannedTo ? m.scannedFrom : `${m.scannedFrom} to ${m.scannedTo}`;
+const pagesScanned = web.sites + web.innerPages;
+const viewportLabels = m.viewports.map((v) => v.label).join(" and ");
+const groups = web.byGroup.map((g) => `${g.label} (${n(g.sites)})`).join(", ");
 
-const ms = media.summary;
-const mediaWhen =
-  media.scannedFrom === media.scannedTo ? media.scannedFrom : `${media.scannedFrom} to ${media.scannedTo}`;
-const pct = (a, b) => ((a / b) * 100).toFixed(1);
-const videoShare = pct(ms.videoMbPerView, ms.videoMbPerView + ms.imageMb);
-const videoSavedPct = pct(ms.videoSavedMb, ms.videoMbPerView);
-const imageSavedPct = pct(ms.imageSavedMb, ms.imageMb);
-const animatedSavedPct = pct(ms.animatedSavedMb, ms.animatedMb);
-const videoPlayRatio = (ms.videoMbPerPlay / ms.videoMbPerView).toFixed(1);
+const status = Object.entries(web.innerPageStatus);
+const innerNotOk = status.filter(([k]) => k !== "ok");
+const innerNotOkCount = innerNotOk.reduce((a, [, v]) => a + v, 0);
+const innerNotOkText = innerNotOk.map(([k, v]) => `${n(v)} ${k}`).join(", ");
+
+const js = web.savingShare.find((r) => r.check === "js");
+
+const pageLabels = { homepage: "Homepage", article: "Article", category: "Category", product: "Product", other: "Other" };
+const savingLabels = {
+  images: "Images",
+  js: "JavaScript",
+  css: "CSS",
+  font: "Fonts",
+  compression: "Text compression",
+  favicon: "Favicon",
+  svg: "SVG",
+  audio: "Audio",
+  lottie: "Lottie animations",
+  model: "3D models",
+};
+const savingRows = web.savingShare.filter((r) => r.home >= 0.5 || r.inner >= 0.5);
+
+const reproCmd = `npx imgtune@${m.version} scan --urls-from urls.txt --viewports iphone-15,desktop --no-cache`;
 </script>
 
-## TL;DR {#tldr}
+# Study: results and method
 
-**Results**
+By indicozy · updated {{ m.updated }}
 
-- **6 production sites (the deciders):** the estimated saving is 16.5% to 53.1% of image bytes per view on all six. The kill
-  criterion, fixed in advance, was set on the smaller-file part alone: **2 of 6** above 15%, a pass at the bar.
-- **{{ survey.count }} more production sites, anonymous:** the median site loads {{ fmt(tldr.medianKbPerView) }} KB of images per view
-  and could cut **{{ tldr.medianExactEstPct }}%** of them. **{{ shareCount }} of {{ survey.count }}** ({{ tldr.shareAtLeast20Pct }}%)
-  could save 20% or more. Most of the estimate is re-encodes: few sites ship a smaller `srcset` candidate that goes unused.
-- **8 open-source apps:** developer sites carry few image bytes. The waste sits in image-heavy commerce.
-- **Video (0.2.0, {{ ms.sites }} homepages):** video is {{ videoShare }}% of the media bytes per view. On {{ pct(ms.sitesWithVideo, ms.sites) }}%
-  of sites there is a video, and {{ videoSavedPct }}% of video bytes could be saved. The saving is a floor. See [Video and animated images](#video).
+The study scanned {{ n(m.sites) }} sites. The charts are at [imgtune.indicozy.dev/study](https://imgtune.indicozy.dev/study).
+This page gives the method, the limits and the full tables.
 
-**Method**
+## Summary {#summary}
 
-- Each site is scanned once, in headless Chromium: 2 pages, 6 viewports, scrolled to the end.
-- The **estimated saving** is built as described in [How it measures](/guide/how-it-measures). Re-encodes count only when
-  SSIMULACRA2 stays within a delta of 2 of the original.
-- robots.txt is respected, and sites behind bot walls are dropped. The sample leans toward sites without them.
-- Any stack: the scan measures the live page, not the source. Details are in [Method](#method) and [Limits](#limits).
+- We scanned {{ n(m.sites) }} sites on {{ scanWhen }}. Each site was checked on its homepage and up to four inner pages.
+  That makes {{ n(pagesScanned) }} pages in all.
+- The median homepage could save {{ pct(sum.medianEstPct) }} of its image bytes. {{ pct(sum.shareAtLeast20Pct) }} of homepages
+  could save 20% or more.
+- {{ pct(sum.shareAtLeast20PctFivePages) }} of sites have at least one checked page that could save 20% or more of its image bytes.
+- The median site's worst checked page could save {{ pct(web.medianWorstPct.worstOf5) }}. The homepage alone gives
+  {{ pct(web.medianWorstPct.home) }}.
+- JavaScript is the largest part of the possible saving: {{ pct(js.home) }} on homepages and {{ pct(js.inner) }} on inner pages.
+- Want a quick look at your own pages? Run the [free scan](https://imgtune.indicozy.dev/).
 
-## Method
+## Method {#method}
 
-- Every site is scanned once with the same tool version: 2 pages, 6 viewports (four phones, a 1440 px desktop at 2x and a
-  1280 px desktop at 1x), SSIMULACRA2 at a delta of 2.
-- Each page is loaded in headless Chromium, scrolled to the end, and every image is recorded with the size it renders at.
-- **Saving** is the share of all image bytes per page view. It is averaged over the viewports, then over the two pages.
-- **Estimated saving** is the one number reported here. It is built as in [How it measures](/guide/how-it-measures), with
-  re-encodes judged by SSIMULACRA2 against the original.
-- Sharpness growth (images smaller than their slot) is reported apart and never subtracted from another image's saving.
+- The engine is imgtune {{ m.version }}, the same engine as the free hosted scan.
+- Each page is measured at {{ m.viewports.length }} viewports: {{ viewportLabels }}.
+- Each page is loaded once in headless Chromium and scrolled to the end.
+- Inner pages are picked at random with a fixed seed. The seed makes the sample repeatable. The pages come from the sitemap:
+  the `Sitemap` lines in robots.txt, `/sitemap.xml`, or the pages a sitemap index lists. Without a sitemap, they come from the
+  links on the homepage. Only pages on the same host count.
+- Login, cart, checkout, account, search and tag pages are skipped. robots.txt is respected.
+- Each page is classified by its URL path as product, category, article or other.
+- Image saving is exact re-encodes plus estimates, as a share of image bytes per view. It is the mean of the two viewports.
+  Re-encodes count only when SSIMULACRA2 stays within a delta of {{ m.quality.delta }}.
+- "Unused" JavaScript and CSS is the bytes of code that did not run, and the CSS rules that did not match, while the page
+  loaded. Chrome coverage gives these numbers.
+- A site counts for a problem when the problem is on its homepage or on any checked page. A site with no inner pages counts its
+  homepage only. {{ n(web.sitesWithInner) }} of the {{ n(web.sites) }} sites had inner pages.
+- The sites come from {{ web.byGroup.length }} groups: {{ groups }}. The groups are hand-picked production sites, the top
+  20,000 sites in the Tranco list, and sites ranked 100,000 to 1,000,000 in Tranco. The sites use many languages.
+- Duplicate hosts were removed. Sites that blocked the scan, failed, redirected away, or disallowed it in robots.txt were
+  replaced. The first {{ n(m.sites) }} sites that scanned OK make the study.
 
-The kill criterion was fixed in advance: a pass needs at least 2 of the 6 production sites above 15%.
+## Results {#results}
 
-## Production sites (v4)
+### One page is not enough {#one-page}
 
 <table class="study-table">
   <thead>
-    <tr><th>site</th><th>KB / view</th><th>estimated saving</th><th>of fixable</th></tr>
+    <tr><th>Problem</th><th>Homepage only</th><th>Any checked page</th></tr>
   </thead>
   <tbody>
-    <tr v-for="r in study.production" :key="r.id">
-      <th>{{ r.id }}</th><td>{{ r.kb.toLocaleString("en-US") }}</td><td class="e">{{ r.exactEstPct.toFixed(1) }}%</td><td>{{ r.fixablePct.toFixed(1) }}%</td>
+    <tr v-for="r in web.bySite" :key="r.key">
+      <th>{{ r.label }}</th><td>{{ pct(r.home) }}</td><td>{{ pct(r.fivePages) }}</td>
     </tr>
   </tbody>
 </table>
 
-Kill criterion (fixed in advance, on the smaller-file part alone): **2 of 6** above 15%, a pass at the bar. On the estimated saving: **6 of 6**.
+The median site's worst checked page could save {{ pct(web.medianWorstPct.worstOf5) }} of its image bytes. The homepage alone
+gives {{ pct(web.medianWorstPct.home) }}.
 
-## Open-source apps (v4, do not decide)
+### By page type {#by-page-type}
 
 <table class="study-table">
   <thead>
-    <tr><th>site</th><th>KB / view</th><th>estimated saving</th><th>of fixable</th></tr>
+    <tr><th>Page type</th><th>Pages</th><th>Median saving</th><th>Saving of 20% or more</th><th>Median image weight</th></tr>
   </thead>
   <tbody>
-    <tr v-for="r in study.openSource" :key="r.site">
-      <th>{{ r.site }}</th><td>{{ r.kb.toLocaleString("en-US") }}</td><td class="e">{{ r.exactEstPct.toFixed(1) }}%</td><td>{{ r.fixablePct.toFixed(1) }}%</td>
+    <tr v-for="r in web.byPageType" :key="r.type">
+      <th>{{ pageLabels[r.type] ?? r.type }}</th><td>{{ n(r.pages) }}</td><td>{{ pct(r.medianPct) }}</td><td>{{ pct(r.share20) }}</td><td>{{ kb(r.medianKb) }}</td>
     </tr>
   </tbody>
 </table>
 
-Developer sites carry few image bytes. The waste sits in image-heavy commerce.
-
-## More production sites (anonymous) {#more-sites}
-
-These are {{ survey.count }} real public sites, scanned on {{ scanWhen }} with the same CLI: 2 pages each, 6 viewports, the same rules as the
-six above. The owners were not asked, so the sites stay anonymous. Labels P001 onward are assigned by rank (highest estimated saving
-first), not by name or scan order. KB values are rounded to the nearest 10. The sites are a mix of stacks: {{ stacks.length }} named ones ({{ stackNames }}),
-and {{ unknownCount }} that no named stack covers.
-
-**How the sites were picked.** Public directories, showcases and company lists, any stack. Each was scanned on its homepage and
-on one image-heavy inner page. robots.txt was respected. Sites that block bots were dropped, so the sample leans toward sites
-without bot walls. The scan measures the live page in a browser, so it works on any site, whatever built it.
-
-<SurveyStats />
-
-<SavingDistribution />
-
-<CategoryBars />
-
-<WeightVsSaving />
-
-<TechBars />
-
-<details class="survey-all">
-<summary>All {{ survey.count }} sites</summary>
+### By kind of site {#by-kind}
 
 <table class="study-table">
   <thead>
-    <tr><th>id</th><th>category</th><th>stack</th><th>image KB / view</th><th>estimated saving</th><th>fixable</th><th>saved KB / view</th></tr>
+    <tr><th>Kind of site</th><th>Sites</th><th>Median homepage saving</th><th>Homepage at 20% or more</th><th>Any checked page at 20% or more</th></tr>
   </thead>
   <tbody>
-    <tr v-for="r in survey.sites" :key="r.id">
-      <th>{{ r.id }}</th><td>{{ r.category }}</td><td>{{ r.tech }}</td><td>{{ r.imageKbPerView.toLocaleString("en-US") }}</td><td class="e">{{ r.exactEstPct.toFixed(1) }}%</td><td>{{ r.fixablePct.toFixed(1) }}%</td><td>{{ r.savedKbPerView.toLocaleString("en-US") }}</td>
+    <tr v-for="r in web.byGroup" :key="r.group">
+      <th>{{ r.label }}</th><td>{{ n(r.sites) }}</td><td>{{ pct(r.medianPct) }}</td><td>{{ pct(r.home20) }}</td><td>{{ pct(r.five20) }}</td>
     </tr>
   </tbody>
 </table>
 
-</details>
+### Where the possible saving is {#saving-share}
 
-The estimate is built as in the method above, with re-encodes scored with SSIMULACRA2 at a delta of 2.
-
-## Video and animated images (0.2.0) {#video}
-
-Version 0.2.0 also measures animated GIF, animated WebP, APNG and self-hosted `<video>`. This section runs that version on
-{{ ms.sites }} production homepages.
-
-**What was scanned.** {{ ms.sites }} production homepages, from the same kind of public lists as the image survey. Sites with bot
-walls were dropped. Each was scanned on its homepage only, at two viewports (iphone-15 and a desktop), one visit each, with
-imgtune 0.2.0, scanned {{ mediaWhen }}. The sites are anonymous: M001 onward, ranked by total media weight.
-
-**Method.** Per view follows the rules in [Animated media and video](/guide/video-and-gifs): an autoplay video counts its full
-file, `preload="metadata"` or `"none"` counts 0, and `preload="auto"` counts the bytes the scan saw. Per play is the full file.
-Videos are re-encoded on 2-second samples with SVT-AV1 or x264, heaviest first. The survey raised the limits to `--media-budget 300` and `--media-time 3600` (defaults: 20 assets, 600 s).
-The CRF is bisected until VMAF reaches 93 against the served file at its display size, and a still-frame SSIMULACRA2 guard must
-pass too. Bytes are extrapolated to the full file and labelled
-as estimates. A file used by several elements counts once.
-
-**Results.**
-
-- **Per view,** the sites load {{ fmt(ms.videoMbPerView) }} MB of video, {{ fmt(ms.imageMb) }} MB of images (animated images included) and
-  {{ fmt(ms.animatedMb) }} MB of animated GIF, WebP and APNG. The estimated saving is {{ fmt(ms.videoSavedMb) }} MB of video ({{ videoSavedPct }}%),
-  {{ fmt(ms.imageSavedMb) }} MB of images ({{ imageSavedPct }}%) and {{ fmt(ms.animatedSavedMb) }} MB of animated images ({{ animatedSavedPct }}%).
-- **Sites with video:** {{ ms.sitesWithVideo }} of {{ ms.sites }} ({{ pct(ms.sitesWithVideo, ms.sites) }}%).
-- **Videos:** {{ ms.videos }} in all. {{ ms.autoplay }} autoplay ({{ pct(ms.autoplay, ms.videos) }}%), {{ ms.noPoster }} with no poster
-  ({{ pct(ms.noPoster, ms.videos) }}%), and {{ ms.noAv1 }} with no AV1 source ({{ pct(ms.noAv1, ms.videos) }}%).
-- **Video outweighs all images** on {{ ms.videoOutweighsImages }} of the {{ ms.sitesWithVideo }} sites with video ({{ pct(ms.videoOutweighsImages, ms.sitesWithVideo) }}%).
-- **Per play,** the video total is {{ fmt(ms.videoMbPerPlay) }} MB, about {{ videoPlayRatio }} times the per-view figure. Click-to-play
-  files are big, which is why both are shown.
-
-<MediaBars />
-
-<details class="survey-all">
-<summary>All {{ ms.sites }} sites, video and animated images</summary>
+Each row shows the share of the possible saving that comes from one kind of file. Rows where both values are under 0.5% are left out.
 
 <table class="study-table">
   <thead>
-    <tr><th>id</th><th>image KB / view</th><th>video KB / view</th><th>video KB / play</th><th>video saved KB</th><th>animated KB / view</th><th>animated saved KB</th></tr>
+    <tr><th>Kind of file</th><th>Homepages</th><th>Inner pages</th></tr>
   </thead>
   <tbody>
-    <tr v-for="r in media.sites" :key="r.id">
-      <th>{{ r.id }}</th><td>{{ r.imageKbPerView.toLocaleString("en-US") }}</td><td>{{ r.videoKbPerView.toLocaleString("en-US") }}</td><td>{{ r.videoKbPerPlay.toLocaleString("en-US") }}</td><td>{{ r.videoSavedKb.toLocaleString("en-US") }}</td><td>{{ r.animatedKbPerView.toLocaleString("en-US") }}</td><td>{{ r.animatedSavedKb.toLocaleString("en-US") }}</td>
+    <tr v-for="r in savingRows" :key="r.check">
+      <th>{{ savingLabels[r.check] ?? r.check }}</th><td>{{ pct(r.home) }}</td><td>{{ pct(r.inner) }}</td>
     </tr>
   </tbody>
 </table>
 
-</details>
+### Everything we checked {#all-checks}
 
-## 0.1 vs 0.2 vs 0.3 on 200 homepages {#versions}
+<table class="study-table">
+  <thead>
+    <tr><th>Check</th><th>Homepages</th><th>Inner pages</th></tr>
+  </thead>
+  <tbody>
+    <tr v-for="c in web.checks" :key="c.key">
+      <th>{{ c.label }}</th><td>{{ checkValue(c, c.home) }}</td><td>{{ checkValue(c, c.inner) }}</td>
+    </tr>
+  </tbody>
+</table>
 
-Three versions of imgtune were run on the same production homepages, one visit each, at the phone and desktop viewports, with the
-same flags. The 0.1.0 column is from an earlier run on 195 of the sites. 0.2.0 and 0.3.0 were run back to back, and 197 sites
-scanned cleanly in both. The sites are anonymous.
+## Limits {#limits}
 
-| | 0.1.0 | 0.2.0 | 0.3.0 |
-|---|---|---|---|
-| Savings found, total per view | 195 MB | 586 MB | 525 MB |
-| Savings found, median per site | 177 KB | 412 KB | 629 KB |
-| Images | 195 MB | 193 MB | 138 MB |
-| Animated images | n/a | 72 MB | 82 MB |
-| Video | n/a | 321 MB | 233 MB |
-| Fonts, compression and other | n/a | n/a | 73 MB |
-| Loaded but not shown (not in the savings) | n/a | n/a | 144 MB images, 103 MB video |
+1. "Unused" JavaScript and CSS means unused during this page load. A later click or another page may need that code. Read it as
+   bytes a page could avoid loading up front, not as code to delete.
+2. Inner pages are a random sample of up to four per site, not the whole site. More pages would find more.
+3. The scan uses two viewports only. The earlier study used six.
+4. {{ n(web.clampedSites) }} homepages reported an image saving larger than all of their image bytes. This is an accounting bug
+   in engine 0.4.1. Their saving is capped at 100% of their image bytes.
+5. Sites behind bot walls drop out, so the sample leans toward sites without them.
+6. Page weight here is images (the mean of two viewports), JavaScript, CSS and font transfer bytes. HTML, video and other
+   files are not in it.
+7. Of the inner pages picked, {{ n(innerNotOkCount) }} did not scan OK ({{ innerNotOkText }}). They are not in the tables.
 
-The total is lower in 0.3.0 because it counts differently, not because it finds less:
+## Earlier study {#earlier}
 
-- 50 MB of 0.2.0's image savings sat on copies no viewport shows, such as carousel slides cut off by overflow. They are now
-  reported as "loaded but not shown", where the fix is not to load them at all.
-- 77 MB of video comes from averaging each video over the viewports that load it, the same as images. A desktop-only video no
-  longer counts in full on phones.
+The first study is kept on its [own page](/study/2026-10).
 
-On the same sites, 0.3.0 finds more than 0.2.0 on 147 of 197 sites, less on 47, and the same on 3. The median site rises from
-412 KB to 629 KB of savings per view.
+## Reproduce it {#reproduce}
 
-<VersionBars />
+Run the scan on your own list of pages, one URL per line in `urls.txt`:
 
-## Limits
+<pre class="study-cmd"><code>{{ reproCmd }}</code></pre>
 
-- **Six deciders** is a signal, not proof. The sample leans toward sites without bot walls.
-- **Video savings are a floor.** Some videos were not encoded within the time limit (3600 s per run in this survey), so their saving is not
-  counted. Their bytes are still in the totals.
-- **Video is homepage only.** The video study scanned one page per site, so inner pages may weigh more.
-- **Per-view bytes for `preload="auto"` depend on the browser.** The scan counts the bytes it saw, which another browser may
-  fetch differently.
-- **Part of the estimate is an estimate.** The re-encode part is a floor where an image could not be scored (counted per page as
-  `qualityNA`).
-- Quality and format are only estimated when the original is known. Where the loader is not known, the estimate is not made.
-- A3 rose from 13% to 38% between v1 and v4, because its images sit on a custom domain at quality 100, which v1 could not score.
-- A rescan of the open-source sites on 2026-10-30 matched v4 to the rounding shown for three of them. Two moved: supabase.com's
-  smaller-file share rose from 1.9% to 4.5%, and langfuse.com's image bytes rose by about 16%. Part of the difference may come from
-  tool changes since v4, not only from the sites. See the [replay](/replay) page.
-
-## Reproduce it
-
-The study used the CLI at tag `study-v4-2026-10-28`. Run `npx imgtune scan <url> <url> --summary-json summary.json` on your own
-sites to get the same measures. See the [CLI reference](/reference/cli).
+The site list stays private, because it names sites. The flags are in the [CLI reference](/reference/cli).

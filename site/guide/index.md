@@ -1,3 +1,7 @@
+---
+description: "Guide to ImgTune's page weight scan: first scan, the agent fix loop, many pages, repo images, CI, measurement and each check."
+---
+
 # Guide
 
 imgtune measures the page weight of a live site, and your AI agent fixes it. These pages walk through a first scan, the agent
