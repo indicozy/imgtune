@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analyzer, fidelity, FIDELITY_BAR, optimizeSvg } from "../../src/resources/svg.js";
+import { analyzer, fidelity, FIDELITY_BAR, optimizeSvg, SVG_MEASURE_FORMULA, svgMeasureKey } from "../../src/resources/svg.js";
 import type { PageContext, ResourceRecord } from "../../src/resources/types.js";
 
 const PAGE = "https://example.test/";
@@ -89,6 +89,37 @@ describe("svg analyzer", () => {
     expect(f!.details?.ssimulacra2).toBeGreaterThanOrEqual(FIDELITY_BAR);
   });
 
+  it("saves the raw bytes when the response is sent uncompressed (val5 radix-website 2)", async () => {
+    const body = Buffer.from(verboseSvg());
+    const out = await analyzer.analyze([record(PAGE + "grid.svg", body)], CTX);
+    const f = out.find((x) => x.id.startsWith("svg:") && !x.id.includes(":raster"));
+    expect(f).toBeDefined();
+    expect(f!.details?.basis).toBe("raw");
+    expect(f!.savedBytes).toBe(body.length - (f!.details?.rawAfter as number));
+    expect(f!.fix.join("\n")).toContain("raw");
+  });
+
+  it("checks the render when the raw share passes the bar, even if the brotli share does not (val6 review 4)", async () => {
+    // A long repeated comment: svgo removes it (a large raw saving), but brotli already packed it to a few bytes (a small brotli saving).
+    const comment = `<!-- ${"editor export note, repeated. ".repeat(900)} -->`;
+    const body = Buffer.from(verboseSvg().replace("<g id=\"grid\">", `${comment}<g id="grid">`));
+    const out = await analyzer.analyze([record(PAGE + "grid.svg", body)], CTX);
+    const f = out.find((x) => x.id.startsWith("svg:") && !x.id.includes(":raster"));
+    expect(f).toBeDefined();
+    expect(f!.details?.basis).toBe("raw");
+    expect(f!.savedBytes).toBeGreaterThan(body.length * 0.2);
+  });
+
+  it("saves the brotli bytes when the response is compressed", async () => {
+    const body = Buffer.from(verboseSvg());
+    const compressed = { ...record(PAGE + "grid.svg", body), contentEncoding: "br" };
+    const out = await analyzer.analyze([compressed], CTX);
+    const f = out.find((x) => x.id.startsWith("svg:") && !x.id.includes(":raster"));
+    expect(f).toBeDefined();
+    expect(f!.details?.basis).toBe("served");
+    expect(f!.savedBytes).toBe((f!.details?.brotliBefore as number) - (f!.details?.brotliAfter as number));
+  });
+
   it("does not report an SVG that is already minimal", async () => {
     const tiny = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#000"/></svg>`.padEnd(2100, " ");
     const out = await analyzer.analyze([record(PAGE + "tiny.svg", Buffer.from(tiny))], CTX);
@@ -107,5 +138,13 @@ describe("svg analyzer", () => {
 
   it("never throws on broken input", async () => {
     expect(await analyzer.analyze([record(PAGE + "bad.svg", Buffer.from("<svg><path d='"))], CTX)).toEqual([]);
+  });
+});
+
+describe("svg measure cache key carries the version (val6 review 2)", () => {
+  it("names the version, so a measurement in the old units is not read back", () => {
+    const key = svgMeasureKey(Buffer.from("<svg/>"));
+    expect(key).toContain(SVG_MEASURE_FORMULA);
+    expect(key.startsWith("svg:measure:bytes-")).toBe(true);
   });
 });

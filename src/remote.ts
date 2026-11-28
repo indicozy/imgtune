@@ -2,39 +2,47 @@
 import { mkdir, readFile, rm, stat } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { Browser, BrowserContext, BrowserContextOptions, CDPSession, Page, Response as BrowserResponse } from "playwright";
 import { launchChromium } from "./browser.js";
+import { trackContext } from "./scan-scope.js";
 import sharp, { type Sharp } from "sharp";
 import { writeFileAtomic, sha1 } from "./atomic.js";
 import { MAX_INPUT_PIXELS, openImage } from "./image-open.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
 import { hiddenPagesLine, hiddenVideoPagesLine, commentHints, hiddenSummaryLine, videoRowOf, videoTotalsLine } from "./hints.js";
 import { lcpLinesOf } from "./lcp.js";
+import { documentBaseOf, loadingFindingsOf, loadingViewOf, normalizedUrlKey, notInDocument, servedImagePreloadsOf, servedPreloadsOf, servedScriptsOf, withoutDoubleClaims } from "./loading.js";
+import type { EmbedVendor } from "./embeds.js";
 import { MAX_MAX_QUALITIES, MIN_MAX_QUALITIES, planQualityCap, qualitiesLine } from "./qualities-cap.js";
 import type { LocateSummary } from "./locate-join.js";
 export { mdCode, mdText, safeText };
 export { MAX_INPUT_PIXELS, openImage };
 import { isLocalTarget, systemResolver, type Resolver } from "./address.js";
 import { loadVectorizer, stillFlatness, type Flatness } from "./vector-art.js";
-import { applyVector, FlatBuffers, runVectorPhase } from "./vector-phase.js";
+import { applyVector, FlatBuffers, runVectorPhase, vectorLine } from "./vector-phase.js";
 import { startEgressProxy, type EgressPolicy, type EgressProxy } from "./egress-proxy.js";
 import { makeFetcher, MAX_IMAGE_BYTES, type Fetcher, type FetchOptions } from "./fetch.js";
 import { sameSite } from "./site.js";
 import { confirmMatch, matchLocalQuality, type SizeAt } from "./calibrate.js";
 import { DEFAULT_THIRD_PARTY, isThirdPartyBlocked, parseAllowHosts, thirdPartyFromFlags, type ThirdPartyPolicy } from "./third-party.js";
 import { DEFAULT_VIEWPORTS } from "./config.js";
+import { createHash } from "node:crypto";
 import { encode, encodedBytes, ENCODE_THREADS, ENCODER_ID, FAST_AVIF_EFFORT, type EncoderProfile } from "./encode.js";
 import { adapterFor, formatAutoOf, originalOf, type QualityParam } from "./loaders.js";
 import type { LayoutChainData, LayoutNode } from "./layout.js";
 import type { LocatorKind, LocatorVia, OwnerSource, OwnerTrace, SourceMapData, StackFrame } from "./locate.js";
 import { COMPONENT_NAME, MAX_SOURCE_READ, imageAtLine, parseSourceMap, resolveFunctionLocations, resolveOwnerChain, resolveOwners } from "./locate.js";
-import { buildImageRecords, hasFix, hiddenTotalsOf, isPlainNoSrcset, rungOfPage, type HiddenPage, type ImageRecord, type ResolvedSource } from "./images.js";
+import { INDEX_CAPS, chunkFilesOf, dependencyNamesOf, digestOfBody, isFontResponse, ownerFilesOf, readOwnerFilesInPage, type PageIndex, type PageOwnerRead } from "./diff/index-read.js";
+import { attributeHiddenBytes, buildImageRecords, hasFix, hiddenTotalsOf, isPlainNoSrcset, rungOfPage, type HiddenPage, type ImageRecord, type ResolvedSource } from "./images.js";
 import { animationOf, type AnimationInfo } from "./animated.js";
 import { fullBytesOf, SCAN_MAX_VIDEO_WIDTHS, videoRecordsOf, withPosterImages, type VideoRecord } from "./video-analysis.js";
 import {
   backgroundPage,
   backgroundTotals,
   buildBackgroundRecords,
+  layerCountOf,
   type BackgroundPage,
   type BackgroundTotals,
   displayedCssWidth,
@@ -72,30 +80,44 @@ import {
   type MediaResults,
 } from "./media-phase.js";
 import { analyzeResources } from "./resources/phase.js";
-import { replayHarPath } from "./replay.js";
+import type { VariesBetweenLoads } from "./load-variance.js";
+import { analyzersFor } from "./resources/index.js";
+import type { RangeInfo } from "./media-encode.js";
+import { noteRealSize, recordCachedResources, recordCachedSizes, type RealSize } from "./cached-sizes.js";
+import { recordedBodiesOf, replayActive, replayFetcher, replayHarPath, REPLAY_RANDOM_SCRIPT, transferSizesOfHar, type RecordedBody } from "./replay.js";
+import { installRejectionPolicy } from "./unhandled.js";
 import { ResourcePool } from "./resources/pool.js";
 import { RESOURCE_BODY_SETTLE_MS } from "./resources/capture.js";
-import { DEFAULT_RESOURCE_BUDGET_MS, newResourceRun, type ResourceRun } from "./resources/cache.js";
-import { resourceLinesOf, resourceTotalsLine } from "./resources/report.js";
+import { DEFAULT_RESOURCE_BUDGET_MS, heavyValue, newResourceRun, withResourceScope, type ResourceRun } from "./resources/cache.js";
+import { compareByRank, dedupeOncePerSite, distinctById, isOncePerSite, resourceLinesOf, savingOf, siteResourceTotalsLine } from "./resources/report.js";
+import { sortFindings } from "./resources/phase.js";
+import { startCoverage, stopCoverage, type CoverageRead } from "./js/capture.js";
+import { loadTimingOf, markupOf, pageJsCssInput, type PageJsCssInput } from "./js/page-input.js";
+import { moduleRootOf, readNextBuild } from "./js/next-modules.js";
+import { isJsCss, jsCssLinesOf, mergeResources, prefetchSummaryOf, runJsCssFindings } from "./js/run-level.js";
+import { isPrefetchFinding } from "./js/findings.js";
+import { locateImports } from "./js/locate-imports.js";
 
 /** Resource findings listed in the PR-comment Markdown (the JSON and the text output have more). */
 const RESOURCE_MARKDOWN_ROWS = 5;
-import { readPageContext, readResourceBody, resourceRecordOf, type PageContextData } from "./resources/capture.js";
+import { readPageContext, readResourceBody, resourceRecordOf, type PageContextData, type ResourceCapture } from "./resources/capture.js";
 import type { ResourceFinding, ResourceRecord } from "./resources/types.js";
 import { BROKEN_EXIT, withBroken, type BrokenInfo } from "./broken.js";
 import { EstimateRegistry, hashOf, withEstimates, type EstimateStore } from "./estimate-jobs.js";
-import { isFolder, sourceRootOf, unreadSourceNote } from "./source-root.js";
+import { isFolder, projectRootFor, sourceRootOf, unreadSourceNote } from "./source-root.js";
 
 import { MAX_WIDTH, parseSrcset, type Candidate } from "./srcset-parse.js";
+import { isThemePair } from "./theme-pair.js";
 import { deriveSizes, type SizePoint } from "./sizes.js";
 import type { RawImage } from "./ssim.js";
 import type { Viewport } from "./types.js";
 import { IMGTUNE_VERSION } from "./version.js";
 import { count, measure, renderTiming, resetTiming, TIMING_ENABLED } from "./timing.js";
 import { mapLimit, settleLimit } from "./concurrency.js";
-import { getBlob, putBlob, readStagedJson, removeStage, stageDirOf, writeStagedJson } from "./stage.js";
+import { getBlob, getCoverage, putBlob, putCoverage, readStagedJson, removeStage, stageDirOf, writeStagedJson, type StagedCoverage } from "./stage.js";
 import { loadGroups } from "./loads.js";
 import { probeFfmpeg } from "./ffmpeg.js";
+import { checksValueAt, parseChecks, type OptInCheck } from "./checks.js";
 
 export { ipv6Bytes, isBlockedAddress, isLocalTarget, isPrivateAddress, refusedAddress, guardedLookup, type Resolver } from "./address.js";
 export { makeFetcher, MAX_IMAGE_BYTES, type Fetcher, type FetchOptions } from "./fetch.js";
@@ -243,7 +265,7 @@ function decidingRule(robotsTxt: string, target: string): RobotsRule | undefined
 // ---------------------------------------------------------------------------------------------------------------------
 
 
-import { UNDERSIZED_RATIO, isUndersized, neededWidth, rightCandidate, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal } from "./candidates.js";
+import { UNDERSIZED_RATIO, belowNeedOf, isDerivativeUrl, isUndersized, neededWidth, origWidthOf, plainVariantNeed, allSrcsetOf, rightCandidate, servedCandidatesOf, srcsetWidthLabel, srcsetWidthsOf, undersizedProposal, upscaledBytesOf, type PictureSource } from "./candidates.js";
 export { isUndersized, neededWidth, rightCandidate } from "./candidates.js";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -299,6 +321,29 @@ export function netSavings(served: number, rightBytes: number, ratio: number): {
   return { exact, est: Math.max(0, total - exact), total };
 }
 
+/**
+ * A tracking beacon: an image element drawn at 2 by 2 CSS pixels or less whose file is a 2 by 2 pixel image, has no body, or was
+ * never fetched (an ad tag's pixel, a fingerprint GIF). A beacon is not a page's picture: it is left out of the image list, its
+ * findings and totals, and the page's image URL set hash. Judged by size only, never by host.
+ */
+export function isBeaconImage(img: { renderedWidth: number; renderedHeight: number }, record: ResponseRecord | undefined): boolean {
+  if (img.renderedWidth > 2 || img.renderedHeight > 2) return false;
+  // Never fetched: the element draws nothing at 2x2 or less (a tag that never loads its pixel, or a hidden one).
+  if (record === undefined) return true;
+  if (record.bytesKnown !== false && record.bytes === 0) return true;
+  return record.pixels !== undefined && record.pixels.width <= 2 && record.pixels.height <= 2;
+}
+
+/**
+ * The sha256 (hex) of a page's image URLs, query included: the sorted, unique currentSrc of every image element of every
+ * viewport. Two runs that load the same images have the same hash, so a repeat comparison can flag a page whose images
+ * differ (a page variant) without reading the image list. An empty page hashes the empty string.
+ */
+export function imageUrlSetHashOf(observations: { images: { currentSrc: string }[] }[]): string {
+  const urls = [...new Set(observations.flatMap((o) => o.images.map((img) => img.currentSrc)).filter((url) => url !== ""))].sort();
+  return createHash("sha256").update(urls.join("\n")).digest("hex");
+}
+
 /** Representative order: the wider element, then one with a srcset (it alone has a right candidate), then the first. */
 function beats(a: { index: number; width: number; srcset: boolean }, b: { index: number; width: number; srcset: boolean }): boolean {
   if (a.width !== b.width) return a.width > b.width;
@@ -309,7 +354,8 @@ function beats(a: { index: number; width: number; srcset: boolean }, b: { index:
 /**
  * The elements of one viewport that repeat a URL already shown by another element (carousel clones, for one). Each URL
  * is downloaded once, so only one element per URL is measured: the one with the largest rendered width (its slot needs
- * the most), ties to the first in document order. Returns element index -> the index of the element measured instead.
+ * the most), ties to the first in document order. The order of `images` does not matter: the rule is a total order on
+ * the element index. Returns element index -> the index of the element measured instead.
  */
 export function duplicatesOf(
   images: { index: number; currentSrc: string; renderedWidth: number; srcset?: string }[],
@@ -344,6 +390,8 @@ export interface ImageFinding {
   /** The est. is an approximation (see Instance.estimate). */
   approx?: boolean;
   growth: number;
+  /** The growth is an upscale estimate (see Instance.growthApprox). */
+  growthApprox?: boolean;
 }
 
 export interface ViewportTotals {
@@ -358,6 +406,8 @@ export interface ViewportTotals {
   fixableBytes: number;
   /** An image's est. saving here is an approximation (see ImageFinding.approx). */
   estApprox?: true;
+  /** Some image's sharpness growth here is an upscale estimate (see ImageFinding.growthApprox). */
+  growthApprox?: true;
 }
 
 export function viewportTotals(images: ImageFinding[], imageBytes: number): ViewportTotals {
@@ -369,7 +419,29 @@ export function viewportTotals(images: ImageFinding[], imageBytes: number): View
     totals.growth += img.growth;
     if (img.exact + img.est > 0) totals.fixableBytes += img.bytes;
     if (img.approx === true && img.est > 0) totals.estApprox = true;
+    if (img.growthApprox === true && img.growth > 0) totals.growthApprox = true;
   }
+  return totals;
+}
+
+/**
+ * A viewport's per-view totals read from the image records, so the headline and the hints print the same bytes (val4 review 3).
+ * A record's saving is already its mean over the viewports, so every viewport row carries the same saving; the image bytes are
+ * the viewport's own. Exact is a record's sizes saving, the estimate is the rest of its saving, growth its added bytes. The
+ * aggressive estimate (--aggressive only) stays the per-copy sum.
+ */
+export function recordViewTotals(records: ImageRecord[], viewport: string, imageBytes: number, approx: boolean, estAggressive: number): ViewportTotals {
+  const totals: ViewportTotals = { imageBytes, exact: 0, est: 0, estAggressive, growth: 0, fixableBytes: 0 };
+  for (const r of records) {
+    const sizes = r.fix.bytes.sizes ?? 0;
+    const saved = r.fix.bytes.saved;
+    totals.exact += sizes;
+    totals.est += Math.max(0, saved - sizes);
+    totals.growth += r.fix.bytes.addedForSharpness;
+    if (saved > 0) totals.fixableBytes += r.perViewport.find((p) => p.viewport === viewport)?.servedBytes ?? 0;
+  }
+  if (approx) totals.estApprox = true;
+  if (records.some((r) => r.fix.sharpnessApprox === true && r.fix.bytes.addedForSharpness > 0)) totals.growthApprox = true;
   return totals;
 }
 
@@ -384,6 +456,8 @@ export interface PageNumbers {
   aggressiveExactEstPct?: number;
   /** Some of the est. saving is an approximation (above MATCH_MAX_PIXELS): the page's exact + est. is marked approx. */
   estApprox?: true;
+  /** Some of the sharpness growth is an upscale estimate: the sharpness figure is marked approx. */
+  sharpnessApprox?: true;
 }
 
 const mean = (values: number[]): number => (values.length === 0 ? 0 : values.reduce((sum, v) => sum + v, 0) / values.length);
@@ -399,6 +473,7 @@ export function pageNumbers(perViewport: ViewportTotals[]): PageNumbers {
     sharpnessKB: mean(perViewport.map((v) => v.growth / 1024)),
     aggressiveExactEstPct: mean(perViewport.map((v) => share(v.exact + v.estAggressive, v.imageBytes))),
     ...(perViewport.some((v) => v.estApprox === true) ? { estApprox: true as const } : {}),
+    ...(perViewport.some((v) => v.growthApprox === true) ? { sharpnessApprox: true as const } : {}),
   };
 }
 
@@ -408,7 +483,7 @@ export interface SiteNumbers extends PageNumbers {
 
 /** Site numbers: the mean of its pages. */
 export function siteNumbers(pages: PageNumbers[]): SiteNumbers {
-  const pick = (key: Exclude<keyof PageNumbers, "estApprox">) => mean(pages.map((p) => p[key] ?? 0));
+  const pick = (key: Exclude<keyof PageNumbers, "estApprox" | "sharpnessApprox">) => mean(pages.map((p) => p[key] ?? 0));
   return {
     pages: pages.length,
     meanImageBytes: pick("meanImageBytes"),
@@ -418,6 +493,7 @@ export function siteNumbers(pages: PageNumbers[]): SiteNumbers {
     sharpnessKB: pick("sharpnessKB"),
     aggressiveExactEstPct: pick("aggressiveExactEstPct"),
     ...(pages.some((p) => p.estApprox === true) ? { estApprox: true as const } : {}),
+    ...(pages.some((p) => p.sharpnessApprox === true) ? { sharpnessApprox: true as const } : {}),
   };
 }
 
@@ -538,6 +614,8 @@ export interface ScanArgs {
   thirdParty: ThirdPartyPolicy;
   /** --fail-on-broken: exit 4 when a page is broken (see broken.ts). */
   failOnBroken?: boolean;
+  /** --checks: the opt-in checks (audio, vector) turned on. Undefined: none (see checks.ts). */
+  checks?: Set<OptInCheck>;
 }
 
 /** The stderr warning for a page that robots.txt disallows and that is scanned anyway (--ignore-robots). */
@@ -556,7 +634,7 @@ function parseUrl(text: string): string {
   return url.toString();
 }
 
-function parseFailOver(text: string): number {
+export function parseFailOver(text: string): number {
   const value = Number(text);
   if (!/^\d+(\.\d+)?$/.test(text) || value > 100) throw new Error(`--fail-over needs a percentage from 0 to 100, not ${safeText(text)}`);
   return value;
@@ -652,6 +730,10 @@ export function parseScanArgs(argv: string[]): ScanArgs {
     else if (arg === "--survey") args.survey = true;
     else if (arg === "--fail-on-broken") args.failOnBroken = true;
     else if (arg === "--shared-loads") args.sharedLoads = true;
+    else if (arg === "--checks") {
+      args.checks = parseChecks(checksValueAt(argv, i));
+      i++;
+    }
     else if (VALUE_OPTIONS.includes(arg)) {
       const value = argv[i + 1];
       if (value === undefined || value.startsWith("--")) throw new Error(`${arg} needs a value`);
@@ -913,8 +995,14 @@ export interface QualityInput {
 
 export interface QualityDeps {
   encode?: typeof encode;
+  /** The opt-in checks of the run (--checks): the audio analyzer runs only with "audio" (see resources/index.ts). */
+  checks?: ReadonlySet<OptInCheck>;
+  /** The embed loaders the embed check looks for (see ScanOptions.embedVendors). Undefined: the known four. */
+  embedVendors?: readonly EmbedVendor[];
   /** The resource analyzers' run state: the memo of their heavy steps and the --resource-time budget (see resources/cache.ts). */
   resourceRun?: ResourceRun;
+  /** Each page's JS and CSS input, by page URL, for the run-level pass (see js/run-level.ts). Undefined: the pages are not kept. */
+  jsCss?: Map<string, PageJsCssInput>;
   score: Scorer;
   /** The result cache of this run (see result-cache.ts); undefined: nothing is read from or written to disk. */
   cache?: ResultCache;
@@ -1130,6 +1218,8 @@ export interface ObservedImage {
   currentSrc: string;
   renderedWidth: number;
   renderedHeight: number;
+  /** The element's width attribute (absolute px), when it has one: Astro's densities are relative to it (astro-docs-rc8 1). */
+  attrWidth?: number;
   srcset: string;
   sizes?: string;
   classes: string;
@@ -1137,6 +1227,13 @@ export interface ObservedImage {
   inFirstViewport: boolean;
   /** The element asks for lazy loading (loading="lazy"). */
   lazy?: boolean;
+  /** The element's fetchpriority attribute, lower-cased, when it has one. */
+  fetchpriority?: string;
+  /**
+   * The LCP image's file is not named in the page's response HTML (read once, after the fresh load; see loading.ts
+   * notInDocument): the page's script inserts it. Set on the LCP image only; absent otherwise.
+   */
+  notInHtml?: true;
   /**
    * Set on a video's poster added as an image (see withPosterImages): the video's selector. The record then says it is a
    * poster, and its box is the video's.
@@ -1144,6 +1241,12 @@ export interface ObservedImage {
   posterOf?: string;
   /** The layout chain of the image at this viewport. */
   layout?: LayoutChainData;
+  /**
+   * The repeated list the image is in: its nearest ancestor-or-self with siblings of the same tag and class list under the same
+   * parent (a plain HTML list's items). `items` is the siblings, `inFirstViewport` how many of them are in the first viewport.
+   * Absent for an image with no such siblings, and in a light read.
+   */
+  listGroup?: { items: number; inFirstViewport: number };
   /** What identifies the element in its source. */
   locator?: ObservedLocator;
   /**
@@ -1155,6 +1258,26 @@ export interface ObservedImage {
   inPanel?: true;
   /** The element is shown by a :hover rule (a hover swap): it is not shown on load. Absent otherwise. */
   hover?: true;
+  /** The element is shown after an interaction (a tooltip, menu, dialog, popover, or a closed-state wrapper a component opens). */
+  revealed?: true;
+  /** The element's box is inside the vertical lazy band at the snapshot (see LAZY_BAND_PX): loading="lazy" loads it at once there. */
+  inBand?: true;
+  /** The element is clipped by an overflow:hidden box that is not a scroll container (a transform or marquee track, or any clipping row):
+   * the deferral is unverified, so the hint hedges its advice. */
+  bandHedged?: true;
+  /** The clipping box is a carousel, marquee or slider (by its class names): only then does the advice name a carousel. */
+  carousel?: true;
+  /** The clipping box is collapsed (zero height, or a max-height under overflow hidden): the element is hidden until it is opened. */
+  collapsed?: true;
+  /**
+   * The element is hidden in the light colour scheme and shown in the dark one (a theme logo). Set by markThemeAtStep on the light
+   * read at the viewports where the dark read shows it; absent otherwise. Such an element is not a never-shown one.
+   */
+  theme?: true;
+  /** A hidden element's own and ancestors' class attributes (nearest first; a data-theme ancestor carries a marker): see isThemePair. */
+  themeClasses?: string[];
+  /** The <source> elements of the <picture> the image sits in (type, srcset and media), when it sits in one: see servedCandidatesOf. */
+  sources?: PictureSource[];
   /** Hidden at the snapshot and not re-read (past REVEAL_CAP): its reason is the snapshot's, unverified. */
   unstable?: "unknown";
 }
@@ -1177,6 +1300,11 @@ export interface ObservedLocator {
    * [[FunctionLocation]], nearest first). Read only for the images a locate asks for (see observeViewport).
    */
   functionLocations?: StackFrame[];
+  /**
+   * The component files above an image (Vue's dev build: type.__file, nearest first, absolute). A text search (locate-text.ts)
+   * narrows its candidates to these files. Absent on the other stacks.
+   */
+  frameworkFiles?: string[];
 }
 
 /**
@@ -1218,6 +1346,8 @@ export interface ObservedVideo {
   inPanel?: true;
   /** The video is shown by a :hover rule (a hover swap), so it is not shown on load. */
   hover?: true;
+  /** The video is shown after an interaction (a tooltip, menu, dialog or popover), so it is not shown on load. */
+  revealed?: true;
   /** Hidden at the snapshot and not re-read (past REVEAL_CAP): its reason is the snapshot's, unverified. */
   unstable?: "unknown";
   locator: ObservedLocator;
@@ -1248,7 +1378,11 @@ export interface MediaRecord {
  * The page's largest contentful paint, as the page stood before its first scroll: an image (its index among the page's
  * <img> elements, the same index as ObservedImage.index), another element, or none (no LCP entry).
  */
-export type LcpObservation = { kind: "image"; index: number } | { kind: "other" } | { kind: "none" };
+export type LcpObservation =
+  | { kind: "image"; index: number }
+  /** `inHtml`: the URL is named in the served HTML (an inline style, an <img>, a preload), so it is found early. */
+  | { kind: "other"; url?: string; inHtml?: true }
+  | { kind: "none" };
 
 /** The most owner components whose function location is read per image (nearest first). */
 export const MAX_FUNCTION_LOCATIONS = 8;
@@ -1258,6 +1392,8 @@ export interface ResponseRecord {
   contentType?: string;
   /** Response body length: the bytes the browser transferred (the Content-Length header in a light observation). */
   bytes: number;
+  /** Served from the browser's cache with no body: bytes is the URL's size from its first fetch in the same scan (cached-sizes.ts). */
+  cached?: true;
   /** False when a light observation found no Content-Length: `bytes` is then 0 and not a measurement. */
   bytesKnown?: boolean;
   buffer?: Buffer;
@@ -1308,8 +1444,14 @@ export interface ViewportObservation {
   responses: Map<string, ResponseRecord>;
   /** Every other response of the page view (not media, not a light read): the resource analyzers' input (see resources/). */
   resources?: ResourceRecord[];
+  /** The page's load event in epoch ms, with the resources (see resources/phase.ts LATE_AFTER_LOAD_MS). Absent in a light read. */
+  loadedAt?: number;
   /** What the page shows, read once after the scroll (see resources/capture.ts). Absent in a light read. */
   pageContext?: PageContextData;
+  /** The JS and CSS coverage of the load group, read after its last viewport (see js/capture.ts). On the last read of the group. */
+  coverage?: CoverageRead;
+  /** The dev-server index's read of the view and the body digests the page had loaded by then (indexOn scans only). */
+  index?: { read: PageOwnerRead; digests: string[] };
 }
 
 /**
@@ -1382,6 +1524,18 @@ export function contentRangeOf(headers: Record<string, string>): { start?: numbe
   return { start: Number(range[1]), ...(total !== undefined ? { total } : {}) };
 }
 
+/**
+ * The bytes a media response delivered. The browser's own count of its body when it has one (`sizes`, for a response that
+ * finished or was cut short and reports it). Else the bytes that arrived (`received`), capped at the response's span: a range
+ * response the browser stopped reading early has a span (the whole remaining file) far above what arrived, so the span is
+ * never the figure on its own. Undefined span: the received bytes alone.
+ */
+export function mediaReceivedBytes(input: { sizes?: number; received: number; span: number }): number {
+  if (input.sizes !== undefined && input.sizes > 0) return input.sizes;
+  if (input.received <= 0) return 0;
+  return input.span > 0 ? Math.min(input.received, input.span) : input.received;
+}
+
 /** Merges [start, end) ranges into the ascending, disjoint list that covers the same bytes. */
 export function mergeRanges(ranges: [number, number][]): [number, number][] {
   const sorted = ranges.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0] || x[1] - y[1]);
@@ -1425,6 +1579,12 @@ export function addMediaResponse(
  */
 export const REVEAL_CAP = 60;
 
+/**
+ * The vertical distance from the viewport within which Chrome loads a loading="lazy" image at once (its fast-connection threshold).
+ * An image inside this band is loaded even when it is clipped: lazy does not defer it (see HiddenAction "render-on-demand").
+ */
+export const LAZY_BAND_PX = 1250;
+
 /** The wait between the snapshot and the second read of a hidden candidate (see readView): it must span a toggle period. */
 export const REVEAL_STABLE_MS = 1000;
 
@@ -1440,9 +1600,9 @@ function revealCappedOf(observations: ViewportObservation[]): number {
  * One read of the page as it stands: its images and whether it is a Next.js app. `quick` takes no stability pass (see
  * settledView): every hidden copy it finds is unverified.
  */
-async function readView(page: Page, light = false, withVideos = false, quick = false): Promise<PageView> {
+export async function readView(page: Page, light = false, withVideos = false, quick = false): Promise<PageView> {
   const seen = await page.evaluate(
-    async ({ depth, maxOwners, maxBackgrounds, maxValue, light, withVideos, revealCap, revealWait, revealSettle, reveal }) => {
+    async ({ depth, maxOwners, maxBackgrounds, maxValue, light, withVideos, revealCap, revealWait, revealSettle, reveal, lazyBand }) => {
       const num = (value: string): number => {
         const n = parseFloat(value);
         return Number.isFinite(n) ? n : 0;
@@ -1500,6 +1660,17 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
           cur = cur._debugOwner ?? cur.return;
         }
         return owners;
+      };
+      // Vue (dev): the component files above an element, nearest first (type.__file, set by the dev build). Empty on other stacks.
+      const frameworkFilesOf = (el: Element): string[] => {
+        const files: string[] = [];
+        let inst = (el as unknown as { __vueParentComponent?: { type?: { __file?: unknown }; parent?: unknown } }).__vueParentComponent;
+        for (let hops = 0; inst && files.length < maxOwners && hops < 60; hops++) {
+          const file = inst.type?.__file;
+          if (typeof file === "string" && file.length > 0 && file.length <= 1024 && !files.includes(file)) files.push(file);
+          inst = inst.parent as typeof inst;
+        }
+        return files;
       };
       const cssPath = (el: Element): string => {
         const parts: string[] = [];
@@ -1614,11 +1785,29 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
           return false;
         }
       });
-      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean } | undefined => {
+      // A carousel, marquee or slider by its class names as whole tokens (a token is the class, or its prefix before a "-" or "_": "sticker"
+      // and "range-slider" are not), or by aria-roledescription, on the element or one of its three nearest ancestors.
+      const CAROUSEL_TOKEN = /^(carousel|marquee|slider|swiper|embla|slick|splide|ticker)([-_]|$)/i;
+      const carouselLike = (e: Element): boolean =>
+        e.getAttribute("aria-roledescription")?.trim().toLowerCase() === "carousel" ||
+        e.hasAttribute("data-carousel") ||
+        (e.getAttribute("class") ?? "").split(/\s+/).some((token) => CAROUSEL_TOKEN.test(token));
+      const carouselNear = (e: Element): boolean => {
+        let node: Element | null = e;
+        for (let depth = 0; node !== null && depth <= 3; depth++, node = node.parentElement) if (carouselLike(node)) return true;
+        return false;
+      };
+      const hiddenReasonOf = (img: Element, rect: DOMRect): { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean; inBand: boolean; bandHedged: boolean; carousel: boolean; collapsed: boolean } | undefined => {
         let displayNone = false;
         let opacityZero = false;
         let inPanel = false;
         let clipped = false;
+        // The nearest box that clips the element sideways (its horizontal extent, and whether it is a scroll container or an
+        // overflow hidden/clip box: a transform or marquee track is not), and whether any clipping box is an overflow hidden one.
+        let clipX: { left: number; right: number } | undefined;
+        let clipKind: "clip" | "scroll" | undefined;
+        let clipCarousel: boolean | undefined;
+        let clipCollapsed: boolean | undefined;
         for (let el: Element | null = img; el !== null; el = el.parentElement) {
           const s = getComputedStyle(el);
           // content-visibility: hidden keeps the box (a closed <details> does) but skips the rendering: not shown either.
@@ -1634,9 +1823,22 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
           }
           // The root's overflow is the viewport's (it propagates from html or body), so it clips nothing: only the ancestors between.
           const root = el === document.documentElement || el === document.body;
-          if (!root && el !== img && (s.overflowX === "hidden" || s.overflowY === "hidden" || s.overflowX === "clip" || s.overflowY === "clip")) {
+          // A scroll container (auto or scroll) hides what lies past its box until the user scrolls there, so an element outside it is not
+          // shown on load either (Fable review 6: a scroll-snap carousel's slides). Clip (hidden) boxes count the same way.
+          const clips = /^(hidden|clip|auto|scroll)$/.test(s.overflowX) || /^(hidden|clip|auto|scroll)$/.test(s.overflowY);
+          if (!root && el !== img && clips) {
             const box = el.getBoundingClientRect();
-            if (rect.width > 0 && rect.height > 0 && (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom)) clipped = true;
+            if (rect.width > 0 && rect.height > 0 && (rect.right <= box.left || rect.left >= box.right || rect.bottom <= box.top || rect.top >= box.bottom)) {
+              clipped = true;
+              // The first (nearest) box that hides it decides its kind, from the axis it hides the element on: a box with overflow-x hidden
+              // and overflow-y visible computes overflow-y to auto, which is not a scroll along the axis that clips (Fable review 1).
+              const sideways = rect.right <= box.left || rect.left >= box.right;
+              const scrolls = /^(auto|scroll)$/.test(sideways ? s.overflowX : s.overflowY);
+              clipKind ??= scrolls ? "scroll" : "clip";
+              clipCarousel ??= carouselNear(el);
+              clipCollapsed ??= box.height === 0 || (s.maxHeight !== "none" && /^(hidden|clip)$/.test(s.overflowY));
+              if (clipX === undefined && (rect.right <= box.left || rect.left >= box.right)) clipX = { left: box.left, right: box.right };
+            }
           }
         }
         const own = getComputedStyle(img);
@@ -1651,31 +1853,133 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
                 : clipped
                   ? "clipped"
                   : undefined;
-        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img) };
+        // Revealed by an interaction (a hover, focus or click opens it): a tooltip, menu, dialog or popover, or a state wrapper that
+        // a component opens. Such an element is shown after the user acts, so it gets "load on demand", never "remove it" (radix-website 2).
+        // A [data-state] wrapper counts only when its state is a closed one (an open accordion or tab keeps its content shown).
+        const revealedByInteraction = img.closest('dialog, [role="tooltip"], [role="menu"], [role="menubar"], [role="listbox"], [role="dialog"], [role="alertdialog"], [popover], [data-state="closed"], [data-state="hidden"], [data-state="inactive"], [data-radix-popper-content-wrapper], [data-radix-navigation-menu-viewport]') !== null;
+        // The lazy band is measured on both axes (Chrome 121+ applies it to horizontal scroll containers too). Vertically it is the
+        // viewport's; horizontally it is the box that clips the element sideways (a scroll container), or the viewport. An element
+        // within the band on both axes is loaded at once by loading="lazy", so lazy defers nothing there (rc5).
+        const box = clipX ?? { left: 0, right: window.innerWidth };
+        const dy = Math.max(0, rect.top - window.innerHeight, -rect.bottom);
+        const dx = Math.max(0, box.left - rect.right, rect.left - box.right);
+        const inBand = dy <= lazyBand && dx <= lazyBand;
+        // Clipped by an overflow hidden box that is not a scroll container (a transform or marquee track): lazy does not defer it in practice,
+        // so the advice is hedged. Set only for a clipped element (not one hidden some other way).
+        const bandHedged = reason === "clipped" && clipKind === "clip";
+        const carousel = reason === "clipped" && clipCarousel === true;
+        const collapsed = reason === "clipped" && clipCollapsed === true;
+        return reason === undefined ? undefined : { reason, inPanel, hover: hoverSwap(img), revealed: revealedByInteraction, inBand, bandHedged, carousel, collapsed };
+      };
+      // The repeated list of an image (see ObservedImage.listGroup): the siblings are read once per list, keyed by each sibling.
+      const listCache = new Map<Element, { items: number; inFirstViewport: number }>();
+      const listGroupOf = (el: Element): { items: number; inFirstViewport: number } | undefined => {
+        let node: Element | null = el;
+        for (let depth = 0; node && depth < 4; depth++) {
+          const parent: Element | null = node.parentElement;
+          if (parent === null) break;
+          const current: Element = node;
+          const cls = current.getAttribute("class") ?? "";
+          const siblings = Array.from(parent.children).filter((c) => c.tagName === current.tagName && (c.getAttribute("class") ?? "") === cls);
+          if (siblings.length >= 2) {
+            let group = listCache.get(current);
+            if (group === undefined) {
+              const inFirstViewport = siblings.filter((s) => {
+                const r = s.getBoundingClientRect();
+                return r.bottom > 0 && r.top < window.innerHeight;
+              }).length;
+              group = { items: siblings.length, inFirstViewport };
+              for (const s of siblings) listCache.set(s, group);
+            }
+            return group;
+          }
+          node = parent;
+        }
+        return undefined;
+      };
+      // The class attributes of an element and its ancestors, for the colour-scheme pair check (theme-pair.ts runs on these in Node).
+      // Always the same layout (theme-pair.ts reads it by position): the element, its four nearest ancestors (blank past the top),
+      // then <html> and <body>, the only colour-scheme roots. A data-theme attribute is appended as a marker.
+      const classOf = (node: Element | null): string => (node === null ? "" : `${node.getAttribute("class") ?? ""}${node.hasAttribute("data-theme") ? " data-theme" : ""}`);
+      const themeClassesOf = (el: Element): string[] => {
+        const out: string[] = [];
+        let node: Element | null = el;
+        for (let depth = 0; depth <= 4; depth++) {
+          out.push(classOf(node));
+          node = node?.parentElement ?? null;
+        }
+        out.push(classOf(document.documentElement), classOf(document.body));
+        return out;
+      };
+      // The <source> children of the picture an image sits in (type and srcset), in order.
+      // The sizes the served file is chosen by: the img's own, else the <source> that holds the served file (not the first source with a
+      // sizes attribute: another source's sizes do not apply to the file the browser loaded, Fable review 8).
+      const pictureSizesOf = (el: HTMLImageElement): string | undefined => {
+        const own = el.getAttribute("sizes");
+        if (own !== null) return own;
+        const picture = el.closest("picture");
+        if (picture === null) return undefined;
+        const served = el.currentSrc;
+        const holds = (source: Element): boolean =>
+          (source.getAttribute("srcset") ?? "").split(",").some((part) => {
+            const url = part.trim().split(/\s+/)[0];
+            if (!url) return false;
+            try {
+              return new URL(url, document.baseURI).href === served;
+            } catch {
+              return false;
+            }
+          });
+        const source = Array.from(picture.querySelectorAll("source[sizes]")).find(holds);
+        return source?.getAttribute("sizes") ?? undefined;
+      };
+      const pictureSourcesOf = (el: HTMLImageElement): { type: string; srcset: string; media: string }[] => {
+        const picture = el.closest("picture");
+        if (picture === null) return [];
+        return Array.from(picture.querySelectorAll(":scope > source"), (src) => ({
+          type: src.getAttribute("type") ?? "",
+          srcset: src.getAttribute("srcset") ?? "",
+          media: src.getAttribute("media") ?? "",
+        }));
       };
       const images = Array.from(document.querySelectorAll("img"), (img, index) => {
         const rect = img.getBoundingClientRect();
         const hidden = light ? undefined : hiddenReasonOf(img, rect);
+        const listGroup = light ? undefined : listGroupOf(img);
+        // Read once per image, and only on a light read (a locate): a scan does not need the component files.
+        const frameworkFiles = light ? frameworkFilesOf(img) : [];
         return {
           index,
           currentSrc: img.currentSrc,
           renderedWidth: rect.width,
           renderedHeight: rect.height,
           srcset: img.getAttribute("srcset") ?? "",
-          sizes: img.getAttribute("sizes") ?? undefined,
+          ...(img.closest("picture") !== null ? { sources: pictureSourcesOf(img) } : {}),
+          // A <picture>'s sizes sit on its <source> elements when the img has none (shadcn-svelte-rc5 1, svelte-dev-rc5 1).
+          sizes: pictureSizesOf(img),
           classes: img.getAttribute("class") ?? "",
           nextImage: img.hasAttribute("data-nimg"),
           inFirstViewport: rect.bottom > 0 && rect.top < window.innerHeight,
           lazy: img.loading === "lazy",
+          ...(Number.parseInt(img.getAttribute("width") ?? "", 10) > 0 ? { attrWidth: Number.parseInt(img.getAttribute("width") ?? "", 10) } : {}),
+          ...(img.getAttribute("fetchpriority") ? { fetchpriority: (img.getAttribute("fetchpriority") as string).toLowerCase() } : {}),
           ...(hidden !== undefined
-            ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}) }
+            ? { hidden: hidden.reason, ...(hidden.inPanel ? { inPanel: true as const } : {}), ...(hidden.hover ? { hover: true as const } : {}), ...(hidden.revealed ? { revealed: true as const } : {}) }
             : {}),
+          // Read at the snapshot (the position the page loads at), not after the scroll pass that centres each candidate.
+          ...(hidden?.inBand === true ? { inBand: true as const } : {}),
+          ...(hidden?.bandHedged === true ? { bandHedged: true as const } : {}),
+          ...(hidden?.carousel === true ? { carousel: true as const } : {}),
+          ...(hidden?.collapsed === true ? { collapsed: true as const } : {}),
+          ...(hidden !== undefined ? { themeClasses: themeClassesOf(img) } : {}),
           layout: light ? undefined : layoutOf(img),
+          ...(listGroup !== undefined ? { listGroup } : {}),
           locator: {
             testid: img.closest("[data-testid]")?.getAttribute("data-testid") ?? undefined,
             alt: img.getAttribute("alt")?.slice(0, 120) ?? undefined,
             selector: cssPath(img),
             owners: ownersOf(fiberOf(img)),
+            ...(frameworkFiles.length > 0 ? { frameworkFiles } : {}),
           },
         };
       });
@@ -1705,7 +2009,7 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
             // Hidden: the reason (see hiddenReasonOf). A hidden layer is measured only when its file was downloaded.
             hidden: hiddenInfo !== undefined,
             ...(hiddenInfo !== undefined
-              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}) }
+              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}), ...(hiddenInfo.revealed ? { revealed: true as const } : {}) }
               : {}),
             // Capped here as well: one character over the cap is enough for Node to skip the element.
             backgroundImage: (value.length > maxValue ? value.slice(0, maxValue + 1) : value).replace(/url\((["']?)data:[^)]*\)/g, 'url("data:")'),
@@ -1750,7 +2054,8 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
             playsinline: video.hasAttribute("playsinline"),
             controls: video.controls,
             preload: video.getAttribute("preload") ?? "",
-            poster: video.poster ? shortUrl(video.poster) : undefined,
+            // The attribute, not video.poster: an empty poster="" makes the property the document's own URL.
+            poster: video.getAttribute("poster") ? shortUrl(video.poster) : undefined,
             paused: video.paused,
             ...(video.error ? { errorCode: video.error.code } : {}),
             renderedWidth: rect.width,
@@ -1760,7 +2065,7 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
             // A full read uses the same check as an image (hiddenReasonOf); a light read keeps the display and box check only.
             hidden: hiddenInfo !== undefined || (light && (cs.display === "none" || cs.visibility === "hidden" || rect.width === 0 || rect.height === 0)),
             ...(hiddenInfo !== undefined
-              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}) }
+              ? { hiddenReason: hiddenInfo.reason, ...(hiddenInfo.inPanel ? { inPanel: true as const } : {}), ...(hiddenInfo.hover ? { hover: true as const } : {}), ...(hiddenInfo.revealed ? { revealed: true as const } : {}) }
               : {}),
             locator: {
               testid: video.closest("[data-testid]")?.getAttribute("data-testid") ?? undefined,
@@ -1782,8 +2087,8 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
         interface Candidate {
           el: Element;
           isVideo: boolean;
-          snap: { reason: HiddenReason; inPanel: boolean; hover: boolean };
-          apply: (info: { reason: HiddenReason; inPanel: boolean; hover: boolean } | undefined, unstable: boolean) => void;
+          snap: { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean };
+          apply: (info: { reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined, unstable: boolean) => void;
         }
         const candidates: Candidate[] = [];
         // A copy the scan's scroll pass saw visible at some step is shown (see MARK_VISIBLE_SCRIPT in measure.ts).
@@ -1795,21 +2100,24 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
             delete obj.hidden;
             delete obj.inPanel;
             delete obj.hover;
+            delete obj.revealed;
             return;
           }
           candidates.push({
             el: img,
             isVideo: false,
-            snap: { reason: obj.hidden, inPanel: obj.inPanel === true, hover: obj.hover === true },
+            snap: { reason: obj.hidden, inPanel: obj.inPanel === true, hover: obj.hover === true, revealed: obj.revealed === true },
             apply: (info, unstable) => {
               delete obj.hidden;
               delete obj.inPanel;
               delete obj.hover;
+              delete obj.revealed;
               if (unstable) (obj as { unstable?: "unknown" }).unstable = "unknown";
               if (info !== undefined) {
                 obj.hidden = info.reason;
                 if (info.inPanel) obj.inPanel = true;
                 if (info.hover) obj.hover = true;
+                if (info.revealed) obj.revealed = true;
               }
             },
           });
@@ -1821,23 +2129,26 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
             delete obj.hiddenReason;
             delete obj.inPanel;
             delete obj.hover;
+            delete obj.revealed;
             obj.hidden = false;
             return;
           }
           candidates.push({
             el: video,
             isVideo: true,
-            snap: { reason: obj.hiddenReason, inPanel: obj.inPanel === true, hover: obj.hover === true },
+            snap: { reason: obj.hiddenReason, inPanel: obj.inPanel === true, hover: obj.hover === true, revealed: obj.revealed === true },
             apply: (info, unstable) => {
               delete obj.hiddenReason;
               delete obj.inPanel;
               delete obj.hover;
+              delete obj.revealed;
               obj.hidden = info !== undefined;
               if (unstable) obj.unstable = "unknown";
               if (info !== undefined) {
                 obj.hiddenReason = info.reason;
                 if (info.inPanel) obj.inPanel = true;
                 if (info.hover) obj.hover = true;
+                if (info.revealed) obj.revealed = true;
               }
             },
           });
@@ -1875,7 +2186,7 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
         const second = checked.map((c) => hiddenReasonOf(c.el, c.el.getBoundingClientRect()));
         // Read 3: one pass, each candidate read after a scroll to it.
         // Read 3a: each candidate right after its own scroll (a display that a scroll shows is read at its own position).
-        const third: ({ reason: HiddenReason; inPanel: boolean; hover: boolean } | undefined)[] = [];
+        const third: ({ reason: HiddenReason; inPanel: boolean; hover: boolean; revealed: boolean } | undefined)[] = [];
         for (const c of checked) {
           const box = c.el.getBoundingClientRect();
           window.scrollBy(box.left + box.width / 2 - window.innerWidth / 2, box.top + box.height / 2 - window.innerHeight / 2);
@@ -1907,7 +2218,7 @@ async function readView(page: Page, light = false, withVideos = false, quick = f
       }
       return { nextjs, images, backgrounds, videos, revealCapped };
     },
-    { depth: LAYOUT_DEPTH, maxOwners: MAX_OWNERS, maxBackgrounds: MAX_BACKGROUND_ELEMENTS, maxValue: MAX_BACKGROUND_VALUE, light, withVideos, revealCap: REVEAL_CAP, revealWait: REVEAL_STABLE_MS, revealSettle: REVEAL_SETTLE_MS, reveal: !quick },
+    { depth: LAYOUT_DEPTH, maxOwners: MAX_OWNERS, maxBackgrounds: MAX_BACKGROUND_ELEMENTS, maxValue: MAX_BACKGROUND_VALUE, light, withVideos, revealCap: REVEAL_CAP, revealWait: REVEAL_STABLE_MS, revealSettle: REVEAL_SETTLE_MS, reveal: !quick, lazyBand: LAZY_BAND_PX },
   );
   const html = seen.images.length === 0 ? await page.content() : "";
   return { seen, html };
@@ -1945,7 +2256,8 @@ export async function installLcpObserver(context: BrowserContext): Promise<void>
  * The LCP as the page stands before its first scroll (settlePage's beforeScroll). The images in the viewport get a moment to
  * finish, since an image LCP is an entry only once it is painted; then two frames for the paint, and the buffered
  * largest-contentful-paint entries are read. An image LCP is its <img>'s index among the page's images (the ObservedImage
- * index); any other element is "other"; no entry is "none". Nothing is written to the page.
+ * index); any other element is "other", with the entry's URL when it has one (a CSS background image); no entry is "none".
+ * Nothing is written to the page.
  */
 export async function readLcp(page: Page): Promise<LcpObservation> {
   return page.evaluate(
@@ -1973,7 +2285,7 @@ export async function readLcp(page: Page): Promise<LcpObservation> {
       const started = performance.now();
       let seen = -1;
       let stableSince = started;
-      const lastEntry = (): (PerformanceEntry & { element?: Element | null }) | undefined => entries[entries.length - 1];
+      const lastEntry = (): (PerformanceEntry & { element?: Element | null; url?: string }) | undefined => entries[entries.length - 1];
       while (performance.now() - started < capMs) {
         await new Promise<void>((done) => setTimeout(done, 50));
         if (entries.length !== seen) {
@@ -1990,7 +2302,7 @@ export async function readLcp(page: Page): Promise<LcpObservation> {
         const index = Array.from(document.querySelectorAll("img")).indexOf(element);
         if (index >= 0) return { kind: "image", index };
       }
-      return { kind: "other" };
+      return typeof last.url === "string" && last.url !== "" ? { kind: "other", url: last.url } : { kind: "other" };
     },
     { capMs: LCP_READ_CAP_MS, keyName: LCP_KEY },
   );
@@ -2041,12 +2353,64 @@ async function settledView(
     if (view && navigations() === start) return view;
     if (repeat === MAX_POST_LOAD_NAVIGATIONS) {
       if (last) return last;
+      // A page that navigates in bursts may settle a moment later: one last quick read after its navigations go quiet.
+      const late = await quietReadAfterNavigations(page, navigations, loadCapMs, light, withVideos);
+      if (late) return late;
       throw new Error(`the page kept navigating after load (${MAX_POST_LOAD_NAVIGATIONS + 1} attempts)`);
     }
     quick = true;
     // The new document settles first: its load event, or the cap if it never comes.
     await waitForLoadWithin(page, loadCapMs).catch(() => false);
   }
+}
+
+/** How long the navigation count must stay the same before a page counts as settled (quietReadAfterNavigations). */
+const NAVIGATIONS_QUIET_MS = 1500;
+/** The most the quiet wait may take: a page that never settles costs this much more than its last tries (30 s otherwise). */
+const NAVIGATIONS_QUIET_CAP_MS = 5000;
+
+/**
+ * Resolves once `navigations()` has not changed for `quietMs`, polling every `pollMs`. Gives up at `capMs` in total (it then
+ * resolves anyway, with the page still moving).
+ */
+export async function waitForNavigationsQuiet(navigations: () => number, quietMs: number, capMs: number, pollMs = 100): Promise<void> {
+  const deadline = Date.now() + capMs;
+  let seen = navigations();
+  let since = Date.now();
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    const now = navigations();
+    if (now !== seen) {
+      seen = now;
+      since = Date.now();
+    } else if (Date.now() - since >= quietMs) return;
+  }
+}
+
+/**
+ * The last try of settledView, after every attempt was cut by a navigation: waits until the navigations are quiet, the new
+ * document's load event (or the cap), then one quick light read with no scroll pass. Undefined when that read is cut off too.
+ */
+async function quietReadAfterNavigations(
+  page: Page,
+  navigations: () => number,
+  loadCapMs: number,
+  light: boolean,
+  withVideos: boolean,
+): Promise<PageView | undefined> {
+  await waitForNavigationsQuiet(navigations, NAVIGATIONS_QUIET_MS, Math.min(loadCapMs, NAVIGATIONS_QUIET_CAP_MS));
+  await waitForLoadWithin(page, loadCapMs).catch(() => false);
+  try {
+    return await readView(page, light, withVideos, true);
+  } catch (err) {
+    if (!isNavigationError(err)) throw err;
+    return undefined;
+  }
+}
+
+/** The dev-server index's owner read of the page as it stands (see diff/index-read.ts): undefined when the page cannot run it. */
+async function readIndexView(page: Page): Promise<PageOwnerRead | undefined> {
+  return page.evaluate(readOwnerFilesInPage, INDEX_CAPS).catch(() => undefined);
 }
 
 /** A debugger session that knows each script's URL by id, with pauses skipped (a page's own `debugger;` must not stop it). */
@@ -2214,6 +2578,41 @@ function responsesOfStep(
  *
  * `light` (the locate and sizes-only paths) reads no image bodies and no layout chain, and is always a single fresh load.
  */
+/**
+ * The theme check of one viewport step (see ObservedImage.theme). The elements this read hides are re-read on the same open page with
+ * the dark colour scheme emulated, at the same viewport and DOM (no extra load): an element the dark read shows is marked `theme`.
+ * Only a step with a hidden element pays for it. The scheme is set back to light before the step goes on, even when the dark read
+ * fails, and a failed dark read marks nothing. The never-shown verdict is made later, from every step's marks (hiddenFixCore).
+ */
+export function isThemeCopy(shownInDark: boolean, shownInLightAgain: boolean): boolean {
+  return shownInDark && !shownInLightAgain;
+}
+
+async function markThemeAtStep(page: Page, images: ObservedImage[]): Promise<void> {
+  const hidden = images.filter((img) => img.hidden !== undefined);
+  if (hidden.length === 0) return;
+  try {
+    await page.emulateMedia({ colorScheme: "dark" });
+    const dark = await readView(page, false, false, true);
+    const shownInDark = new Set(dark.seen.images.filter((img) => img.hidden === undefined).map((img) => img.index));
+    // An opacity-hidden element is a crossfade or a carousel slide, never a colour-scheme copy (a copy is hidden by display or clipping).
+    const candidates = hidden.filter((img) => shownInDark.has(img.index) && img.hidden !== "opacity");
+    // Back in the light scheme, a real copy is hidden again. An element shown on this second light read too toggled between the reads
+    // (a crossfade or carousel slide): it is shown, so it has no hidden state and can never get a "never shown" or "remove" fix.
+    await page.emulateMedia({ colorScheme: "light" });
+    const light = await readView(page, false, false, true);
+    const shownInLightAgain = new Set(light.seen.images.filter((img) => img.hidden === undefined).map((img) => img.index));
+    for (const img of hidden) if (shownInLightAgain.has(img.index)) delete img.hidden;
+    for (const img of candidates) if (isThemeCopy(true, shownInLightAgain.has(img.index))) img.theme = true;
+  } catch {
+    // The dark read failed: no copy is marked, and the light verdict cannot tell a copy from a timing state. Each hidden element here is
+    // unverified (unstable), so its advice is to check it, never "remove it" (Fable review 9).
+    for (const img of hidden) img.unstable = "unknown";
+  } finally {
+    await page.emulateMedia({ colorScheme: "light" }).catch(() => undefined);
+  }
+}
+
 async function readGroup(
   browser: Browser,
   pageUrl: string,
@@ -2225,16 +2624,22 @@ async function readGroup(
   functionsWanted: ((img: ObservedImage) => boolean) | undefined,
   idleTimeoutMs: number,
   withVideos = false,
-  captureResources = false,
+  captureResources: ResourceCapture = false,
+  indexOn = false,
 ): Promise<{ outcomes: ViewportOutcome[]; fresh: Viewport[] }> {
   const first = viewports[0];
   const outcomes: ViewportOutcome[] = [];
   let fresh: Viewport[] = [];
   // Every image response of the document, by URL (the latest one for a URL fetched twice).
   const fetched = new Map<string, ResponseRecord>();
+  // The sha256 of each image, font body the index reads (indexOn only), by URL: the join with the repository's files (see diff/asset-join.ts).
+  const digests = new Map<string, string>();
   // Every other response of the page load (not media, not in a light read), by URL: the resource analyzers' records. The
   // records are kept across the viewport steps, since a resized viewport is the same page and its resources stay loaded.
   const others = new Map<string, ResourceRecord>();
+  // The real sizes of the group's URLs, from their first fetch: a cache hit (no body, 0 bytes) takes its URL's size (cached-sizes.ts).
+  const realImageSizes = new Map<string, RealSize>();
+  const realResourceSizes = new Map<string, RealSize>();
   // Every media (video) response of the page load, by URL: its bytes from the headers, never from the body.
   const media = new Map<string, MediaRecord>();
   const bodyReads: Promise<void>[] = [];
@@ -2247,8 +2652,10 @@ async function readGroup(
   const mediaFallbacks: (() => void)[] = [];
   // The media requests in flight, by request id: the bytes received so far (CDP dataReceived), for the fallback above.
   const inFlightMedia = new Map<string, { url: string; bytes: number }>();
+  // The bytes of the media requests that ended (finished or failed), by URL: a cut-short request is gone from inFlightMedia.
+  const endedMediaBytes = new Map<string, number>();
   const streamedBytesOf = (url: string): number => {
-    let bytes = 0;
+    let bytes = endedMediaBytes.get(url) ?? 0;
     for (const entry of inFlightMedia.values()) if (entry.url === url) bytes += entry.bytes;
     return bytes;
   };
@@ -2290,6 +2697,7 @@ async function readGroup(
       proxy: { server: egress.url, bypass: "<-loopback>" },
       ...(storageState !== undefined ? { storageState } : {}),
     }));
+    trackContext(context);
     // The LCP observer is in place before the page's own scripts (a light read takes no LCP).
     if (!light) await installLcpObserver(context);
     try {
@@ -2345,7 +2753,13 @@ async function readGroup(
       });
       // Replay for development (IMGTUNE_REPLAY_HAR, see replay.ts): registered last, so the recorded page answers first.
       const replayHar = replayHarPath(pageUrl, first.name);
-      if (replayHar !== undefined) await context.routeFromHAR(replayHar, { notFound: "abort" });
+      if (replayHar !== undefined) {
+        // The page's random draws come from one seed under replay, so its random ids and URLs repeat (see REPLAY_RANDOM_SCRIPT).
+        await context.addInitScript({ content: REPLAY_RANDOM_SCRIPT });
+        await context.routeFromHAR(replayHar, { notFound: "abort" });
+      }
+      // The recorded wire sizes of this replay's responses (see transferSizesOfHar): a replay serves decoded bodies.
+      const replayTransfer = replayHar !== undefined ? transferSizesOfHar(replayHar) : undefined;
       context.on("requestfailed", (request) => {
         if (request.resourceType() === "stylesheet") failedSheets.add(request.url());
       });
@@ -2378,27 +2792,38 @@ async function readGroup(
             addMediaResponse(media, { url, status, contentType, bytes, start, total });
             if (resourceRecord !== undefined) resourceRecord.bytes = bytes;
           };
+          // The bytes received are the browser's body count when it has one, else the data events (see mediaReceivedBytes).
+          // A range the browser cut short is never counted at its header span.
           mediaReads.push(
             (async () => {
+              let sizes: number | undefined;
+              // An aborted range request also finishes (with an error): its sizes still count what was received.
+              await response.finished().catch(() => undefined);
               try {
-                // An aborted range request also finishes (with an error): its sizes still count what was received.
-                await response.finished();
-                const { responseBodySize } = await response.request().sizes();
-                count(responseBodySize > 0 ? responseBodySize : headerBytes);
+                sizes = (await response.request().sizes()).responseBodySize;
               } catch {
-                count(headerBytes);
+                sizes = undefined;
               }
+              count(mediaReceivedBytes({ sizes, received: streamedBytesOf(url), span: headerBytes }));
             })(),
           );
-          // Still streaming at the settle: the bytes that have arrived so far (or the header bytes, when those are more).
-          mediaFallbacks.push(() => count(Math.max(headerBytes, streamedBytesOf(url))));
+          // Still streaming at the settle: the bytes that have arrived so far.
+          mediaFallbacks.push(() => count(mediaReceivedBytes({ received: streamedBytesOf(url), span: headerBytes })));
           return;
         }
         // Every other response is a resource record (see resources/): its body is read only when an analyzer wants it.
         if (captureResources && !light) {
           const record = resourceRecordOf(response, pageUrl, "", contentType);
           others.set(response.url(), record);
-          resourceReads.push(readResourceBody(record, response).catch(() => {}));
+          resourceReads.push(
+            readResourceBody(record, response, captureResources, replayTransfer?.get(response.url()))
+              .catch(() => {})
+              .then(() => noteRealSize(realResourceSizes, record)),
+          );
+        }
+        // A font's body is read for its digest only (the index's asset join); the resource analyzers read their own copy.
+        if (indexOn && !light && isFontResponse(response.url(), contentType)) {
+          bodyReads.push(response.body().then((body) => void digests.set(response.url(), digestOfBody(body)), () => {}));
         }
         const isImage = response.request().resourceType() === "image" || (contentType ?? "").toLowerCase().startsWith("image/");
         if (!isImage) return;
@@ -2416,6 +2841,8 @@ async function readGroup(
             (body) => {
               record.bytes = body.length;
               record.buffer = body;
+              noteRealSize(realImageSizes, record);
+              if (indexOn) digests.set(response.url(), digestOfBody(body));
             },
             () => {},
           ),
@@ -2454,6 +2881,8 @@ async function readGroup(
       });
       const done = (event: { requestId: string }): void => {
         busy.delete(event.requestId);
+        const entry = inFlightMedia.get(event.requestId);
+        if (entry !== undefined) endedMediaBytes.set(entry.url, (endedMediaBytes.get(entry.url) ?? 0) + entry.bytes);
         inFlightMedia.delete(event.requestId);
       };
       cdp.on("Network.loadingFinished", done);
@@ -2461,6 +2890,13 @@ async function readGroup(
       await cdp.send("Network.enable");
       const resizeState: { userAgent?: string } = { userAgent: first.userAgent };
       let loaded: { response: BrowserResponse | null; loadTimedOut: boolean } | undefined;
+      // The page's load event, in epoch ms: the resource records are late when they start well after it (see LATE_AFTER_LOAD_MS).
+      let loadedAt: number | undefined;
+      // The response HTML of the document (see the fresh load's read below).
+      let documentHtml: string | undefined;
+      // Chromium's JS and CSS coverage of this load group (see js/capture.ts): started before the first navigation, stopped
+      // after the last viewport's read (the scroll pass included).
+      const coverageOn = captureResources && !light ? await measure("coverage start", () => startCoverage(page)) : false;
       for (const [step, viewport] of viewports.entries()) {
         const blockedBefore = blockedRequests;
         const thirdBefore = thirdPartyBlocked;
@@ -2469,6 +2905,7 @@ async function readGroup(
         try {
           if (step === 0) {
             loaded = await measure(`page load ${viewport.name}`, () => gotoParsed(page, pageUrl, loadCapMs));
+            loadedAt = Date.now();
           } else {
             await measure(`resize ${viewport.name}`, () => resizeTo(cdp as CDPSession, page, viewport, resizeState));
           }
@@ -2489,8 +2926,37 @@ async function readGroup(
             fresh = viewports.slice(step);
             break;
           }
+          // The theme check of this viewport: its hidden elements are re-read on this same page with the dark colour scheme.
+          if (!light) await markThemeAtStep(page, seen.images);
           // What the page shows, once it has settled (the resource analyzers read it; a light read takes none).
           const pageContext = captureResources && !light ? await measure("page context", () => readPageContext(page)) : undefined;
+          // The document's response HTML, read once per page at the fresh load: the LCP image the markup does not name is inserted
+          // by script (loading.ts notInDocument). Only the LCP is checked. A light read takes none.
+          if (step === 0 && !light && loaded?.response) {
+            documentHtml = await measure("document html", () => (loaded?.response as BrowserResponse).text()).catch(() => undefined);
+          }
+          const lcpImage = lcp?.kind === "image" ? seen.images.find((img) => img.index === lcp.index) : undefined;
+          if (documentHtml !== undefined && lcpImage !== undefined && notInDocument(lcpImage.currentSrc, documentHtml)) lcpImage.notInHtml = true;
+          // The served document's own URL (after redirects) and its base: the HTML's relative URLs resolve against the base, the Link
+          // header's against the response URL.
+          const docUrl = loaded?.response?.url() || pageUrl;
+          const docBase = documentHtml !== undefined ? documentBaseOf(documentHtml, docUrl) : pageUrl;
+          const linkHeader = loaded?.response?.headers()["link"] ?? "";
+          // The image preloads the served page declares, with their srcset candidates: the LCP check counts them as preloaded.
+          if (documentHtml !== undefined && pageContext !== undefined) pageContext.servedImages = servedImagePreloadsOf(documentHtml, docBase);
+          // The scripts the served HTML and its Link header name: the JS prefetch check reads these, not the live DOM (js/page-input.ts markupOf).
+          if (documentHtml !== undefined && pageContext !== undefined) pageContext.servedScripts = servedScriptsOf(documentHtml, docBase, linkHeader, docUrl);
+          // A preload the served HTML and its Link header do not name was inserted by script: marked runtime (not judged, loading.ts).
+          if (documentHtml !== undefined && pageContext?.preloads !== undefined) {
+            // Declared by the served page: a <link rel=preload> element or a Link header entry, compared by its normalised URL.
+            const declared = servedPreloadsOf(documentHtml, linkHeader, docBase, docUrl);
+            for (const link of pageContext.preloads) {
+              const key = normalizedUrlKey(link.href, pageUrl);
+              if (key === undefined || !declared.has(key)) link.runtime = true;
+            }
+          }
+          // A background LCP whose URL the served HTML names (an inline style) is discovered with the document, not late.
+          if (documentHtml !== undefined && lcp?.kind === "other" && lcp.url !== undefined && !notInDocument(lcp.url, documentHtml)) lcp.inHtml = true;
           const status = loaded?.response?.status();
           if (debug !== undefined && functionsWanted !== undefined) {
             for (const img of seen.images) {
@@ -2502,6 +2968,9 @@ async function readGroup(
           }
           await measure("body reads", () => settleWithin(bodyReads, BODY_READ_TIMEOUT_MS));
           await measure("resource bodies", () => settleWithin(resourceReads, RESOURCE_BODY_SETTLE_MS));
+          // A cache hit has no body and a 0 size: it takes its URL's real size from the group's first fetch (react-dev-rc8 2).
+          recordCachedSizes(fetched.values(), realImageSizes);
+          recordCachedResources(others.values(), realResourceSizes);
           mediaDeadline ??= Date.now() + BODY_READ_TIMEOUT_MS;
           await measure("media reads", () => settleWithin(mediaReads, Math.max(0, mediaDeadline! - Date.now())));
           // A media response still streaming at the settle counts the bytes that arrived; it is not waited for.
@@ -2519,11 +2988,14 @@ async function readGroup(
             for (const image of seen.images) if (image.hidden !== undefined) image.unstable = "unknown";
             for (const video of seen.videos) if (video.hidden && video.hiddenReason !== undefined) video.unstable = "unknown";
           }
+          // The dev-server index's owner read (see diff/index-read.ts), once per view, after the body reads it depends on.
+          const indexView = indexOn && !light ? await measure("index read", () => readIndexView(page)) : undefined;
           outcomes.push({
             ok: true,
             value: {
               viewport,
               load: step === 0 ? "fresh" : "resized",
+              ...(indexView !== undefined ? { index: { read: indexView, digests: [...digests.values()] } } : {}),
               ...(unresolvedHosts.size > 0 ? { unresolvedHosts: [...unresolvedHosts].slice(0, 20) } : {}),
               status,
               finalUrl: page.url(),
@@ -2533,7 +3005,7 @@ async function readGroup(
               blockedRequests: blockedRequests - blockedBefore,
               thirdPartyBlocked: thirdPartyBlocked - thirdBefore,
               nextjs: seen.nextjs,
-              images: seen.images,
+              images: seen.images.filter((img) => !isBeaconImage(img, responses.get(img.currentSrc))),
               revealCapped: seen.revealCapped,
               backgrounds: seen.backgrounds,
               videos: seen.videos,
@@ -2544,7 +3016,7 @@ async function readGroup(
               stylesheetsLoaded: loadedSheets.size,
               responses,
               ...(captureResources && !light
-                ? { resources: [...others.values()].map((record) => ({ ...record, viewport: viewport.name })), ...(pageContext !== undefined ? { pageContext } : {}) }
+                ? { resources: [...others.values()].map((record) => ({ ...record, viewport: viewport.name })), ...(pageContext !== undefined ? { pageContext } : {}), ...(loadedAt !== undefined ? { loadedAt } : {}) }
                 : {}),
             },
           });
@@ -2553,6 +3025,11 @@ async function readGroup(
           for (let later = step + 1; later < viewports.length; later++) outcomes.push({ ok: false, error });
           break;
         }
+      }
+      if (coverageOn) {
+        const coverage = await measure("coverage stop", () => stopCoverage(page, pageUrl));
+        const last = [...outcomes].reverse().find((o) => o.ok);
+        if (last?.ok && coverage !== undefined) last.value.coverage = coverage;
       }
     } finally {
       await context.close();
@@ -2578,11 +3055,12 @@ export async function observeLoads(
   functionsWanted?: (img: ObservedImage) => boolean,
   idleTimeoutMs = NETWORK_IDLE_TIMEOUT_MS,
   withVideos = false,
-  captureResources = false,
+  captureResources: ResourceCapture = false,
+  indexOn = false,
 ): Promise<ViewportOutcome[]> {
-  const { outcomes, fresh } = await readGroup(browser, pageUrl, viewports, guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources);
+  const { outcomes, fresh } = await readGroup(browser, pageUrl, viewports, guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources, indexOn);
   for (const viewport of fresh) {
-    const [outcome] = await observeLoads(browser, pageUrl, [viewport], guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources);
+    const [outcome] = await observeLoads(browser, pageUrl, [viewport], guard, loadCapMs, storageState, light, functionsWanted, idleTimeoutMs, withVideos, captureResources, indexOn);
     outcomes.push(outcome);
   }
   return outcomes;
@@ -2623,10 +3101,28 @@ export interface Instance {
   renderedWidth: number;
   needed: number;
   /**
+   * The device pixels the layout wants, whole (never capped). For a plain image this is the need the file is judged against (see
+   * baseline); for a srcset it is the layout need before the cap at the largest candidate. Absent for a skipped or hidden element.
+   */
+  wanted?: number;
+  /** The largest file the page offers is below the uncapped need (see belowNeedOf in candidates.ts). Absent when it covers the need. */
+  belowNeed?: { largestPx: number; wantedPx: number };
+  /** The source's width, when it is known: an Astro href's origWidth, the file itself when it is an original, or a fetched original. */
+  sourcePx?: number;
+  /**
    * "hidden": the browser loaded the file but the element is not shown here (img.hidden). Its bytes count per view; it has no
    * saving, sizes or quality of its own.
    */
   kind: "srcset" | "plain" | "skipped" | "hidden";
+  /**
+   * A hidden file that is a colour-scheme copy (kind "hidden"): "system" when the system colour scheme shows the other copy
+   * (markThemeAtStep), "class" when a class toggles it (isThemePair). Its bytes are loaded; the hint says so, and only a system copy counts in the totals.
+   */
+  themeCopy?: "system" | "class";
+  /** The saving is a local resize estimate, because the srcset candidate it would be measured against could not be read (see unreadableCandidate). */
+  resizeEst?: boolean;
+  /** The srcset candidate (its url) that could not be read: the record's saving is then the resize estimate (resizeEst). */
+  unreadableCandidate?: string;
   skipped?: string;
   /** The served file is undersized: it has growth, and no saving of its own. */
   undersized?: boolean;
@@ -2638,6 +3134,10 @@ export interface Instance {
   /** "approx": the est. of this element is an approximation (see matchedQualityOf). Absent for an exact est. */
   estimate?: "approx";
   growth: number;
+  /** Below need with no wider real candidate: the bytes a larger variant would add, an estimate. Not counted in `growth`. */
+  belowNeedAdds?: number;
+  /** "approx": the growth is an upscale estimate (no measured file is wider than the one served). Absent for a measured growth. */
+  growthApprox?: true;
   group: string;
   /** Quality ratio per delta (projected / served bytes): the image's own, or its group's median. */
   qualityRatio?: Record<number, number>;
@@ -2682,6 +3182,10 @@ export interface AnalysisContext {
   store: EstimateStore;
   /** Source maps read so far, by chunk URL (the locator reads each chunk's map once). */
   sourceMaps?: Map<string, Promise<SourceMapData | undefined>>;
+  /** The most maps this scan reads (see MAX_MAPS_PER_SCAN; an index run reads more). Undefined: MAX_MAPS_PER_SCAN. */
+  sourceMapCap?: number;
+  /** The run records the dev-server index of each page (see ScanOptions.index). */
+  indexOn?: boolean;
   /** The project the scan runs in: resolved source files are read from here (local pages only). */
   projectDir?: string;
   /** The --root given on the command line (absolute), or undefined: see source-root.ts. */
@@ -2696,28 +3200,64 @@ export interface AnalysisContext {
 export const MAX_MAP_BYTES = 20 * 1024 * 1024;
 /** Most distinct chunk maps read in one scan (all pages together). */
 export const MAX_MAPS_PER_SCAN = 64;
+/** Most distinct chunk maps read in one index run (all its pages together): an index covers many pages, each with its chunks. */
+export const INDEX_MAPS_PER_SCAN = 512;
 
 /**
- * The source map of a bundled chunk (`<chunk>.map`), read once per scan. Only a chunk on the page's own origin is read,
- * and at most MAX_MAPS_PER_SCAN maps are read in all. Undefined when it is refused, absent or unreadable.
+ * The source map of a bundled chunk, read once per scan. A chunk on the page's own origin is read at `<chunk>.map`. A dev
+ * server's server-side chunk is a file: URL (Next.js Server Components name it in their owner frames, see docs/diff-index-probe.md):
+ * on a local target, the Next dev server serves its map at /__nextjs_source-map, for a file inside the project folder only.
+ * The query and hash of a chunk URL are not part of its key. At most `sourceMapCap` maps are read (MAX_MAPS_PER_SCAN by
+ * default). Undefined when it is refused, absent or unreadable.
  */
-export function loadSourceMap(ctx: AnalysisContext, chunk: string): Promise<SourceMapData | undefined> {
+export function loadSourceMap(
+  ctx: Pick<AnalysisContext, "sourceMaps" | "fetcher" | "allowPrivate" | "pageUrl" | "projectDir" | "projectRoot" | "sourceMapCap">,
+  chunk: string,
+): Promise<SourceMapData | undefined> {
   const cache = (ctx.sourceMaps ??= new Map());
-  let pending = cache.get(chunk);
+  const key = chunkKeyOf(chunk);
+  if (key === undefined) return Promise.resolve(undefined);
+  let pending = cache.get(key);
   if (pending) return pending;
-  let sameOrigin = false;
-  try {
-    sameOrigin = new URL(chunk).origin === new URL(ctx.pageUrl).origin;
-  } catch {
-    sameOrigin = false;
-  }
-  if (!sameOrigin || cache.size >= MAX_MAPS_PER_SCAN) return Promise.resolve(undefined);
+  const mapUrl = mapUrlOf(ctx, key);
+  if (mapUrl === undefined || cache.size >= (ctx.sourceMapCap ?? MAX_MAPS_PER_SCAN)) return Promise.resolve(undefined);
   pending = ctx.fetcher
-    .get(`${chunk}.map`, { allowPrivate: ctx.allowPrivate, maxBytes: MAX_MAP_BYTES })
+    .get(mapUrl, { allowPrivate: ctx.allowPrivate, maxBytes: MAX_MAP_BYTES })
     .then((body) => (body ? parseSourceMap(body.toString("utf8")) : undefined))
     .catch(() => undefined);
-  cache.set(chunk, pending);
+  cache.set(key, pending);
   return pending;
+}
+
+/** A chunk URL without its query and hash (undefined when it does not parse). */
+function chunkKeyOf(chunk: string): string | undefined {
+  try {
+    const url = new URL(chunk);
+    url.search = "";
+    url.hash = "";
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where a chunk's map is read: `<chunk>.map` on the page's origin, the dev endpoint for a project file: chunk, else none. */
+function mapUrlOf(ctx: Pick<AnalysisContext, "allowPrivate" | "pageUrl" | "projectDir" | "projectRoot">, key: string): string | undefined {
+  const url = new URL(key);
+  const pageOrigin = new URL(ctx.pageUrl).origin;
+  if (url.origin === pageOrigin) return `${key}.map`;
+  if (url.protocol !== "file:" || !ctx.allowPrivate) return undefined;
+  const root = ctx.projectRoot ?? ctx.projectDir;
+  if (root === undefined) return undefined;
+  let path: string;
+  try {
+    path = fileURLToPath(url);
+  } catch {
+    return undefined;
+  }
+  const dir = resolve(root);
+  if (!path.startsWith(`${dir}/`)) return undefined;
+  return `${pageOrigin}/__nextjs_source-map?filename=${encodeURIComponent(path)}`;
 }
 
 /** Each observed image's source (through its React owner trace) and component names. */
@@ -2904,7 +3444,10 @@ async function measureBackground(
   if (!chosen) return skip("not loaded");
   const response = obs.responses.get(chosen.url) as ResponseRecord;
   const served = response.pixels;
-  if (response.contentType?.toLowerCase().includes("svg") || served?.format === "svg") return skip("vector");
+  // A vector layer keeps its file's bytes and src (the record names the file); it is not a saving.
+  if (response.contentType?.toLowerCase().includes("svg") || served?.format === "svg") {
+    return { ...instance, url: chosen.url, bytes: response.bytes, pixelWidth: served?.width ?? 0, format: "svg", skipped: "vector" };
+  }
   if (!served) return skip("not decodable");
   const natural = { width: served.width / chosen.resolution, height: served.height / chosen.resolution };
   const displayed = displayedCssWidth(size, { width: bg.width, height: bg.height }, natural);
@@ -2936,6 +3479,23 @@ function approxEst(saving: number, approx: true | undefined): Pick<Instance, "es
   return approx ? { est: saving, estAggressive: saving, estimate: "approx" } : { est: saving, estAggressive: saving };
 }
 
+/**
+ * The width of the source a plain image was made from, when it is known. An Astro dev href says it (origWidth). A served file with
+ * no transform mark is an original, so its own width is the source. A derivative with a known original is measured from it (one fetch,
+ * cached by the fetcher). A derivative with no known original has no known source (undefined).
+ */
+async function plainSourceWidth(ctx: AnalysisContext, img: ObservedImage, servedWidth: number): Promise<number | undefined> {
+  const fromHref = origWidthOf(img.currentSrc, ctx.pageUrl);
+  if (fromHref !== undefined) return fromHref;
+  const reference = referenceUrl(img.currentSrc, ctx.pageUrl);
+  if (!isDerivativeUrl(img.currentSrc, ctx.pageUrl, reference !== undefined)) return servedWidth;
+  if (reference === undefined) return undefined;
+  const buffer = await measure("fetch: plain reference", () => ctx.fetcher.get(reference, { allowPrivate: ctx.allowPrivate })).catch(() => undefined);
+  if (buffer === undefined) return undefined;
+  const pixels = await pixelSize(buffer as Buffer);
+  return pixels !== undefined && pixels.width > 0 ? pixels.width : undefined;
+}
+
 async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: ObservedImage): Promise<Instance> {
   const dpr = obs.viewport.dpr;
   const needed = Math.ceil(img.renderedWidth * dpr);
@@ -2958,6 +3518,12 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   };
   const skip = (reason: string): Instance => ({ ...instance, skipped: reason });
 
+  // A theme image is shown in the dark colour scheme (see markThemeAtStep): hidden here in the light one, and not a never-shown
+  // element, so it gets no "remove it" fix. Its light bytes are not a saving.
+  // A theme copy is loaded and kept as a record: hidden here, its bytes reported as a theme copy (HiddenFix.themeCopy), not skipped.
+  // A colour-scheme pair the emulated scheme cannot flip (a class switch, dark:hidden) is a class copy, informational only.
+  const themeCopy: "system" | "class" | undefined =
+    img.theme === true ? "system" : img.hidden !== undefined && isThemePair(img.themeClasses) ? "class" : undefined;
   // A hidden element is measured whatever its box: its file was downloaded, and that is what the page spends (see hidden).
   if (img.renderedWidth < MIN_RENDERED_PX && img.hidden === undefined) return skip("under 16 px");
   if (!img.currentSrc || img.currentSrc.startsWith("data:")) return skip("data URI");
@@ -2967,6 +3533,7 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   if (img.hidden !== undefined) {
     // Loaded but not shown at this viewport: the bytes, and nothing to fix in the file itself (no sizes, no quality, no saving).
     instance.kind = "hidden";
+    if (themeCopy !== undefined) instance.themeCopy = themeCopy;
     Object.assign(instance, { bytes: response.bytes, pixelWidth: served?.width ?? 0, format: served?.format ? formatName(served.format) : undefined });
     const hiddenAnimated = animationOfBuffer(response.buffer as Buffer);
     if (hiddenAnimated !== undefined) instance.animated = hiddenAnimated;
@@ -2981,13 +3548,20 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
   if (flatness !== undefined) instance.flatness = flatness;
   if (flatness?.flat === true) ctx.flatBuffers?.offer(img.currentSrc, response.buffer as Buffer, response.bytes);
 
-  const candidates = parseSrcset(img.srcset, ctx.pageUrl);
+  const candidates = servedCandidatesOf(img, ctx.pageUrl);
   if (candidates.length > 0) {
     const largest = Math.max(...candidates.map((c) => c.width));
+    // The undersized flag keeps its meaning (a larger candidate exists and the browser picked one below 0.9 x its need: isUndersized).
+    // The largest file below the wanted width is a separate signal, belowNeed, and its growth is predicted from it (Fable review 4).
+    const wanted = Math.ceil(img.renderedWidth * dpr);
     const need = neededWidth(img.renderedWidth, dpr, largest);
     const right = rightCandidate(candidates, need);
     instance.kind = "srcset";
     instance.needed = need;
+    const belowNeed = belowNeedOf(largest, wanted);
+    if (belowNeed !== undefined) instance.belowNeed = belowNeed;
+    const undersized = isUndersized(served.width, need, largest);
+    if (undersized) instance.undersized = true;
     let rightBuffer: Buffer | undefined;
     if (right.url === img.currentSrc) {
       rightBuffer = response.buffer;
@@ -2999,31 +3573,85 @@ async function baseline(ctx: AnalysisContext, obs: ViewportObservation, img: Obs
     }
     if (rightBuffer) {
       const rightPixels = right.url === img.currentSrc ? served : await measure("decode: pixel size", () => pixelSize(rightBuffer as Buffer));
-      const rightBytes = rightBuffer.length;
-      if (isUndersized(served.width, need, largest)) {
-        instance.undersized = true;
-        instance.growth = Math.max(0, rightBytes - response.bytes);
-      }
       if (rightPixels?.format) {
         instance.right = {
           url: right.url,
-          bytes: rightBytes,
+          bytes: rightBuffer.length,
           width: rightPixels.width,
           height: rightPixels.height,
           format: formatName(rightPixels.format) ?? rightPixels.format,
           buffer: rightBuffer,
         };
       }
+    } else {
+      // The candidate's file cannot be read (not fetched, or a replay miss): its saving is not measured, and a silent zero would hide it.
+      // A local resize of the served file to the candidate's width is the estimate instead (est., approx). It is flagged resizeEst, so
+      // images.ts books it as a resize, not as a quality claim (which has no scored target here).
+      // The same guards as the plain and background estimates: not in a survey, not an animated file (its saving is an encode), a known
+      // format, and only when the served file is wider than the candidate's width by the resize ratio (else there is nothing to resize).
+      const resizable = ctx.estimates !== false && animated === undefined && served.format !== undefined && served.width > PLAIN_RESIZE_RATIO * right.width;
+      const resized = resizable
+        ? await measure("unreadable candidate resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, right.width))
+        : undefined;
+      if (resized) {
+        // Always approx: a resize estimate is never an exact saving, whatever its size (the label is not gated on the decoded size).
+        const saving = Math.max(0, response.bytes - resized.bytes);
+        Object.assign(instance, { est: saving, estAggressive: saving, estimate: "approx" as const });
+        instance.resizeEst = true;
+        instance.unreadableCandidate = right.url;
+      }
+    }
+    // The growth candidate: the smallest real candidate that covers the wanted width, or the largest when none does (the file the
+    // browser gets once a larger one is offered). Its own measured bytes are the growth when it is wider than the file served
+    // (bakerydemo-rc5: the rc5 figures are exactly these). Without a wider real candidate there is nothing measured to add.
+    const growthCandidate = rightCandidate(candidates, wanted);
+    if (growthCandidate.width > served.width) {
+      let growthBuffer: Buffer | undefined =
+        growthCandidate.url === right.url ? rightBuffer : obs.responses.get(growthCandidate.url)?.buffer;
+      growthBuffer ??= await measure("fetch: growth candidate", () => ctx.fetcher.get(growthCandidate.url, { allowPrivate: ctx.allowPrivate }));
+      if (growthBuffer !== undefined) {
+        instance.growth = Math.max(0, growthBuffer.length - response.bytes);
+      } else {
+        // A wider candidate the scan could not read: an upscale estimate (approx), as the only figure there is.
+        instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, growthCandidate.width) - response.bytes);
+        instance.growthApprox = true;
+      }
+    } else if (belowNeed !== undefined) {
+      // Below need with no wider real candidate: a larger variant would add about this many bytes (an estimate). Whether it is counted
+      // depends on the source (images.ts): the source's width caps the estimate, and when the source is the limit it is zero.
+      const sourceWidth = origWidthOf(img.currentSrc, ctx.pageUrl);
+      if (sourceWidth !== undefined) instance.sourcePx = sourceWidth;
+      const adds = upscaledBytesOf(response.bytes, served.width, wanted, sourceWidth) - response.bytes;
+      if (adds > 0) instance.belowNeedAdds = adds;
     }
     return instance;
   }
 
-  // No w-descriptor srcset: a wider file than needed is estimated by a local resize at its own format (est.). An animated
-  // file gets no resize estimate: its saving is an encode.
+  // No w-descriptor srcset. The layout's need is kept whole (wanted), and the file is undersized when the browser gets fewer pixels
+  // than that (the rule backgrounds use). The source width, when known, caps the need the estimate and the variants use (neededPx):
+  // a derivative served smaller than its source is not capped at its own width.
   instance.kind = "plain";
-  if (ctx.estimates !== false && instance.animated === undefined && served.width > PLAIN_RESIZE_RATIO * needed && served.format) {
-    const resized = await measure("plain resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, needed));
+  instance.wanted = needed;
+  instance.undersized = served.width < UNDERSIZED_RATIO * needed;
+  // A plain file is its own largest candidate: below the need, a larger variant is the only fix (the same signal as a srcset).
+  const plainBelow = belowNeedOf(served.width, needed);
+  if (plainBelow !== undefined) instance.belowNeed = plainBelow;
+  const sourcePx = await plainSourceWidth(ctx, img, served.width);
+  if (sourcePx !== undefined) instance.sourcePx = sourcePx;
+  instance.needed = sourcePx !== undefined ? Math.min(needed, sourcePx) : needed;
+  // A wider file than the variant is estimated by a local resize at its own format (est.), to the variant width the hint would serve
+  // (plainVariantNeed): the variants are whole steps, so the exact need predicts the wrong bytes. An animated file gets no resize
+  // estimate: its saving is an encode.
+  const variant = plainVariantNeed(needed, sourcePx);
+  if (ctx.estimates !== false && instance.animated === undefined && served.width > PLAIN_RESIZE_RATIO * variant && served.format) {
+    const resized = await measure("plain resize estimate", () => resizeEstimateOf(ctx, response.buffer as Buffer, served.format as string, variant));
     if (resized) Object.assign(instance, approxEst(Math.max(0, response.bytes - resized.bytes), resized.approx));
+  }
+  // A variant wider than the file served adds bytes: the fix raises the width, so its bytes are sharpness growth, not a saving
+  // (starlight-rc5 1: six undersized avatars were booked as a resize saving on the one viewport that was not undersized).
+  if (instance.animated === undefined && variant > served.width) {
+    instance.growth = Math.max(0, upscaledBytesOf(response.bytes, served.width, variant, sourcePx) - response.bytes);
+    instance.growthApprox = true;
   }
   return instance;
 }
@@ -3072,14 +3700,15 @@ export const CDN_AUTO_QUALITY_SHARE = 0.1;
 export function applyCdnPolicies(instances: Instance[], viewportCount: number): void {
   for (const inst of instances) {
     const lossless = inst.format === "jpeg" || inst.format === "png" || (inst.format === "gif" && inst.animated === undefined);
-    if (inst.formatAuto === true && inst.kind !== "skipped" && inst.kind !== "hidden" && lossless) {
+    // A resize estimate (resizeEst) is not a format or quality claim: the CDN's policies leave it alone.
+    if (inst.formatAuto === true && inst.kind !== "skipped" && inst.kind !== "hidden" && lossless && inst.resizeEst !== true) {
       inst.est = 0;
       inst.estAggressive = 0;
     }
   }
   const groups = new Map<string, Instance[]>();
   for (const inst of instances) {
-    if (inst.qualityParam !== "auto" || inst.kind === "skipped" || inst.kind === "hidden") continue;
+    if (inst.qualityParam !== "auto" || inst.kind === "skipped" || inst.kind === "hidden" || inst.resizeEst === true) continue;
     const list = groups.get(inst.group);
     if (list) list.push(inst);
     else groups.set(inst.group, [inst]);
@@ -3146,6 +3775,10 @@ async function estimateQualities(ctx: AnalysisContext, all: Instance[], refName:
     }
     const group2 = median(ratios2);
     const group4 = median(ratios4);
+    // The group's target: the highest target its samples found. A member past the samples takes it, so its saving has a target
+    // (val4 review 1): without it the group estimate's saving is booked as a quality saving with no quality to name.
+    const targets = samples.map((m) => outcomeOf.get(m)?.info?.target).filter((t): t is number => t !== undefined);
+    const groupTarget = targets.length > 0 ? Math.max(...targets) : undefined;
     for (const member of members) {
       if (member.qualityRatio || !referenceUrl(member.url, ctx.pageUrl)) continue;
       const mark = sweepMark(member);
@@ -3155,7 +3788,7 @@ async function estimateQualities(ctx: AnalysisContext, all: Instance[], refName:
       if (group2 !== undefined) {
         member.qualityRatio = ctx.aggressive && group4 !== undefined ? { [SCAN_DELTA]: group2, [SCAN_AGGRESSIVE_DELTA]: group4 } : { [SCAN_DELTA]: group2 };
       }
-      member.qualityInfo = { current: current.quality, qualityAssumed: current.assumed, sampled: false, ...mark };
+      member.qualityInfo = { current: current.quality, qualityAssumed: current.assumed, sampled: false, ...mark, ...(group2 !== undefined && groupTarget !== undefined ? { target: groupTarget } : {}) };
     }
   }
 }
@@ -3229,7 +3862,8 @@ function sweepMark(member: Instance): { sweep: "skipped-small" } | undefined {
  * reported apart, and is never subtracted from another image's saving.
  */
 export function applyQuality(inst: Instance): void {
-  if (inst.undersized) {
+  // A below-need file is replaced by a larger one, so its own quality saving is not realised (as an undersized file's is not).
+  if (inst.undersized || inst.belowNeed !== undefined) {
     inst.exact = 0;
     inst.est = 0;
     inst.estAggressive = 0;
@@ -3245,6 +3879,8 @@ export function applyQuality(inst: Instance): void {
 }
 
 export interface ImageReport {
+  /** The saving is a local resize estimate for an unreadable srcset candidate (approx); see Instance.resizeEst. */
+  resizeEst?: true;
   url: string;
   bytes: number;
   format?: string;
@@ -3263,6 +3899,10 @@ export interface ImageReport {
   /** "approx": the est. saving is an approximation (see Instance.estimate). */
   estimate?: "approx";
   sharpnessGrowth: number;
+  /** "approx": the sharpness growth is an upscale estimate (the wider file was not measured). Absent for a measured growth. */
+  sharpnessGrowthApprox?: true;
+  /** The served file is undersized: a larger candidate exists and the browser picked one below 0.9 x its need (see isUndersized). */
+  undersized?: true;
   group: string;
   quality?: QualityInfo;
   qualityNA: boolean;
@@ -3277,6 +3917,8 @@ export interface ViewportReport {
   estSaved: number;
   estAggressiveSaved?: number;
   sharpnessGrowth: number;
+  /** "approx": the sharpness growth of this viewport includes an upscale estimate. */
+  sharpnessGrowthApprox?: true;
   /** What the page's largest contentful paint is at this viewport: an image, another element, or none (absent: not read). */
   lcp?: "image" | "other" | "none";
   images: ImageReport[];
@@ -3336,12 +3978,16 @@ export type { HiddenPage } from "./images.js";
 export interface PageResult {
   url: string;
   host: string;
+  /** The dev-server index of the page (diff/index-read.ts): its owner files, chunk files and body digests. Index runs only. */
+  indexed?: PageIndex;
   /** The page's `<video>` elements with a file source, one record each (absent when the page has none). See video-analysis.ts. */
   videos?: VideoRecord[];
   /** The media phase's note for the run (the missing-ffmpeg note), on a page that has media (see media-phase.ts). */
   mediaNote?: string;
   /** The resource findings of the page (sorted by saving), when the resource phase ran (see resources/phase.ts). */
   resources?: ResourceFinding[];
+  /** The JavaScript and CSS check's notes for the page, not findings: a route type too few pages to judge (see js/findings.ts). */
+  jsNotes?: string[];
   /** The vector check's note for the run (the missing vectorizer), on a page with flat images (see vector-phase.ts). */
   vectorNote?: string;
   scannedAt: string;
@@ -3401,12 +4047,16 @@ export interface PageResult {
   harness?: true;
   /** Written once the page is done: a page without it (an interrupted run) is scanned again by --resume. */
   complete?: true;
+  /** Set when the page's image bytes changed between two loads (see load-variance.ts): its numbers are the first load's. */
+  variesBetweenLoads?: VariesBetweenLoads;
   /** The options the page was scanned with: --resume reuses a page only when they are the same. */
   options?: ScanRecordOptions;
   /** Set on a page that `scan --locate-only` read the sources of from a dev page (see locate-join.ts). */
   locate?: LocateSummary;
   /** Requests to other sites the browser was stopped from making, over the page's viewports (0 unless --block-third-party). */
   thirdPartyBlocked?: number;
+  /** sha256 of the sorted, unique image URLs (query included) over all viewports (see imageUrlSetHashOf). */
+  imageUrlSetHash?: string;
 }
 
 /** What a page's output depends on: the scan options and the imgtune version. */
@@ -3449,6 +4099,8 @@ export interface ScanRecordOptions {
    */
   svgBudget?: number;
   vectorizer?: boolean;
+  /** The opt-in checks turned on by --checks, sorted. Absent when none, so older scans still match. */
+  checks?: OptInCheck[];
   /** The hosts kept while blocking (--allow-host), sorted. Absent when there are none. */
   allowHosts?: string[];
   /**
@@ -3462,7 +4114,7 @@ export interface ScanRecordOptions {
 export function recordOptionsOf(
   opts: Pick<
     ScanOptions,
-    "aggressive" | "quality" | "viewports" | "ignoreRobots" | "storageState" | "gpu" | "harness" | "idleTimeoutMs" | "survey" | "thirdParty" | "sharedLoads" | "mediaBudget" | "mediaTime" | "videoBar" | "videoStillBar" | "maxVideoWidths" | "resources" | "svgBudget"
+    "aggressive" | "quality" | "viewports" | "ignoreRobots" | "storageState" | "gpu" | "harness" | "idleTimeoutMs" | "survey" | "thirdParty" | "sharedLoads" | "mediaBudget" | "mediaTime" | "videoBar" | "videoStillBar" | "maxVideoWidths" | "resources" | "svgBudget" | "checks"
   >,
   ffmpeg?: boolean,
   vectorizer?: boolean,
@@ -3481,13 +4133,16 @@ export function recordOptionsOf(
         ffmpeg,
       }
     : {};
+  // The vector settings are recorded only with the vector check on: its budget has no effect without it.
   const vector =
-    opts.quality === true && opts.survey !== true
+    opts.quality === true && opts.survey !== true && opts.checks?.has("vector") === true
       ? { svgBudget: opts.svgBudget ?? DEFAULT_SVG_BUDGET, vectorizer: vectorizer === true }
       : {};
+  const checks = opts.checks !== undefined && opts.checks.size > 0 ? { checks: [...opts.checks].sort() } : {};
   return {
     ...media,
     ...vector,
+    ...checks,
     imgtuneVersion: IMGTUNE_VERSION,
     aggressive: opts.aggressive,
     quality: opts.quality,
@@ -3555,7 +4210,10 @@ function toReport(inst: Instance): ImageReport {
     estSaved: inst.est,
     estAggressiveSaved: inst.kind === "skipped" ? undefined : inst.estAggressive,
     ...(inst.estimate !== undefined ? { estimate: inst.estimate } : {}),
+    ...(inst.resizeEst === true ? { resizeEst: true as const } : {}),
     sharpnessGrowth: inst.growth,
+    ...(inst.growthApprox === true && inst.growth > 0 ? { sharpnessGrowthApprox: true as const } : {}),
+    ...(inst.undersized === true ? { undersized: true as const } : {}),
     group: inst.group,
     quality: quality ? { ...quality } : undefined,
     qualityNA: inst.kind !== "skipped" && inst.qualityRatio === undefined,
@@ -3581,9 +4239,9 @@ export function groupReports(instances: Instance[], viewportCount: number, frame
   for (const [key, members] of byKey) {
     const sizes = members[0].img.sizes;
     // Plain images with no srcset: a sizes proposal does nothing there, so the group is told the variant widths instead.
-    const plainGroup = members.every((m) => isPlainNoSrcset(m.kind, m.img.srcset, m.loader, framework));
-    const naturals = members.map((m) => m.pixelWidth).filter((w) => w > 0);
-    const srcsetWidths = plainGroup ? srcsetWidthsOf(members.map((m) => m.needed), naturals.length > 0 ? Math.min(...naturals) : undefined) : [];
+    const plainGroup = members.every((m) => isPlainNoSrcset(m.kind, m.img.srcset, m.loader, framework) && allSrcsetOf(m.img).trim() === "");
+    const sources = members.map((m) => m.sourcePx).filter((w): w is number => w !== undefined);
+    const srcsetWidths = plainGroup ? srcsetWidthsOf(members.map((m) => m.needed), sources.length > 0 ? Math.min(...sources) : undefined) : [];
     const points: SizePoint[] = members
       .filter((m) => m.renderedWidth >= 1)
       .map((m) => ({ viewportWidth: m.viewport.width, renderedWidth: m.renderedWidth, mobile: m.viewport.mobile }));
@@ -3634,6 +4292,32 @@ function referenceViewportName(viewports: Viewport[]): string {
   return viewports.find((v) => v.name === "iphone-15")?.name ?? viewports.find((v) => v.mobile)?.name ?? viewports[0].name;
 }
 
+/**
+ * A duplicate (an element whose file another element on the page already has) adds no bytes, so it is not measured again. But its
+ * size check is the same file against its own need: it takes the served pixels of the file it shares, and is undersized by the same
+ * rule (val4 astro-docs 3: an 84 px avatar shared by two elements was never flagged).
+ */
+export function markDuplicateSizes(instances: Instance[]): void {
+  for (const dup of instances) {
+    if (dup.skipped !== "duplicate" || dup.duplicateOf === undefined) continue;
+    const rep = instances.find((i) => i.viewport.name === dup.viewport.name && i.element === dup.duplicateOf);
+    if (rep === undefined || rep.pixelWidth <= 0 || dup.needed <= 0) continue;
+    dup.pixelWidth = rep.pixelWidth;
+    if (rep.kind === "srcset") {
+      // The same rule as the representative (a srcset copy): undersized only when a larger candidate exists, else the below-need signal.
+      const largest = Math.max(0, ...parseSrcset(allSrcsetOf(dup.img), "http://imgtune.invalid/").map((c) => c.width));
+      if (largest > 0) {
+        const capped = Math.min(dup.needed, largest);
+        dup.undersized = isUndersized(rep.pixelWidth, capped, largest);
+        const below = belowNeedOf(largest, dup.needed);
+        if (below !== undefined) dup.belowNeed = below;
+        continue;
+      }
+    }
+    dup.undersized = rep.pixelWidth < UNDERSIZED_RATIO * dup.needed;
+  }
+}
+
 /** Turns the observations of one page into the report. Fetches and local encodes happen here. */
 export async function analysePage(
   ctx: AnalysisContext,
@@ -3647,7 +4331,8 @@ export async function analysePage(
   const instances: Instance[] = [];
   for (const obs of observations) {
     const duplicates = duplicatesOf(obs.images);
-    for (const img of obs.images) {
+    // The instances of a viewport follow document order, not the order the browser's reads listed them in.
+    for (const img of [...obs.images].sort((a, b) => a.index - b.index)) {
       const rep = duplicates.get(img.index);
       if (rep === undefined) {
         instances.push(await baseline(ctx, obs, img));
@@ -3674,6 +4359,7 @@ export async function analysePage(
       }
     }
   }
+  markDuplicateSizes(instances);
   const refWidth = new Map<number, number>();
   for (const inst of instances) {
     if (inst.viewport.name === refName && inst.renderedWidth >= 1) refWidth.set(inst.element, inst.renderedWidth);
@@ -3682,6 +4368,7 @@ export async function analysePage(
     inst.group = groupKey(inst.img.sizes, inst.img.classes, refWidth.get(inst.element));
   }
   const sources = await resolveSources(ctx, observations);
+  const indexed = ctx.indexOn === true ? await measure("index", () => indexedOf(ctx, observations)) : undefined;
   if (ctx.quality) await estimateQualities(ctx, instances, refName);
   for (const inst of instances) applyQuality(inst);
   applyCdnPolicies(instances, observations.length);
@@ -3717,29 +4404,15 @@ export async function analysePage(
   }
   const bgSources = await resolveBackgroundSources(ctx, observations);
 
-  const perViewport: Record<string, ViewportReport> = {};
-  const totals: ViewportTotals[] = [];
-  for (const obs of observations) {
-    const own = instances.filter((i) => i.viewport.name === obs.viewport.name);
-    const imageBytes = [...obs.responses.values()].reduce((sum, r) => sum + r.bytes, 0);
-    const vt = viewportTotals(
-      own.map((i) => ({ bytes: i.bytes, exact: i.exact, est: i.est, estAggressive: i.estAggressive, growth: i.growth, approx: i.estimate === "approx" })),
-      imageBytes,
-    );
-    totals.push(vt);
-    perViewport[obs.viewport.name] = {
-      imageBytes,
-      exactSaved: vt.exact,
-      estSaved: vt.est,
-      estAggressiveSaved: ctx.aggressive ? vt.estAggressive : undefined,
-      sharpnessGrowth: vt.growth,
-      ...(obs.lcp !== undefined ? { lcp: obs.lcp.kind } : {}),
-      images: own.map(toReport),
-      ...(obs.backgrounds !== undefined
-        ? { backgrounds: backgroundTotals(bgInstances.filter((i) => i.viewport.name === obs.viewport.name)) }
-        : {}),
-    };
-  }
+  // Background layers become one record per served file (see buildBackgroundRecords); the per-viewport totals read those records.
+  const backgroundRecords = buildBackgroundRecords({
+    pageUrl: ctx.pageUrl,
+    harness: ctx.harness,
+    viewports: observations.map((o) => o.viewport),
+    instances: bgInstances,
+    refName,
+    sources: bgSources,
+  });
 
   const elements = new Set(instances.map((i) => i.element));
   count("images", elements.size);
@@ -3756,8 +4429,6 @@ export async function analysePage(
     if (mine.some((i) => i.kind !== "skipped" && i.kind !== "hidden" && i.qualityRatio === undefined)) naElements.add(e);
   }
 
-  const numbers = measure("aggregate", () => pageNumbers(totals));
-  const { aggressiveExactEstPct, ...withoutAggressive } = numbers;
   const images = buildImageRecords({
     pageUrl: ctx.pageUrl,
     harness: ctx.harness,
@@ -3773,15 +4444,33 @@ export async function analysePage(
   await measure("sizes outcome", () =>
     applySizesOutcome(images, widths, observations.length, async (url) => (await ctx.fetcher.get(url, { allowPrivate: ctx.allowPrivate }))?.length),
   );
-  const backgroundRecords = buildBackgroundRecords({
-    pageUrl: ctx.pageUrl,
-    harness: ctx.harness,
-    viewports: observations.map((o) => o.viewport),
-    instances: bgInstances,
-    refName,
-    sources: bgSources,
-  });
+  // The per-view figures are read from the records (the bytes the hints print): see recordViewTotals. The detail rows of each
+  // viewport (images) keep the per-copy measurements.
+  const perViewport: Record<string, ViewportReport> = {};
+  const totals: ViewportTotals[] = [];
+  for (const obs of observations) {
+    const own = instances.filter((i) => i.viewport.name === obs.viewport.name);
+    const imageBytes = [...obs.responses.values()].reduce((sum, r) => sum + r.bytes, 0);
+    const approx = own.some((i) => i.estimate === "approx" && i.est > 0);
+    const vt = recordViewTotals(images, obs.viewport.name, imageBytes, approx, own.reduce((sum, i) => sum + i.estAggressive, 0));
+    totals.push(vt);
+    perViewport[obs.viewport.name] = {
+      imageBytes,
+      exactSaved: vt.exact,
+      estSaved: vt.est,
+      estAggressiveSaved: ctx.aggressive ? vt.estAggressive : undefined,
+      sharpnessGrowth: vt.growth,
+      ...(obs.lcp !== undefined ? { lcp: obs.lcp.kind } : {}),
+      images: own.map(toReport),
+      ...(obs.backgrounds !== undefined
+        ? { backgrounds: backgroundTotals(backgroundRecords, obs.viewport.name, observations.length) }
+        : {}),
+    };
+  }
+  const numbers = measure("aggregate", () => pageNumbers(totals));
+  const { aggressiveExactEstPct, ...withoutAggressive } = numbers;
   // The page's loaded-but-not-shown numbers are counted over the same records the report lists (images and background layers).
+  attributeHiddenBytes([...images, ...backgroundRecords], observations.length);
   const hiddenTotals = hiddenTotalsOf([...images, ...backgroundRecords], observations.length);
   const videoSources = await resolveVideoSources(ctx, input);
   const videos = videoRecordsOf(ctx.pageUrl, input, fullBytesOf(input), "scan", ctx.maxVideoWidths ?? SCAN_MAX_VIDEO_WIDTHS, videoSources);
@@ -3792,10 +4481,29 @@ export async function analysePage(
   const neverShown = new Set(
     [...images, ...backgroundRecords].flatMap((r) => (r.hidden !== undefined && r.hidden.shownIn.length === 0 ? [r.current.src] : [])).filter((src): src is string => src !== undefined && src !== ""),
   );
-  const resources = resourcesFound?.filter((finding) => finding.kind === "favicon" || !neverShown.has(finding.url));
+  const found = resourcesFound?.filter((finding) => finding.kind === "favicon" || !neverShown.has(finding.url));
+  // The loading findings (kind loading) of the page's own markup and observations. They are resource analysis, so
+  // --no-resources (no resource capture) gives none. A failed check gives none rather than failing the page.
+  let loadingFound: ResourceFinding[] = [];
+  if (observations.some((o) => o.resources !== undefined)) {
+    try {
+      loadingFound = withoutDoubleClaims(
+        loadingFindingsOf(
+          { pageUrl: ctx.pageUrl, images: [...images, ...backgroundRecords], videos, views: observations.map(loadingViewOf), replay: replayActive() },
+          ctx.deps.embedVendors,
+        ),
+        found ?? [],
+        neverShown,
+      );
+    } catch {
+      loadingFound = [];
+    }
+  }
+  const resources = found !== undefined || loadingFound.length > 0 ? sortFindings([...(found ?? []), ...loadingFound]) : undefined;
   return {
     ...base,
     nextjs: observations.some((o) => o.nextjs),
+    ...(indexed !== undefined ? { indexed } : {}),
     ...(videos.length > 0 ? { videos } : {}),
     ...(resources !== undefined ? { resources } : {}),
     perViewport,
@@ -3813,8 +4521,9 @@ export async function analysePage(
     notLoaded: images.filter((r) => r.lazy === true && !r.perViewport.some((p) => p.loaded)).length,
     ...(hiddenTotals !== undefined ? { hidden: hiddenTotals } : {}),
     ...(revealCappedOf(input) > 0 ? { revealCapped: revealCappedOf(input) } : {}),
-    ...(bgInstances.length > 0 ? { backgrounds: backgroundPage(bgInstances, observations.length, backgroundRecords) } : {}),
+    ...(bgInstances.length > 0 ? { backgrounds: backgroundPage(backgroundRecords, observations.length, layerCountOf(bgInstances)) } : {}),
     ...(ctx.harness === true ? { harness: true as const } : {}),
+    imageUrlSetHash: imageUrlSetHashOf(observations),
   };
 }
 
@@ -3833,11 +4542,11 @@ export interface ScanPlan {
 }
 
 /** The settings of a scan. An explicit flag always wins over the --survey preset, and --no-quality is the same as the preset's. */
-export function scanPlan(args: ScanArgs): ScanPlan {
+export function scanPlan(args: Partial<ScanArgs>): ScanPlan {
   const survey = args.survey === true;
   return {
     viewports: args.viewports ?? (survey ? [...SURVEY_VIEWPORTS] : undefined),
-    quality: args.quality && !survey,
+    quality: args.quality === true && !survey,
     pageConcurrency: args.pageConcurrency ?? (survey ? SURVEY_PAGE_CONCURRENCY : 1),
     idleTimeoutMs: args.idleTimeoutMs ?? (survey ? SURVEY_IDLE_TIMEOUT_MS : NETWORK_IDLE_TIMEOUT_MS),
     survey,
@@ -3851,16 +4560,32 @@ export function surveyLabelOf(results: PageResult[]): string | undefined {
 }
 
 export interface ScanOptions {
+  /**
+   * Record the dev-server index of each page (see diff/index-read.ts): the owner files, the chunk files and the body digests.
+   * Set by `imgtune index` and by a full check or audit with --index. A run that sets it reads more source maps (see sourceMapCap).
+   */
+  index?: boolean;
+  /** audit and check: the never-runs findings get their import file:line when the run has a project root (js/locate-imports.ts). */
+  locateImports?: boolean;
+  /** The route type of a page URL, for the JS and CSS "never runs" rule (every page of a route type). Undefined: groupRoutes over the run's URLs. */
+  routeTypeOf?: (url: string) => string;
   /** A browser the caller started and closes (several scans share it). Without it, the scan starts and closes its own. */
   browser?: Browser;
   outDir: string;
   cwd: string;
   /** --root, absolute: the folder source files are read from (default: see source-root.ts). */
   root?: string;
+  /**
+   * Absolute folder whose Next.js build (.next) names the modules of the chunks with no source map (see js/next-modules.ts). Set by
+   * `scan --root` and by `run` with --dev or --root. Independent of locateImports, which only sets the import locators.
+   */
+  nameModulesIn?: string;
   /** Viewports of this page loaded at once (default VIEWPORT_CONCURRENCY). Recheck lowers it when pages run together. */
   viewportConcurrency?: number;
   /** Read and write the result cache under the scan's folder (default true; --no-cache turns it off). */
   cache?: boolean;
+  /** The result cache's folder (default <cwd>/.imgtune/cache). `imgtune index` puts it under its index folder. */
+  cacheDir?: string;
   aggressive: boolean;
   quality: boolean;
   viewports: Viewport[];
@@ -3886,6 +4611,10 @@ export interface ScanOptions {
   maxVideoWidths?: number;
   /** The vector check's budget: the flat images traced per run (--svg-budget). Undefined: DEFAULT_SVG_BUDGET. */
   svgBudget?: number;
+  /** The opt-in checks (--checks, see checks.ts). Undefined or empty: none. */
+  checks?: ReadonlySet<OptInCheck>;
+  /** The embed loaders the embed check looks for (embeds.ts). Undefined: the known four. A test injects a loader served locally. */
+  embedVendors?: readonly EmbedVendor[];
   /** The resource analyzers' heavy work per run, in seconds (--resource-time). Undefined: 60 s (see resources/cache.ts). */
   resourceTime?: number;
   /** Reuse the complete pages already in outDir with the same options (--resume). */
@@ -3975,12 +4704,16 @@ async function scanPage(
     harness: boolean;
     /** Source maps read in this scan, shared by its pages (see MAX_MAPS_PER_SCAN). */
     sourceMaps: Map<string, Promise<SourceMapData | undefined>>;
+    /** The most maps this scan reads (see AnalysisContext.sourceMapCap). */
+    sourceMapCap: number;
+    /** Record the dev-server index of each page (see ScanOptions.index). */
+    indexOn: boolean;
     /** The browser's bytes of the flat images, for the vector check (see FlatBuffers). */
     flatBuffers: FlatBuffers;
     /** The run's stage (see stage.ts and runScan): the measured pages are written here before their analysis. */
     stage?: { dir: string; options: ScanRecordOptions };
     /** Capture the resources of each page and run the resource phase (see resources/). */
-    resources: boolean;
+    resources: ResourceCapture;
     storageState?: StorageState;
     thirdParty: ThirdPartyPolicy;
     qualityFor?: (inst: Instance) => boolean;
@@ -3997,6 +4730,10 @@ async function scanPage(
     log: (message: string) => void;
     /** The GPU scorer of this run, when --gpu was given and it started. */
     gpu?: GpuScorer;
+    /** Aborts the scan (the engine): checked between the steps and by the contexts it opened (see scan-scope.ts). */
+    signal?: AbortSignal;
+    /** Progress events (see ScanProgress). Undefined: none. */
+    progress?: (event: ScanProgress) => void;
   },
   pageUrl: string,
   robotsFor: (origin: string, allowPrivate: boolean) => Promise<string | undefined>,
@@ -4065,12 +4802,18 @@ async function scanPage(
   const groupOutcomes = await settleLimit(groups, run.viewportConcurrency, (group) => {
     count("page loads");
     count("viewport loads", group.length);
-    return observeLoads(browser, pageUrl, group, guard, run.loadCapMs, run.storageState, false, undefined, run.idleTimeoutMs, false, run.resources);
+    for (const viewport of group) run.progress?.({ step: "load", message: `${viewport.name}: load started`, url: pageUrl, viewport: viewport.name });
+    return observeLoads(browser, pageUrl, group, guard, run.loadCapMs, run.storageState, false, undefined, run.idleTimeoutMs, false, run.resources, run.indexOn);
   });
   const outcomes = run.viewports.map((viewport) => {
     const index = groups.findIndex((group) => group.includes(viewport));
     const groupOutcome = groupOutcomes[index];
     return groupOutcome.ok ? groupOutcome.value[groups[index].indexOf(viewport)] : groupOutcome;
+  });
+  outcomes.forEach((outcome, index) => {
+    const name = run.viewports[index].name;
+    const shown = outcome.ok ? `loaded, ${outcome.value.images?.length ?? 0} image element(s)` : "failed";
+    run.progress?.({ step: "load", message: `${name}: ${shown}`, url: pageUrl, viewport: name });
   });
   const observations: ViewportObservation[] = [];
   let finalUrl: string | undefined;
@@ -4136,15 +4879,81 @@ async function scanPage(
 async function resourcesOf(ctx: Omit<AnalysisContext, "store">, observations: ViewportObservation[]): Promise<ResourceFinding[] | undefined> {
   if (!observations.some((o) => o.resources !== undefined)) return undefined;
   try {
-    return await measure("resources", () =>
+    const found = await measure("resources", () =>
       analyzeResources(
-        observations.map((o) => ({ viewport: o.viewport, resources: o.resources, pageContext: o.pageContext })),
+        observations.map((o) => ({ viewport: o.viewport, resources: o.resources, pageContext: o.pageContext, loadedAt: o.loadedAt })),
         ctx.pageUrl,
-        { cache: ctx.deps.cache, fetcher: ctx.fetcher, allowPrivate: ctx.allowPrivate, thirdParty: ctx.thirdParty, run: ctx.deps.resourceRun },
+        { cache: ctx.deps.cache, fetcher: ctx.fetcher, allowPrivate: ctx.allowPrivate, thirdParty: ctx.thirdParty, run: ctx.deps.resourceRun, checks: ctx.deps.checks },
       ),
     );
+    await measure("js css input", () => jsInputOf(ctx, observations));
+    return found;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The dev-server index of a page (see diff/index-read.ts): the project files that render its elements (the owners of every
+ * view, merged so each is resolved once), the project files of its loaded chunks, and the body digests of its images and fonts.
+ * Never throws: a failed read gives an empty entry, with the sources flags false.
+ */
+async function indexedOf(ctx: AnalysisContext, observations: ViewportObservation[]): Promise<PageIndex> {
+  const loadMap = (chunk: string) => loadSourceMap(ctx, chunk);
+  const root = ctx.projectRoot ?? ctx.projectDir;
+  const owners = new Map<string, OwnerTrace>();
+  const files = new Set<string>();
+  const chunkUrls = new Set<string>();
+  const digests = new Set<string>();
+  for (const obs of observations) {
+    const index = obs.index;
+    if (index === undefined) continue;
+    for (const owner of index.read.owners) owners.set(JSON.stringify([owner.name ?? null, owner.source ?? null, owner.frames]), owner);
+    for (const file of index.read.files) files.add(file);
+    for (const chunk of index.read.chunks) chunkUrls.add(chunk);
+    for (const digest of index.digests) digests.add(digest);
+  }
+  try {
+    // Files are named from the app folder (projectDir, where the scan runs): the index writer joins the app folder's place in the repository.
+    const origin = new URL(ctx.pageUrl).origin;
+    const dir = ctx.projectDir;
+    // A module URL with no map is a project file only when it exists in the project folder (see moduleFileOf).
+    const exists = dir === undefined ? undefined : (rel: string) => existsSync(join(dir, rel));
+    const ownerFiles = await ownerFilesOf({ owners: [...owners.values()], files: [...files], chunks: [], elements: 0 }, loadMap, dir, origin, exists);
+    const chunks = await chunkFilesOf([...chunkUrls], loadMap, { origin, projectDir: dir, exists, dependencies: dir === undefined ? new Set() : await dependencyNamesOf(dir) });
+    return {
+      owners: ownerFiles,
+      chunks: chunks.files,
+      digests: [...digests],
+      sources: { owners: ownerFiles.length > 0, chunkMaps: chunks.mapped > 0 },
+    };
+  } catch {
+    return { owners: [], chunks: [], digests: [...digests], sources: { owners: false, chunkMaps: false } };
+  }
+}
+
+/**
+ * The page's JS and CSS input for the run-level pass (see js/page-input.ts): its coverage, transfer bytes, module attribution
+ * and minify verdicts, inside the --resource-time budget. Stored on the run's deps; never throws.
+ */
+async function jsInputOf(ctx: Omit<AnalysisContext, "store">, observations: ViewportObservation[]): Promise<void> {
+  const jsCss = ctx.deps.jsCss;
+  if (jsCss === undefined || !observations.some((o) => o.coverage !== undefined)) return;
+  try {
+    const input = await withResourceScope(
+      ctx.deps.cache,
+      () =>
+        pageJsCssInput(
+          ctx.pageUrl,
+          observations.map((o) => ({ coverage: o.coverage, resources: o.resources, markup: markupOf(o.pageContext), ...loadTimingOf(o.pageContext) })),
+          (chunk) => loadSourceMap(ctx, chunk),
+          (key, compute) => heavyValue(key, compute),
+        ),
+      ctx.deps.resourceRun,
+    );
+    if (input !== undefined) jsCss.set(ctx.pageUrl, input);
+  } catch {
+    // The page keeps its resource findings without the JS and CSS ones.
   }
 }
 
@@ -4163,6 +4972,8 @@ type PageRun = Parameters<typeof scanPage>[1];
 function analysisContextOf(run: PageRun, pageUrl: string): Omit<AnalysisContext, "store"> {
   return {
     pageUrl,
+    sourceMapCap: run.sourceMapCap,
+    indexOn: run.indexOn,
     maxVideoWidths: run.maxVideoWidths,
     fetcher: run.fetcher,
     allowPrivate: isLocalTarget(pageUrl),
@@ -4205,12 +5016,14 @@ interface StagedPage {
   images?: number;
 }
 
-interface StagedObservation extends Omit<ViewportObservation, "responses" | "media" | "resources"> {
+interface StagedObservation extends Omit<ViewportObservation, "responses" | "media" | "resources" | "coverage"> {
   responses: { url: string; record: Omit<ResponseRecord, "buffer">; blob?: string }[];
   /** The resource records without their bodies; a body is a blob (see stagedMeasure). */
   resources?: { record: Omit<ResourceRecord, "body">; blob?: string }[];
   /** The media responses by URL, as entries: a Map does not survive JSON. */
   media?: [string, MediaRecord][];
+  /** The coverage read's file texts as blobs (see putCoverage): its text is megabytes per page, never inline in the JSON. */
+  coverageBlobs?: StagedCoverage;
 }
 
 /**
@@ -4236,7 +5049,7 @@ function stagedMeasure(
       if (pending === undefined) return;
       const staged: StagedObservation[] = [];
       for (const obs of pending) {
-        const { responses, media, resources, ...rest } = obs;
+        const { responses, media, resources, coverage, ...rest } = obs;
         const records: StagedObservation["responses"] = [];
         for (const [url, record] of responses) {
           const { buffer, ...meta } = record;
@@ -4252,6 +5065,7 @@ function stagedMeasure(
           responses: records,
           ...(media !== undefined ? { media: [...media] } : {}),
           ...(resources !== undefined ? { resources: stagedResources } : {}),
+          ...(coverage !== undefined ? { coverageBlobs: await putCoverage(stage.dir, coverage) } : {}),
         });
       }
       const state: StagedPage = { version: 1, url: pageUrl, options: stage.options, described, observations: staged };
@@ -4278,7 +5092,7 @@ async function unstagedObservations(stageDir: string, file: string): Promise<Vie
   if (state === undefined) throw new Error(`staged page is missing or unreadable: ${safeText(file)}`);
   const observations: ViewportObservation[] = [];
   for (const staged of state.observations) {
-    const { responses: records, media, resources, ...rest } = staged;
+    const { responses: records, media, resources, coverageBlobs, ...rest } = staged;
     const responses = new Map<string, ResponseRecord>();
     for (const { url, record, blob } of records) {
       responses.set(url, blob === undefined ? { ...record } : { ...record, buffer: await getBlob(stageDir, blob) });
@@ -4292,6 +5106,7 @@ async function unstagedObservations(stageDir: string, file: string): Promise<Vie
       responses,
       ...(media !== undefined ? { media: new Map(media) } : {}),
       ...(resources !== undefined ? { resources: resourceRecords } : {}),
+      ...(coverageBlobs !== undefined ? { coverage: await getCoverage(stageDir, coverageBlobs) } : {}),
     });
   }
   return observations;
@@ -4307,7 +5122,11 @@ async function resumeStaged(run: PageRun, url: string): Promise<{ page: Measured
   const state = await readStagedJson<StagedPage>(join(stage.dir, pageFileName(new URL(url))));
   if (state === undefined || state.url !== url || state.images === undefined || !sameRecordOptions(state.options, stage.options)) return undefined;
   for (const obs of state.observations) {
-    const blobs = [...obs.responses, ...(obs.resources ?? [])].map((entry) => entry.blob);
+    const blobs = [
+      ...[...obs.responses, ...(obs.resources ?? [])].map((entry) => entry.blob),
+      ...(obs.coverageBlobs?.js ?? []),
+      ...(obs.coverageBlobs?.css ?? []),
+    ];
     for (const blob of blobs) {
       if (blob === undefined) continue;
       if (!(await stat(join(stage.dir, "blobs", blob)).then(() => true, () => false))) return undefined;
@@ -4318,89 +5137,187 @@ async function resumeStaged(run: PageRun, url: string): Promise<{ page: Measured
 
 const isMeasured = (outcome: PageResult | MeasuredPage): outcome is MeasuredPage => "analyse" in outcome;
 
-/** The run's shared state: the browser's fetcher, the scorer, the robots cache and the options each page reads. */
+/** A progress event of a scan. `load` is per viewport; `images` and `score` are per page; `log` carries a run message. */
+export interface ScanProgress {
+  step: "load" | "images" | "score" | "log" | "done";
+  message: string;
+  /** The share done, 0 to 100, when the step counts its work. */
+  pct?: number;
+  url?: string;
+  viewport?: string;
+}
+
+/**
+ * The options of one scan with no file writes: what scanOnce and the engine share. `projectDir` is the folder source
+ * files are read from (undefined: none is read, so every image stays unread). `resultCache` is the scan's cache (undefined:
+ * none). `userAgent` is probed per scan when undefined. `progress` gets the events of ScanProgress.
+ */
+export type CoreScanOptions = Omit<ScanOptions, "outDir" | "cwd" | "cache" | "resume" | "maxPages" | "maxImages" | "report" | "expectImages"> & {
+  projectDir?: string;
+  resultCache?: ResultCache;
+  userAgent?: string;
+  progress?: (event: ScanProgress) => void;
+};
+
+type RobotsFor = (origin: string, allowPrivate: boolean) => Promise<string | undefined>;
+
+/**
+ * The state of one scan, built per call: the fetcher, the scorer, the flat-image buffers, the source maps, the robots
+ * cache and the options each page reads. Nothing here is shared with another scan; the browser is the caller's.
+ */
+export function runStateOf(opts: CoreScanOptions, userAgent: string, gpu: GpuScorer | undefined): { run: PageRun; robotsFor: RobotsFor } {
+  const resolver = opts.resolver ?? systemResolver;
+  const liveFetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
+  // Under replay every body (a srcset candidate, a media file, a vector input) comes from the recorded HARs, never the network.
+  const recorded = recordedBodies();
+  const fetcher = recorded !== undefined ? replayFetcher(recorded, liveFetcher) : liveFetcher;
+  const deps: QualityDeps = {
+    score: makeScorer("ssimulacra2", { projectDir: opts.projectDir, gpu }),
+    cache: opts.resultCache,
+    resourceRun: newResourceRun((opts.resourceTime ?? DEFAULT_RESOURCE_TIME_S) * 1000),
+    jsCss: new Map(),
+    checks: opts.checks,
+    embedVendors: opts.embedVendors,
+    scorerId: gpu !== undefined ? `gpu:${gpu.deviceName}` : "cpu",
+    cpuScored: gpu !== undefined ? () => gpu.cpuScores : undefined,
+  };
+  const run: PageRun = {
+    viewports: opts.viewports,
+    aggressive: opts.aggressive,
+    quality: opts.quality,
+    fetcher,
+    deps,
+    loadCapMs: opts.loadCapMs ?? LOAD_EVENT_CAP_MS,
+    resolver,
+    connectAddress: opts.connectAddress,
+    ignoreRobots: opts.ignoreRobots === true,
+    harness: opts.harness === true,
+    sourceMaps: new Map(),
+    sourceMapCap: opts.index === true ? INDEX_MAPS_PER_SCAN : MAX_MAPS_PER_SCAN,
+    indexOn: opts.index === true,
+    // The browser's own bytes of the flat images the vector check may trace (see FlatBuffers); none without the check.
+    flatBuffers: new FlatBuffers(opts.quality && opts.survey !== true && opts.checks?.has("vector") === true ? (opts.svgBudget ?? DEFAULT_SVG_BUDGET) : 0),
+    storageState: opts.storageState,
+    thirdParty: opts.thirdParty ?? DEFAULT_THIRD_PARTY,
+    qualityFor: opts.qualityFor,
+    maxVideoWidths: opts.maxVideoWidths,
+    projectDir: opts.projectDir,
+    projectRoot: opts.root,
+    viewportConcurrency: opts.viewportConcurrency ?? VIEWPORT_CONCURRENCY,
+    idleTimeoutMs: opts.idleTimeoutMs ?? NETWORK_IDLE_TIMEOUT_MS,
+    sharedLoads: opts.sharedLoads === true,
+    // The analyzers of the run's checks: a check that is off keeps no body for its files (see capture.ts).
+    resources: opts.resources !== false ? analyzersFor(opts.checks) : (false as const),
+    estimates: opts.survey !== true,
+    log: opts.log,
+    gpu,
+    signal: opts.signal,
+    progress: opts.progress,
+  };
+  const robotsCache = new Map<string, Promise<string | undefined>>();
+  const robotsFor: RobotsFor = (origin, allowPrivate) => {
+    let pending = robotsCache.get(origin);
+    if (!pending) {
+      pending = fetcher
+        .get(`${origin}/robots.txt`, { maxBytes: MAX_ROBOTS_BYTES, allowPrivate })
+        .then((body) => body?.toString("utf8"));
+      robotsCache.set(origin, pending);
+    }
+    return pending;
+  };
+  return { run, robotsFor };
+}
+
+/** The AbortError a cancelled scan rejects with. Callers test the name. */
+export function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new DOMException("The scan was aborted.", "AbortError");
+}
+
+/** The viewports named (the CLI's --viewports names), in the default order; undefined means all of them. Throws on an unknown name. */
+export function viewportsOf(names: readonly string[] | undefined): Viewport[] {
+  if (names === undefined) return DEFAULT_VIEWPORTS.map((v) => ({ ...v }));
+  const unknown = names.filter((name) => !DEFAULT_VIEWPORTS.some((v) => v.name === name));
+  if (unknown.length > 0) throw new Error(`unknown viewport: ${unknown.map((name) => safeText(name)).join(", ")}`);
+  if (names.length === 0) throw new Error("no viewport given");
+  return DEFAULT_VIEWPORTS.filter((v) => names.includes(v.name)).map((v) => ({ ...v }));
+}
+
+/** The user agent of a browser's fresh context: the one the fetches send (see runStateOf). */
+export async function probeUserAgent(browser: Browser): Promise<string> {
+  const probe = await browser.newContext();
+  try {
+    return await (await probe.newPage()).evaluate(() => navigator.userAgent);
+  } finally {
+    await probe.close();
+  }
+}
+
+/** The core options of a CLI-style run: the options as given, the project folder, and the cache under the scan's folder. */
+async function coreOf(opts: ScanOptions): Promise<CoreScanOptions> {
+  let resultCache: ResultCache | undefined;
+  if (opts.cache !== false) {
+    resultCache = new ResultCache(opts.cacheDir ?? join(opts.cwd, CACHE_DIR));
+    await resultCache.trim();
+  }
+  return { ...opts, projectDir: opts.cwd, resultCache };
+}
+
+/**
+ * One page measured and analysed in memory on `browser`, with the run's estimates: the core that scanOnce and the engine
+ * share. Writes nothing. Throws an AbortError when the run's signal is aborted (checked between the steps).
+ */
+export async function measureInMemory(browser: Browser, run: PageRun, robotsFor: RobotsFor, pageUrl: string): Promise<PageResult> {
+  throwIfAborted(run.signal);
+  const outcome = await scanPage(browser, run, pageUrl, robotsFor);
+  throwIfAborted(run.signal);
+  if (!isMeasured(outcome)) return { ...outcome, scorer: scorerOf(run.gpu) };
+  const { value, fallbacks } = await withEstimates((store) => outcome.analyse(store), QUALITY_PARALLEL, {
+    collected: (provisional) => run.progress?.({ step: "images", url: pageUrl, message: `${provisional.counts?.images ?? 0} images found` }),
+    job: (done, total) =>
+      run.progress?.({ step: "score", url: pageUrl, message: `estimate ${done} of ${total}`, pct: Math.round((done / total) * 100) }),
+    stop: () => run.signal?.aborted === true,
+  });
+  throwIfAborted(run.signal);
+  return { ...value, scorer: scorerOf(run.gpu, fallbacks) };
+}
+
+/**
+ * The run's shared state of a CLI-style run: the GPU scorer (started once and closed however the run ends), the browser
+ * (launched and closed here unless the caller gave one), and the result cache. The CLI's timing report prints here.
+ */
 async function withScanRun<T>(
   opts: ScanOptions,
-  body: (browser: Browser, run: Parameters<typeof scanPage>[1], robotsFor: (origin: string, allowPrivate: boolean) => Promise<string | undefined>) => Promise<T>,
+  body: (browser: Browser, run: PageRun, robotsFor: RobotsFor) => Promise<T>,
 ): Promise<T> {
   resetTiming();
-  // The GPU program is started once per run and closed however the run ends: a left-open child keeps the CLI alive.
-  const gpu = opts.gpu !== undefined ? await startGpuScorer(opts.gpu.device, opts.log) : undefined;
   try {
-    return await withBrowser(opts, gpu, body);
+    const core = await coreOf(opts);
+    // The GPU program is started once per run and closed however the run ends: a left-open child keeps the CLI alive.
+    const gpu = opts.gpu !== undefined ? await startGpuScorer(opts.gpu.device, opts.log) : undefined;
+    try {
+      return await withBrowser(core, gpu, body);
+    } finally {
+      gpu?.close();
+    }
   } finally {
-    gpu?.close();
+    for (const line of renderTiming()) process.stderr.write(`${line}\n`);
   }
 }
 
 async function withBrowser<T>(
-  opts: ScanOptions,
+  opts: CoreScanOptions,
   gpu: GpuScorer | undefined,
-  body: (browser: Browser, run: Parameters<typeof scanPage>[1], robotsFor: (origin: string, allowPrivate: boolean) => Promise<string | undefined>) => Promise<T>,
+  body: (browser: Browser, run: PageRun, robotsFor: RobotsFor) => Promise<T>,
 ): Promise<T> {
   const shared = opts.browser;
   const browser = shared ?? (await measure("browser launch", () => launchChromium()));
   try {
     // The fetches send the desktop viewport's user agent: the default one of a fresh context.
-    const probe = await browser.newContext();
-    const userAgent = await (await probe.newPage()).evaluate(() => navigator.userAgent);
-    await probe.close();
-    const resolver = opts.resolver ?? systemResolver;
-    const fetcher = makeFetcher({ userAgent, resolver, connectAddress: opts.connectAddress });
-    // The result cache (see result-cache.ts): under the scan's folder, bounded, and off with --no-cache.
-    const cache = opts.cache === false ? undefined : new ResultCache(join(opts.cwd, CACHE_DIR));
-    await cache?.trim();
-    const deps: QualityDeps = {
-      score: makeScorer("ssimulacra2", { projectDir: opts.cwd, gpu }),
-      cache,
-      resourceRun: newResourceRun((opts.resourceTime ?? DEFAULT_RESOURCE_TIME_S) * 1000),
-      scorerId: gpu !== undefined ? `gpu:${gpu.deviceName}` : "cpu",
-      cpuScored: gpu !== undefined ? () => gpu.cpuScores : undefined,
-    };
-    const run = {
-      viewports: opts.viewports,
-      aggressive: opts.aggressive,
-      quality: opts.quality,
-      fetcher,
-      deps,
-      loadCapMs: opts.loadCapMs ?? LOAD_EVENT_CAP_MS,
-      resolver,
-      connectAddress: opts.connectAddress,
-      ignoreRobots: opts.ignoreRobots === true,
-      harness: opts.harness === true,
-      sourceMaps: new Map(),
-      // The browser's own bytes of the flat images the vector check may trace (see FlatBuffers); none without the check.
-      flatBuffers: new FlatBuffers(opts.quality && opts.survey !== true ? (opts.svgBudget ?? DEFAULT_SVG_BUDGET) : 0),
-      storageState: opts.storageState,
-      thirdParty: opts.thirdParty ?? DEFAULT_THIRD_PARTY,
-      qualityFor: opts.qualityFor,
-      maxVideoWidths: opts.maxVideoWidths,
-      projectDir: opts.cwd,
-      projectRoot: opts.root,
-      viewportConcurrency: opts.viewportConcurrency ?? VIEWPORT_CONCURRENCY,
-      idleTimeoutMs: opts.idleTimeoutMs ?? NETWORK_IDLE_TIMEOUT_MS,
-      sharedLoads: opts.sharedLoads === true,
-      resources: opts.resources !== false,
-      estimates: opts.survey !== true,
-      log: opts.log,
-      gpu,
-    };
-
-    const robotsCache = new Map<string, Promise<string | undefined>>();
-    const robotsFor = (origin: string, allowPrivate: boolean) => {
-      let pending = robotsCache.get(origin);
-      if (!pending) {
-        pending = fetcher
-          .get(`${origin}/robots.txt`, { maxBytes: MAX_ROBOTS_BYTES, allowPrivate })
-          .then((body) => body?.toString("utf8"));
-        robotsCache.set(origin, pending);
-      }
-      return pending;
-    };
+    const userAgent = opts.userAgent ?? (await probeUserAgent(browser));
+    const { run, robotsFor } = runStateOf(opts, userAgent, gpu);
     return await body(browser, run, robotsFor);
   } finally {
     if (shared === undefined) await browser.close();
-    for (const line of renderTiming()) process.stderr.write(`${line}\n`);
   }
 }
 
@@ -4455,15 +5372,35 @@ async function runMediaFor(assets: MediaAsset[], run: PageRun, opts: ScanOptions
  * whatever the settings (a click-to-play video's per-play bytes need it, and no ffmpeg); the budget ranks the videos by
  * that length. A survey or a scan with quality off encodes nothing, and each asset says so. Never throws.
  */
+let recordedCache: { dir: string; bodies: Map<string, RecordedBody> } | undefined;
+/** The recorded bodies of the replay folder (IMGTUNE_REPLAY_HAR), read once per folder; undefined when replay is off. */
+function recordedBodies(): Map<string, RecordedBody> | undefined {
+  const dir = process.env.IMGTUNE_REPLAY_HAR;
+  if (dir === undefined || dir === "") return undefined;
+  if (recordedCache?.dir !== dir) recordedCache = { dir, bodies: recordedBodiesOf(dir) };
+  return recordedCache.bodies;
+}
+
 async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptions, urls: string[]): Promise<MediaResults> {
   if (assets.length === 0) return { byKey: new Map() };
   const allowPrivate = urls.length > 0 && urls.every((url) => isLocalTarget(url));
   let proxy: EgressProxy | undefined;
   // Declared outside the try: a media error after the probe keeps the lengths, so a click-to-play video's per-play bytes stay.
   let lengths = new Map<string, number>();
+  // Under replay the length of a video is its recorded one, and no request goes out (no egress proxy, no Range probe).
+  const recorded = recordedBodies();
+  const replayRange = recorded === undefined ? undefined : async (url: string): Promise<RangeInfo> => {
+    const length = recorded.get(url)?.length;
+    return length !== undefined ? { range: false, length } : { range: false };
+  };
   try {
     const videoUrls = assets.filter((asset) => asset.kind === "video").map((asset) => asset.url);
-    if (videoUrls.length > 0) {
+    if (recorded !== undefined) {
+      for (const url of videoUrls) {
+        const length = recorded.get(url)?.length;
+        if (length !== undefined) lengths.set(url, length);
+      }
+    } else if (videoUrls.length > 0) {
       proxy = await startEgressProxy({ resolver: run.resolver, allowPrivate, connectAddress: run.connectAddress });
       lengths = await probeLengths(
         assets.filter((asset) => asset.kind === "video").map((asset) => ({ url: asset.url, page: asset.page })),
@@ -4499,6 +5436,7 @@ async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptio
       {
         fetch: (url, maxBytes, hop) =>
           run.fetcher.get(url, { maxBytes: maxBytes ?? MAX_IMAGE_BYTES, allowPrivate, allowHop: hop?.allowHop, allowHopKey: hop?.page }),
+        ...(replayRange !== undefined ? { hasRange: replayRange } : {}),
       },
     );
     return { ...encoded, byKey: new Map([...encoded.byKey, ...skippedMedia(neverShown, NEVER_SHOWN).byKey]), lengths };
@@ -4523,10 +5461,13 @@ async function mediaPhaseFor(assets: MediaAsset[], run: PageRun, opts: ScanOptio
  * starts, but the pages already in flight finish and are kept.
  */
 export async function runScan(urls: string[], opts: ScanOptions): Promise<PageResult[]> {
+  // A navigation Chromium aborts must not end the run (see unhandled.ts).
+  installRejectionPolicy();
   return withScanRun(opts, async (browser, run, robotsFor) => {
     await mkdir(opts.outDir, { recursive: true });
     // Whether ffmpeg is installed decides whether the media encodes run, so it is part of the record (see recordOptionsOf).
-    const vectorizer = (await loadVectorizer()) !== undefined;
+    // The vectorizer is loaded only for the vector check (--checks vector): its install state is part of the record then.
+    const vectorizer = opts.checks?.has("vector") === true && (await loadVectorizer()) !== undefined;
     const options = recordOptionsOf(opts, (await probeFfmpeg()).ffmpeg, vectorizer);
     run.stage = { dir: stageDirOf(opts.outDir), options };
     const results = new Array<PageResult | undefined>(urls.length);
@@ -4620,6 +5561,7 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
         analysedPages.map((p) => p.analysed),
         {
           budget: opts.svgBudget ?? DEFAULT_SVG_BUDGET,
+          enabled: opts.checks?.has("vector") === true,
           survey: opts.survey === true,
           quality: opts.quality,
           outDir: resolve(opts.outDir),
@@ -4633,6 +5575,33 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
         },
       );
       for (const entry of analysedPages) entry.analysed = applyVector(entry.analysed, vector);
+      // The JavaScript and CSS weight, once over every page (never runs and unused-everywhere compare pages); the findings join
+      // each page's resources, before the page is written again.
+      const routeTypeOf = opts.routeTypeOf ?? groupRoutes(urls).typeOf;
+      const jsInputs = [...(run.deps.jsCss?.values() ?? [])].filter((input) => analysedPages.some((p) => p.url === input.pageUrl));
+      if (jsInputs.length > 0) {
+        // The import locators: audit and check with a project root (see projectRootFor). The modules of chunks with no source map are
+        // named from the project's build (.next, read once per run) in those runs too, and in scan --root and run --dev or --root.
+        const projectRoot = opts.locateImports === true ? await projectRootFor(opts.cwd, opts.root) : undefined;
+        const locate = projectRoot !== undefined
+          ? async (findings: ResourceFinding[]): Promise<void> => {
+              await locateImports(findings, projectRoot);
+            }
+          : undefined;
+        const nameRoot = opts.nameModulesIn ?? projectRoot;
+        const build = nameRoot !== undefined ? await readNextBuild(nameRoot) : undefined;
+        const jsFindings = await withResourceScope(run.deps.cache, () => runJsCssFindings(jsInputs, routeTypeOf, locate, build), run.deps.resourceRun);
+        for (const entry of analysedPages) {
+          const added = jsFindings.get(entry.url);
+          if (added === undefined) continue;
+          if (added.findings.length > 0) {
+            // The page's own dev-server flag (see PageJsCss.devServer): a dev page keeps no build-only minify or compression saving.
+            const devServer = jsInputs.find((input) => input.pageUrl === entry.url)?.devServer === true;
+            entry.analysed = { ...entry.analysed, resources: mergeResources(entry.analysed.resources ?? [], added.findings, devServer) };
+          }
+          if (added.notes.length > 0) entry.analysed = { ...entry.analysed, jsNotes: added.notes };
+        }
+      }
       // The media phase runs once for every page's assets (see runMediaFor); each page is then written again, complete.
       const media = await runMediaFor(mediaAssets, run, opts, urls);
       for (const { index, url, page, analysed, fallbacks } of analysedPages) {
@@ -4663,12 +5632,7 @@ export async function runScan(urls: string[], opts: ScanOptions): Promise<PageRe
  * One page scanned in memory, with nothing written: the run recheck uses. Its images are the page's own records.
  */
 export async function scanOnce(pageUrl: string, opts: ScanOptions): Promise<PageResult> {
-  return withScanRun(opts, async (browser, run, robotsFor) => {
-    const outcome = await scanPage(browser, run, pageUrl, robotsFor);
-    if (!isMeasured(outcome)) return { ...outcome, scorer: scorerOf(run.gpu) };
-    const { value, fallbacks } = await withEstimates((store) => outcome.analyse(store), QUALITY_PARALLEL);
-    return { ...value, scorer: scorerOf(run.gpu, fallbacks) };
-  });
+  return withScanRun(opts, (browser, run, robotsFor) => measureInMemory(browser, run, robotsFor, pageUrl));
 }
 
 /** Options of a light observation (see observeLight). */
@@ -4796,19 +5760,20 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
     `  saving exact           ${pct(n.exactPct)}`,
     `  saving exact + est.    ${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`,
     `  of fixable images      ${pct(n.fixablePct)}`,
-    `  sharpness (separate)   +${n.sharpnessKB.toFixed(1)} KB`,
+    `  sharpness (separate)   +${n.sharpnessKB.toFixed(1)} KB${n.sharpnessApprox === true ? " est." : ""}`,
   ];
   if (aggressive) lines.push(`  exact + est. at delta ${SCAN_AGGRESSIVE_DELTA}  ${pct(n.aggressiveExactEstPct ?? 0)}`);
   const bg = result.backgrounds;
   if (bg) {
     lines.push(
-      `  CSS backgrounds (not in the lines above): ${bg.layers} layer(s), ${kb(bg.servedBytes)}/view served, ${kb(bg.estSaved)}/view est. saving, ${bg.undersized} undersized`,
+      `  CSS backgrounds (not in the lines above): ${bg.files} file(s) from ${bg.layers} layer(s), ${kb(bg.servedBytes)}/view served, ${kb(bg.estSaved)}/view est. saving, ${bg.undersized} undersized`,
     );
   }
   // The Loaded but not shown group: the images the browser downloaded that no viewport shows in full, by bytes per view.
   if (result.hidden !== undefined) {
     lines.push(`  ${hiddenSummaryLine(result.hidden) ?? ""}`);
-    const hiddenRecords = (result.images ?? []).filter((r) => r.hidden !== undefined);
+    // A class copy is informational: its row is left out, as it is out of the header total (hiddenTotalsOf).
+    const hiddenRecords = (result.images ?? []).filter((r) => r.hidden !== undefined && r.hidden.themeCopy !== "class");
     const rows = hiddenRecords.sort((a, b) => (b.hidden?.perViewBytes ?? 0) - (a.hidden?.perViewBytes ?? 0)).slice(0, HIDDEN_ROWS);
     for (const record of rows) {
       const hidden = record.hidden as NonNullable<ImageRecord["hidden"]>;
@@ -4838,8 +5803,12 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
     lines.push(`  ${totals}`);
     for (const video of videos) lines.push(`    ${videoRowOf(video, (text) => JSON.stringify(safeText(text)))}`);
   }
-  // The Resources section: the page's non-image findings, ranked by saving (see resources/).
-  lines.push(...resourceLinesOf(result.resources ?? [], (text) => safeText(text)));
+  // The Resources section: the page's non-image findings, ranked by saving (see resources/); the JavaScript and CSS ones follow in their own section.
+  // The Loading group links the no-srcset hints (plain images with variant widths) with one line.
+  const srcsetHints = (result.images ?? []).some((r) => r.fix.srcset !== undefined);
+  lines.push(...resourceLinesOf((result.resources ?? []).filter((finding) => !isJsCss(finding)), (text) => safeText(text), { srcsetHints }));
+  lines.push(...jsCssLinesOf(result.resources ?? [], (text) => safeText(text)));
+  for (const note of result.jsNotes ?? []) lines.push(`  JavaScript: ${safeText(note)}`);
   return lines;
 }
 
@@ -4863,6 +5832,9 @@ export function renderScan(results: PageResult[], aggressive: boolean, hintsFile
   if (media !== undefined) lines.push(safeText(media), "");
   const vectorNote = results.find((r) => r.vectorNote !== undefined)?.vectorNote;
   if (vectorNote !== undefined) lines.push(safeText(vectorNote), "");
+  // The vector-art count (the same line as the summary's), so the lead is in the scan text and not only in the hints.
+  const vector = vectorLine(results);
+  if (vector !== undefined) lines.push(vector, "");
   for (const result of results) lines.push(...renderPage(result, aggressive, hintsFile?.(result)), "");
   const byHost = new Map<string, PageNumbers[]>();
   for (const result of results) {
@@ -4955,7 +5927,7 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
       continue;
     }
     const n = result.page;
-    const cells = [label, "ok", kbNumber(n.meanImageBytes), pct(n.exactPct), `${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`, `+${n.sharpnessKB.toFixed(1)} KB`];
+    const cells = [label, "ok", kbNumber(n.meanImageBytes), pct(n.exactPct), `${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`, `+${n.sharpnessKB.toFixed(1)} KB${n.sharpnessApprox === true ? APPROX_MARK : ""}`];
     if (aggressive) cells.push(pct(n.aggressiveExactEstPct ?? 0));
     lines.push(mdRow(cells, width));
   }
@@ -4985,15 +5957,24 @@ function markdownBody(results: PageResult[], aggressive: boolean, withHints: boo
     }
   }
   // Resources (see resources/): the totals, then the largest findings. They are not in the image totals above.
-  const resourceRows = results.filter((r) => r.status === "ok").flatMap((r) => r.resources ?? []);
-  const resourceTotals = resourceTotalsLine(resourceRows);
+  // The totals are the mean over the ok pages, on the image totals' basis (siteResourceTotalsLine): a file several pages share
+  // is counted once per view. A favicon is one finding per site, and each finding is listed once.
+  const okResources = results.filter((r) => r.status === "ok").map((r) => r.resources ?? []);
+  const resourceRows = distinctById(dedupeOncePerSite(okResources.flat()));
+  const resourceTotals = siteResourceTotalsLine(okResources);
   if (resourceTotals !== undefined) {
-    lines.push("", mdText(resourceTotals));
-    const largest = [...resourceRows].sort((a, b) => b.savedBytes - a.savedBytes).slice(0, RESOURCE_MARKDOWN_ROWS);
+    // Written by imgtune (no page text in it): not escaped, or the colon and tilde show as entities.
+    lines.push("", resourceTotals);
+    // A prefetched file is no saving: it is listed in its own line below, not among the ranked rows.
+    const largest = resourceRows.filter((finding) => !isPrefetchFinding(finding)).sort(compareByRank).slice(0, RESOURCE_MARKDOWN_ROWS);
     for (const finding of largest) {
-      const saved = finding.savedBytes > 0 ? ` saves ${kbNumber(finding.savedBytes)} KB${finding.estimate ? APPROX_MARK : ""}` : "";
+      // The same saving text as the hints and the text report: "saves 3 KB/view" (a favicon's is per first visit, see resources/report.ts),
+      // with the estimate labelled. The line used to stop at "saves 3 KB" and a bare mark (react-router-rc8 1).
+      const saved = finding.savedBytes > 0 ? ` ${savingOf(finding)}${finding.estimate ? " (est.)" : ""}` : "";
       lines.push(`- ${mdCode(`${finding.kind}: ${safeText(finding.title)}`)}${saved}`);
     }
+    const prefetched = resourceRows.filter(isPrefetchFinding);
+    if (prefetched.length > 0) lines.push(mdCode(prefetchSummaryOf(prefetched)));
   }
   const plan = planQualityCap(results, maxQualities);
   if (plan !== undefined) lines.push("", mdCode(qualitiesLine(plan)));
@@ -5156,6 +6137,8 @@ export async function scanCommand(
     outDir: resolve(cwd, args.out),
     cwd,
     root,
+    // scan --root names the JS modules of chunks with no source map from the folder's .next build (see js/next-modules.ts).
+    nameModulesIn: moduleRootOf({ root: args.root }, cwd),
     signal,
     aggressive: args.aggressive,
     quality: plan.quality,
@@ -5177,6 +6160,7 @@ export async function scanCommand(
     pageConcurrency: plan.pageConcurrency,
     idleTimeoutMs: plan.idleTimeoutMs,
     sharedLoads: args.sharedLoads === true,
+    checks: args.checks,
     storageState,
     gpu: args.gpu,
     gpuEncode: args.gpuEncode,

@@ -104,6 +104,7 @@ describe("scan of CSS background images", () => {
     const small = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#a74" } }).png().toBuffer();
     const set1x = await sharp({ create: { width: 300, height: 150, channels: 3, background: "#47a" } }).png().toBuffer();
     const set2x = await sharp({ create: { width: 600, height: 300, channels: 3, background: "#47b" } }).png().toBuffer();
+    const sprite = await sharp({ create: { width: 1600, height: 800, channels: 3, background: "#884" } }).png().toBuffer();
     const page = `<!doctype html><html><head><meta charset="utf-8"><title>bg</title><style>
       #hero { width: 400px; height: 200px; background: url(/big.png) center / cover; }
       #small { width: 300px; height: 300px; background: url(/small.png) center / contain; }
@@ -112,14 +113,22 @@ describe("scan of CSS background images", () => {
       #grad { width: 300px; height: 100px; background: linear-gradient(red, blue); }
       #hidden { display: none; width: 300px; height: 100px; background: url(/big.png); }
       #data { width: 300px; height: 100px; background: url("data:image/png;base64,iVBORw0KGgo="); }
+      #badge { width: 120px; height: 40px; background: url(/badge.svg) center / contain no-repeat; }
+      #sp1 { width: 200px; height: 100px; background: url(/sprite.png) 0 0 / 100% auto no-repeat; }
+      #sp2 { width: 500px; height: 100px; background: url(/sprite.png) 0 -50px / 100% auto no-repeat; }
     </style></head><body>
       <div id="hero"></div><div id="small"></div><div id="tiny"></div><div id="set"></div>
-      <div id="grad"></div><div id="hidden"></div><div id="data"></div>
+      <div id="grad"></div><div id="hidden"></div><div id="data"></div><div id="badge"></div>
+      <div id="sp1"></div><div id="sp2"></div>
     </body></html>`;
     const started = await new Promise<{ base: string; server: Server }>((resolve) => {
       const s = createServer((req: IncomingMessage, res: ServerResponse) => {
         const url = req.url ?? "";
-        const png = { "/big.png": big, "/small.png": small, "/set1x.png": set1x, "/set2x.png": set2x }[url];
+        const png = { "/big.png": big, "/small.png": small, "/set1x.png": set1x, "/set2x.png": set2x, "/sprite.png": sprite }[url];
+        if (url === "/badge.svg") {
+          res.writeHead(200, { "content-type": "image/svg+xml" });
+          return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><rect width="120" height="40" fill="#333"/></svg>');
+        }
         if (png) {
           res.writeHead(200, { "content-type": "image/png" });
           return res.end(png);
@@ -184,13 +193,42 @@ describe("scan of CSS background images", () => {
     expect(p.undersized).toBe(false);
   }, 120_000);
 
-  it("skips tiny, hidden and inline data: backgrounds with the reason, and lists no gradient", async () => {
+  it("leaves out a layer with no file and no saving (tiny, hidden, data: or an SVG), and lists no gradient", async () => {
     const result = await scanBg([desktop]);
-    expect(named(result.images, "tiny")?.perViewport[0].skipped).toBe("under 16 px");
-    // Its file is also loaded by the hero, so it is skipped as shared, not measured as a hidden copy.
-    expect(named(result.images, "hidden")?.perViewport[0].skipped).toMatch(/^hidden/);
-    expect(named(result.images, "data")?.perViewport[0].skipped).toBe("data URI");
+    // Each of these is skipped at the viewport with no file of its own loaded (no URL, no saving): none is an image finding.
+    expect(named(result.images, "tiny")).toBeUndefined();
+    expect(named(result.images, "data")).toBeUndefined();
+    // An SVG layer keeps its file: recorded with its bytes and skipped as a vector (SVG background layer), not left out.
+    const badge = named(result.images, "badge");
+    expect(badge?.current.src).toMatch(/badge\.svg$/);
+    expect(badge?.perViewport[0]?.servedBytes ?? 0).toBeGreaterThan(0);
+    expect(badge?.perViewport[0]?.skipped).toBe("vector");
     expect(named(result.images, "grad")).toBeUndefined();
+    // A layer with a file stays, shown or not: the hero, and the hidden copy that shares the hero's file (its URL is loaded).
+    expect(named(result.images, "hero")).toBeDefined();
+    expect(named(result.images, "hidden")?.perViewport[0].skipped).toMatch(/^hidden/);
+  }, 120_000);
+
+  it("one finding per served file: two layers that draw one sprite share a record, the saving once, the widest need for the width", async () => {
+    const result = await scanBg([desktop, retina]);
+    const sprites = (result.images ?? []).filter((r) => r.current.src?.endsWith("/sprite.png"));
+    expect(sprites).toHaveLength(1);
+    const [sprite] = sprites;
+    // The widest layer is #sp2: 500 CSS px at the desktop viewport, 1000 device px at the retina one.
+    expect(sprite.fix.width).toBe(1000);
+    expect(sprite.locator.selector).toMatch(/#sp2/);
+    expect(sprite.perViewport.map((p) => p.neededPx)).toEqual([500, 1000]);
+    // Resized once to 1000 px: the saving is one file's, below the served bytes and not summed over the layers.
+    const served = sprite.perViewport[0].servedBytes;
+    expect(sprite.fix.bytes.saved).toBeGreaterThan(0);
+    expect(sprite.fix.bytes.saved).toBeLessThan(served);
+    expect(sprite.evidence.notes.join("\n")).toMatch(/one file for 2 layers: width 1000 device px/);
+    const totals = result.perViewport.retina.backgrounds;
+    // Four files are shown at retina (hero, set, small, sprite): the sprite is one of them.
+    expect(totals?.measured).toBe(4);
+    expect(result.backgrounds?.files).toBeGreaterThan(0);
+    // Shown findings: hero, small, set (one element, two candidates) and the sprite. The hidden copy of the hero file is skipped.
+    expect(result.backgrounds?.files).toBe(4);
   }, 120_000);
 
   it("keeps the headline img-only: no <img> on the page, so the counts and the groups have none", async () => {

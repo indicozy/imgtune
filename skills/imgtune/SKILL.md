@@ -11,12 +11,12 @@ format) with two byte numbers. Run `npx imgtune --help`, or `<command> --help` f
 ## When to use
 
 The user asks to cut image weight or improve LCP; Lighthouse flags images as oversized, badly encoded or old-format; or
-pages are heavy and the images are most of the bytes. It also covers video, hidden downloads, fonts, compression, 3D, audio, Lottie, SVG and favicons (below). It does not edit JavaScript or CSS: those get only the compression check. Do not use it on sites the user
+pages are heavy and the images are most of the bytes. It also covers video, hidden downloads, fonts, compression, 3D, audio, Lottie, SVG and favicons (below). It also reports JavaScript and CSS weight (unused code, duplicates, polyfills, vendors), with a fix line for each. Do not use it on sites the user
 does not own or run, unless they say they are authorised.
 
 ## Other page weight
 
-`resources` in each scan JSON lists the findings for compression, favicons, fonts, SVG, Lottie, 3D models and audio, with their own bytes; they are not in the image totals. Images and videos the browser downloads but no viewport shows are in the hidden group (`images[].hidden`, `videos[].hidden`): their fix is lazy loading, a responsive `<picture>`, or removal, not a size change. `npx imgtune hints <scan.json> --format json` gives the resource findings as a top-level `resources` array, each with its page.
+`resources` in each scan JSON lists the findings for compression, favicons, fonts, SVG, Lottie, 3D models and audio, the `loading` findings (kind `loading`: a lazy LCP image, a late or unused preload, a heavy video preload, an embed script with no embed), and the `js` and `css` findings, with their own bytes; they are not in the image totals. Audio and vector tracing are opt-in (`--checks audio,vector`, or `--checks all`). Images and videos the browser downloads but no viewport shows are in the hidden group (`images[].hidden`, `videos[].hidden`): their fix is lazy loading, a responsive `<picture>`, or removal, not a size change. `npx imgtune hints <scan.json> --format json` gives the resource findings as a top-level `resources` array, each with its page.
 
 ## Fix the images
 
@@ -125,6 +125,25 @@ For a whole site by hand, survey first: `npx imgtune scan --urls-from sitemap.xm
 viewports, exact savings only, no estimate), rank the route types, then full-scan only the heaviest page of each. `compare` refuses to
 pair a survey with a full scan.
 
+## Check a pull request
+
+Check only the pages a change can affect. Four steps:
+
+1. Run `imgtune pages --urls-from <sitemap-or-list> --since <base>` (or `--changed-files <file>` in CI; the URL source is
+   needed, and `--urls-from` takes a sitemap URL or a list). It prints the pages the change reaches, each with its reason, the
+   changed files that map to no page (unmapped), and the site-wide files. It scans nothing.
+2. Read the diff of the change and the unmapped list. A changed file that maps to no page is one the mapping cannot see.
+3. Add the URLs the mapping could not see: a modal route, a logged-in view, a page built from CMS data the component renders.
+   Write them into a file, one per line, with the reason after `#`: `https://shop.example/checkout  # the new coupon field`.
+   Each gets the reason `agent: <why>`.
+4. Run `imgtune check --urls-from <file> --since <base> --base-scan <dir>` with the reviewed list (`--base-scan` is the
+   earlier `check` folder of the base commit; without it the report has the touched findings only). The report leads with the
+   change's headline, then the added and grew findings, then fixed and touched (`imgtune hints --diff <run dir>` prints the
+   hints of those).
+
+A site-wide file (the lockfile, `package.json`, a framework config, a root layout, global CSS) makes the run the sampled check
+over the whole list, and the report says so.
+
 ## Commands
 
 Every flag below is checked against `--help`; use only these.
@@ -133,6 +152,20 @@ Every flag below is checked against `--help`; use only these.
 
 - Browser only: survey the URLs (at most `--sample-per-pattern N` per route type, default 3), then full-scan the heaviest
   page of each route type (`--deep`, default 20). Writes `survey/`, `deep/`, `urls.txt`, `run.json` and `report.md` to `--out`.
+- `--checks <list>`: `audio`, `vector` or `all` (the opt-in checks; off by default).
+- The diff check (beta; a pull request's change): `--since <ref>` or `--changed-files <file|->`, with `--base-scan <dir>` (or
+  `--base-url <url>`), `--index <file|auto>`, `--max-pages <N>` (default 30), `--fail-on-added <KB>` (exit 3 above it) and
+  `--diff-ignore <glob,...>`. See "Check a pull request".
+
+**pages**: `npx imgtune pages --urls-from <file|sitemap-url> (--since <ref> | --changed-files <file|->) [--base-scan <dir>] [--max-pages N] [--format text|json]`
+
+- Prints the pages a change can affect, each with its reason, the site-wide files, the unmapped files and the capped pages.
+  Scans nothing.
+
+**index**: `npx imgtune index <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> [--out-index <file>] [--max-pages N]`
+
+- Run it against a dev server (`next dev`, `astro dev`, `vite`) on the repository. It writes `.imgtune/index/<commit>.json`,
+  which the diff check reads. A production build's index has chunk and asset files only.
 
 **audit**: `npx imgtune audit --app <dir> --prod <origin> [--dev <origin>] [options]` (your own Next.js app, see "Two ways to measure")
 
@@ -154,7 +187,8 @@ Every flag below is checked against `--help`; use only these.
 - `--dev <origin>`: locate the deep pages at the same paths on this dev server (a running dev server).
 - `--out <dir>` (default `.imgtune/run/<timestamp>`), `--qualities <list>` (passed to hints).
 - `--gpu`, `--gpu-device <n>`: **do not pass these unless the user asks** (for the deep scan only; see `reference.md`).
-- `--page-concurrency <N>`, `--idle-timeout <ms>`, `--no-cache`, `--root <dir>`, `--storage-state <file>`, `--ignore-robots`.
+- `--page-concurrency <N>`, `--idle-timeout <ms>`, `--no-cache`, `--root <dir>`, `--storage-state <file>`, `--ignore-robots`,
+  `--checks <list>` (`audio`, `vector` or `all`).
 
 **summary**: `npx imgtune summary <run dir | scan.json ...> [--qualities <list>]`
 
@@ -184,6 +218,7 @@ Every flag below is checked against `--help`; use only these.
 - `--resume` reuses the complete pages in `--out` with the same options, and a page an interrupted run had measured (staged in
   `--out/.staged`) is analysed without being measured again. `--max-pages <N>` or `--max-images <N>` stop
   early (after the page that brings the images counted to N); run again with `--resume` to continue.
+- `--checks <list>`: `audio` (the audio re-encode and lazy load), `vector` (trace flat images to SVG) or `all`. Off by default.
 - `--viewports <names>`; `--root <dir>` (source folder, for a monorepo sub-folder); `--no-cache`.
 - `--summary-json <file>` (each page's status and numbers) and `--markdown <file>` (a Markdown summary).
 
@@ -213,6 +248,7 @@ Every flag below is checked against `--help`; use only these.
 - `--qualities <list>`: the framework's allowed qualities, e.g. `75,85,100`. A quality target is raised to the nearest
   allowed value; the quality saving it cannot recompute is `void after snap`.
 - `--page`, `--component`, `--min-kb`, `--format <text|json>`.
+- `--diff <run dir>`: instead of a scan file, the added, grew and touched hints of a diff check (its `check` or `audit` folder).
 
 **compare**: `npx imgtune compare <before.json> <after.json> [--format text|json] [--limit N]`
 

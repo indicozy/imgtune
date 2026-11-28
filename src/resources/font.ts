@@ -92,7 +92,10 @@ interface Inspected {
   /** Human label for titles: WOFF2, WOFF, TTF, OTF or EOT. */
   label: string;
   info: FontInfo;
+  /** The page's first face mapped to this file (its title and family). */
   face?: MatchedFace;
+  /** Every face mapped to this file: a variable file serves all the weights its faces declare (val5 astro-paper 1). */
+  faces: MatchedFace[];
   /** WOFF2 bytes of the whole font (the fetched bytes when it already is WOFF2). */
   woff2Bytes?: number;
   woff2Estimate?: boolean;
@@ -130,6 +133,17 @@ function fileName(url: string): string {
   } catch {
     return "font";
   }
+}
+
+/**
+ * The name a font finding gives its file: the file name when the URL ends in a font file, else the @font-face family (a third-party
+ * kit URL such as fonts.gstatic.com/l/font?kit=... has no file name: "font font" was the title, tldraw-rc8 1).
+ */
+function nameOf(url: string, family: string | undefined): string {
+  const file = fileName(url);
+  if (/\.(woff2?|ttf|otf|eot)$/i.test(file)) return file;
+  const named = family === undefined ? "" : fileSafe(family.trim());
+  return named !== "" ? named : file;
 }
 
 function formatLabel(format: FontFormat, body: Buffer): string {
@@ -174,15 +188,17 @@ async function inspect(r: ResourceRecord, ctx: PageContext, codepoints: Set<numb
   ]);
   const iconic = countRanges(privateUse) > info.codepoints / 2;
 
-  const face = ctx.fontFaces.find((f) => f.url !== undefined && f.url === r.url);
+  const faces: MatchedFace[] = ctx.fontFaces
+    .filter((f) => f.url !== undefined && f.url === r.url)
+    .map((f) => ({ family: f.family, weight: f.weight, style: f.style, status: f.status, unicodeRange: f.unicodeRange }));
+  const face = faces[0];
   const item: Inspected = {
     record: r,
     format,
     label: formatLabel(format, body),
     info,
-    face: face
-      ? { family: face.family, weight: face.weight, style: face.style, status: face.status, unicodeRange: face.unicodeRange }
-      : undefined,
+    face,
+    faces,
     textCodepoints,
     iconic,
     // A slice: the site's own unicode-range narrows it, or (no face URL to tell) it is a partial script without basic
@@ -245,10 +261,24 @@ async function inspect(r: ResourceRecord, ctx: PageContext, codepoints: Set<numb
   return item;
 }
 
-/** Why a downloaded face is unused, or undefined when it may be used. Needs the face's URL match and page text. */
+/**
+ * Why a downloaded file is unused, or undefined when it may be used. A file is used if any face mapped to its URL is used (a
+ * loaded face, or rendered text that uses one of its weights and styles): one variable file serves every weight its faces declare
+ * (val5 astro-paper 1). Needs the faces' URL match and the page text.
+ */
 function unusedReason(item: Inspected, ctx: PageContext): string | undefined {
-  const face = item.face;
-  if (!face || item.iconic || ctx.usedFonts.length === 0 || ctx.text.length < MIN_TEXT_CHARS) return undefined;
+  if (item.faces.length === 0 || item.iconic || ctx.usedFonts.length === 0 || ctx.text.length < MIN_TEXT_CHARS) return undefined;
+  let first: string | undefined;
+  for (const face of item.faces) {
+    const reason = faceUnusedReason(face, item.info, ctx);
+    if (reason === undefined) return undefined;
+    first ??= reason;
+  }
+  return first;
+}
+
+/** Why one face is unused on this page, or undefined when rendered text (or the browser's load) uses it. */
+function faceUnusedReason(face: MatchedFace, info: FontInfo, ctx: PageContext): string | undefined {
   // "loaded" means the browser rendered some text with this face (also as a fallback), so it is used.
   if (face.status === "loaded") return undefined;
   const family = norm(face.family);
@@ -256,13 +286,22 @@ function unusedReason(item: Inspected, ctx: PageContext): string | undefined {
   if (sameFamily.length === 0) {
     return `face status ${printable(face.status, 20)}; no rendered text uses the family ${printable(face.family, 60)}`;
   }
-  const [lo, hi] = weightRange(face.weight, item.info);
+  const [lo, hi] = weightRange(face.weight, info);
   const styleOk = (faceStyle: string, usedStyle: string): boolean =>
     faceStyle.startsWith("normal") ? usedStyle.startsWith("normal") : !usedStyle.startsWith("normal");
   if (!sameFamily.some((u) => u.weight >= lo && u.weight <= hi && styleOk(face.style, u.style))) {
     return `face status ${printable(face.status, 20)}; no rendered text uses this weight and style (${printable(face.weight, 20)} ${printable(face.style, 20)})`;
   }
   return undefined;
+}
+
+/**
+ * A family name read from the font's name table, or undefined when it is not one: a name with a control byte, or with no letter or
+ * digit, is a broken name table (val5 react-dev 5: the family ".\x7F" came from a URL fragment). A CSS face's family is used first.
+ */
+export function usableFamily(name: string | undefined): string | undefined {
+  if (name === undefined || /[\u0000-\u001f\u007f]/.test(name)) return undefined;
+  return /[\p{L}\p{N}]/u.test(name) ? name : undefined;
 }
 
 function weightRange(weight: string, info: FontInfo): [number, number] {
@@ -278,13 +317,36 @@ function weightRange(weight: string, info: FontInfo): [number, number] {
   return [fallback, fallback];
 }
 
+/**
+ * A font served by Astro's built-in fonts API: its files are written under /_astro/fonts/. Its formats come from the Astro config
+ * (the `formats` of the font), so the hint names that setting rather than a converter.
+ */
+export function isAstroFontApi(url: string): boolean {
+  try {
+    return new URL(url).pathname.includes("/_astro/fonts/");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The bytes this page load transferred for a font: its wire size. Undefined when the load transferred none (a cached copy, a zero
+ * Content-Length): no bytes are claimed for it (val4 review 5). Without a transfer size, the declared length is the figure.
+ */
+function transferredOf(r: ResourceRecord): number | undefined {
+  if (r.transferBytes !== undefined) return r.transferBytes > 0 ? r.transferBytes : undefined;
+  return r.bytes > 0 ? r.bytes : undefined;
+}
+
 function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
   const out: ResourceFinding[] = [];
   for (const item of items) {
     const { record: r, info, format, label } = item;
-    const name = fileName(r.url);
-    const displayFamily = printable(item.face?.family ?? info.families[0] ?? name, 60);
-    const bytes = r.bytes;
+    const family = item.face?.family ?? info.families[0];
+    const name = nameOf(r.url, family);
+    const displayFamily = printable(family ?? name, 60);
+    // The bytes are what the page transferred (the wire size), not the decoded body the analysis read (val4 svelte-dev 6, 9).
+    const bytes = transferredOf(r) ?? r.bytes;
     const id = `font:${hashOf(r.url)}`;
     const common = {
       kind: "font" as const,
@@ -310,11 +372,16 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
 
     const reason = item.unused;
     if (reason) {
+      // A cached copy transferred nothing on this load: there is no unused-bytes claim for it.
+      if (transferredOf(r) === undefined) continue;
       out.push({
         ...common,
-        id,
+        // Its own id: "not used" is kept only where it is unused at every view (the phase keeps "all" findings found in every view).
+        id: `${id}-unused`,
         savedBytes: bytes,
         estimate: false,
+        // Unused at every viewport that loads the face, or not a finding: a face used at another viewport is not "not used".
+        details: { ...common.details, perViewport: "all" },
         title: `font ${name}: ${label}, ${kb(bytes)}, not used (${reason})`,
         fix: [
           `Remove the @font-face and any <link rel="preload"> for ${displayFamily} (${name}), or stop requesting this weight and style.`,
@@ -324,15 +391,32 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
       continue;
     }
 
+    // A used file with no saving is still a row, with 0 saved: the after scan then shows every file the page loads (val5 tldraw 5,
+    // astro-paper 2). A row missing from a scan reads as a removed file.
+    // "used" only when the use was judged: a face, the page text and the rendered families are needed (see unusedReason).
+    const judged = item.faces.length > 0 && !item.iconic && ctx.usedFonts.length > 0 && ctx.text.length >= MIN_TEXT_CHARS;
+    const noSaving = (note: string): ResourceFinding => ({
+      ...common,
+      id,
+      savedBytes: 0,
+      estimate: false,
+      title: `font ${name}: ${label}, ${kb(bytes)}, ${judged ? "used" : "not judged"}; no saving${note}`,
+      fix: [],
+    });
     const candidates: { bytes: number; estimate: boolean; what: "woff2" | "subset" }[] = [];
     if (item.woff2Bytes !== undefined && format !== "woff2") {
       candidates.push({ bytes: item.woff2Bytes, estimate: item.woff2Estimate === true, what: "woff2" });
     }
     if (item.subset) candidates.push({ bytes: item.subset.bytes, estimate: item.subset.estimate, what: "subset" });
-    if (candidates.length === 0) continue;
+    if (candidates.length === 0) {
+      out.push(noSaving(""));
+      continue;
+    }
     const best = candidates.reduce((a, b) => (b.bytes < a.bytes ? b : a));
     const savedBytes = bytes - best.bytes;
-    if (savedBytes >= MIN_SAVING_BYTES && savedBytes >= bytes * MIN_SAVING_SHARE) {
+    if (!(savedBytes >= MIN_SAVING_BYTES && savedBytes >= bytes * MIN_SAVING_SHARE)) {
+      out.push(noSaving(` (${candidates.map((c) => `${c.what === "woff2" ? "WOFF2" : "subset"} ${kb(c.bytes)}`).join(", ")} is not a real saving)`));
+    } else {
       const parts: string[] = [];
       if (item.woff2Bytes !== undefined && format !== "woff2") {
         parts.push(`WOFF2 ${kb(item.woff2Bytes)}${item.woff2Estimate ? " (estimate)" : ""}`);
@@ -343,9 +427,21 @@ function findingsOf(items: Inspected[], ctx: PageContext): ResourceFinding[] {
       const fix: string[] = [];
       const stem = name.replace(/\.(woff2?|ttf|otf|eot)$/i, "");
       if (item.woff2Bytes !== undefined && format !== "woff2") {
-        fix.push(
-          `Serve WOFF2 instead of ${label}: \`woff2_compress ${name}\` (expected ${kb(item.woff2Bytes)} per view${item.woff2Estimate ? ", estimate" : ""}).`,
-        );
+        const expected = `expected ${kb(item.woff2Bytes)} per view${item.woff2Estimate ? ", estimate" : ""}`;
+        if (isAstroFontApi(r.url)) {
+          // Astro's fonts API writes every format its config lists: a woff2 added beside ttf and woff leaves the other two served.
+          fix.push(
+            `Astro fonts API (served from /_astro/fonts/): in astro.config set formats: ["woff2"] on the ${displayFamily} font (its entry in the fonts list). ` +
+              `That removes the ttf and woff sources, so the page fetches WOFF2 only (${expected}). Do not keep ttf or woff beside it: the browser then downloads the larger TTF.`,
+          );
+        } else {
+          // woff2_compress is Google's tool (the google/woff2 project), not always installed: the hint says where to get it.
+          // It reads a TTF or OTF, so a WOFF is exported to its TTF or OTF first.
+          fix.push(
+            `Serve WOFF2 instead of ${label}: \`woff2_compress ${name}\` (Google's woff2 tools, from the google/woff2 project, if it is not installed; ` +
+              `it reads a TTF or OTF, so from a WOFF export the TTF or OTF first) (${expected}).`,
+          );
+        }
       }
       if (item.subset) {
         const blocks = item.subset.blocks;
@@ -379,10 +475,10 @@ function duplicateFinding(r: ResourceRecord, first: ResourceRecord): ResourceFin
     id: `font:${hashOf(r.url)}-dup`,
     kind: "font",
     url: r.url,
-    bytes: r.bytes,
-    savedBytes: r.bytes,
+    bytes: transferredOf(r) ?? 0,
+    savedBytes: transferredOf(r) ?? 0,
     estimate: false,
-    title: `font ${name}: same bytes as ${fileName(first.url)}, downloaded again (${kb(r.bytes)})`,
+    title: `font ${name}: same bytes as ${fileName(first.url)}, downloaded again (${kb(transferredOf(r) ?? 0)})`,
     fix: [
       `Load ${fileName(first.url)} from one URL only: keep one @font-face src for it and drop the other copy and any preload that fetches it.`,
     ],
@@ -396,12 +492,15 @@ function familyFindings(items: Inspected[]): ResourceFinding[] {
   for (const item of items) {
     // Variable files and slices of one weight (unicode-range splits) are not a family of static weights.
     if (item.info.axes.length > 0 || item.sliced) continue;
-    const family = norm(item.face?.family ?? item.info.families[0] ?? "");
+    const family = norm(item.face?.family ?? usableFamily(item.info.families[0]) ?? "");
     if (!family) continue;
     groups.set(family, [...(groups.get(family) ?? []), item]);
   }
   const out: ResourceFinding[] = [];
-  for (const [family, group] of groups) {
+  // The order the files arrived in (and so the order of the groups) varies between two scans of one page. Families are
+  // taken in name order and the files in URL order, so the finding's id, url and file list depend on the files alone.
+  for (const family of [...groups.keys()].sort()) {
+    const group = [...groups.get(family)!].sort((a, b) => (a.record.url < b.record.url ? -1 : a.record.url > b.record.url ? 1 : 0));
     // One face is a weight and a style: count distinct weight classes and italics, not files.
     const faces = new Map<string, number>();
     for (const g of group) {
@@ -413,9 +512,12 @@ function familyFindings(items: Inspected[]): ResourceFinding[] {
     const first = group[0].record;
     const bytes = group.reduce((sum, g) => sum + g.record.bytes, 0);
     out.push({
-      id: `font:${hashOf(first.url)}-family`,
+      // Keyed by the family, not by a file: a family seen in two viewports whose first file differs is still one finding.
+      id: `font:${hashOf(family)}-family`,
       kind: "font",
-      url: first.url,
+      // The family's own label: the origin of its files with the family as the fragment (not the first file, whose name would label
+      // the sum of all the faces). The origin keeps the first-party or third-party label.
+      url: `${new URL(first.url).origin}/#font-family=${encodeURIComponent(family)}`,
       bytes,
       savedBytes: 0,
       estimate: false,
@@ -451,7 +553,8 @@ export const analyzer: ResourceAnalyzer = {
           const digest = createHash("sha1").update(r.body ?? "").digest("hex");
           const first = firstByDigest.get(digest);
           if (first) {
-            duplicates.push(duplicateFinding(r, first));
+            // A cached copy transferred nothing: no duplicate-download claim for it.
+            if (transferredOf(r) !== undefined) duplicates.push(duplicateFinding(r, first));
             continue;
           }
           firstByDigest.set(digest, r);

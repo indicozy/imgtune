@@ -25,6 +25,9 @@ number the site reports. [How it measures](/guide/how-it-measures) explains how 
 | `image` | measure image files or URLs without a page: the bytes, the lowest quality per format, and the bytes at a width |
 | `compare` | the per-image before and after of two scans of one page: saved and added-for-sharpness bytes, paired by URL pattern and alt |
 | `report` | a Markdown run report from the agent's ledger, with the compare JSON for the bytes |
+| `index` | the dev-server index of a site: each page's owner files, chunk files and assets, written to `.imgtune/index/<commit>.json` for the diff check. Run it against a dev server |
+| `pages` | the pages a change can affect (`--since` or `--changed-files`), each with its reason, the site-wide files, the unmapped files and the capped pages. Nothing is scanned |
+| `audit` | the deep mode for a Next.js app: the route files and `next.config`, the production check, and with `--dev` the `file:line` of each fix |
 
 ## check
 
@@ -42,7 +45,7 @@ The production check. It needs a browser and the URLs, and no source, dev server
    estimate, heaviest types first, up to `--deep <N>` (default 20). The types the cap leaves out are named in the report.
    A deep page the browser could not load is retried once: the next-heaviest measured page of its route type is scanned in
    its place, and the report names both. The failed page still counts as failed.
-   `--gpu`, `--gpu-device`, `--gpu-encode`, `--page-concurrency`, `--idle-timeout`, `--qualities`, `--no-cache`, `--no-resources`, `--resource-time`, `--svg-budget`, `--ignore-robots`,
+   `--gpu`, `--gpu-device`, `--gpu-encode`, `--page-concurrency`, `--idle-timeout`, `--qualities`, `--no-cache`, `--no-resources`, `--resource-time`, `--checks`, `--svg-budget`, `--ignore-robots`,
    `--storage-state`, `--block-third-party` and `--allow-host` apply here.
 3. **report**: `report.md`, built from the two phases.
 
@@ -56,6 +59,59 @@ to read" list built from the run.
 
 `--qualities <list>` snaps each quality target up to an allowed value, and a snapped target's quality saving counts as 0.
 `check` does not change the scan's numbers: the survey and deep pages are the same scans `scan` writes.
+
+## Diff checks (0.4.0)
+
+`check` and `audit` take a change and scan only the pages it can affect:
+
+- `--since <ref>`: the change since `ref` (`merge-base(ref, HEAD)` to `HEAD`, and the working tree's edits unless `CI=true`).
+- `--changed-files <file|->`: the change as a unified diff or a path list, from a file or standard input. It is the CI form,
+  for a checkout without history. `--since` and `--changed-files` cannot be used together.
+- `--base-scan <dir>`: an earlier `check` or `audit` folder. A base made by another imgtune version, or whose pages were scanned
+  with other settings, is refused with the reason.
+- `--base-url <url>`: scan the same pages on this origin, for the base.
+- `--max-pages <N>`: the most pages picked (1 to 500, default 30). The pages over it are listed as capped.
+- `--fail-on-added <KB>`: exit 3 when the added and grew bytes per view, summed over the pages, are over this value.
+- `--fail-over <pct>`: exit 3 when a deep page's `exact + est.` share is above this percentage, as in `scan`. The survey is not
+  gated. It combines with `--fail-on-added`, and either gate exits 3 on a run that otherwise succeeded.
+- `--diff-ignore <glob,...>`: more paths to ignore, on top of the defaults (tests, stories, docs outside routes, `.github/`,
+  `*.d.ts`, nested lockfiles).
+- `--keep-drift`: count the drift-prone resource changes (third-party, dev-server, font and group findings) as added, grew or
+  fixed. By default they are untouched unless the PR touches their file. The pr-diff guide explains the reasons.
+- `--index <file|auto>`: the dev-server index the pick reads (default `auto`). `auto` takes the index of the base commit (the
+  merge-base of the ref and HEAD), or of its nearest ancestor that has one, at most 50 commits back, and adds the files changed
+  between that ancestor and the base to the change. A file names one index. `--changed-files` has no base commit, so `auto` logs
+  "no index" there: pass `--index <file>`. The log says which index was used, and it names each page with no owners and no
+  chunk maps, once.
+- A bare `--index` on a full run (no `--since` or `--changed-files`) writes `.imgtune/index/<commit>.json` from the deep pages.
+  Its value is taken only when it is `auto` or a `.json` file, so a URL after a bare `--index` is still the target.
+
+Without a base, the report has the touched and untouched findings only. A site-wide change (the root lockfile, `package.json`,
+a framework config, a root layout, middleware, global CSS, or a file in 90% of the indexed pages) diffs a sample of the list
+when there is a base. The sample is the URLs the sampled check would scan, capped at `--max-pages`. Without a base, the run
+uses the sampled check over the whole list and does no per-page diff.
+
+The file list is `git ls-files` of the repo; the diff check needs a git repository.
+
+## index
+
+`imgtune index <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> [--out-index <file>] [--max-pages N] [--out dir] [--route-map file] [--storage-state file] [--ignore-robots] [--no-cache]`
+
+Scans the pages on a dev server with all six viewports, no quality search and no encodes, and writes the index of the
+repository at its HEAD commit: `.imgtune/index/<commit>.json` (or `--out-index`). Each page has its owner files (the project
+files of the components that render its elements), its chunk files (the project sources of the scripts and styles it loaded),
+and its asset files (the repository files whose bytes it loaded, by sha256). The file also has `files`, the inverted map of a
+file to the pages that load it. The repository must be a git repository. `--max-pages` (default 50) spreads the pages over the
+route types, one per type first. Run it against `next dev`, `astro dev`, `vite` and the like: a production build has no owner
+source, so its index has the chunk and asset files only. The index is read by `check --since … --index auto` and `audit`.
+
+## pages
+
+`imgtune pages <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> (--since <ref> | --changed-files <file|->) [--base-scan dir] [--max-pages N] [--diff-ignore glob,...] [--format text|json]`
+
+Prints the pick of a diff check: the pages with their reasons, the site-wide files, the unmapped files and the capped pages.
+Nothing is scanned, and the exit code is 0. A URL list line may carry a reason after `#` (`https://shop.example/pricing  # new
+hero`): the reason is `agent: new hero`, and a URL with no comment gets `agent`.
 
 ## audit
 
@@ -130,18 +186,27 @@ npx imgtune run --urls-from <file|sitemap-url> [--sample-per-pattern <N>] [optio
 
 One command for the agent flow. It runs, in order:
 
-1. **survey**: every URL (`scan --survey`: two viewports, exact savings only, no estimate).
-2. **heaviest pages**: one per route type, ranked by image KB per view (exact KB only as the tie-break), route types
+1. **survey**: every URL (`scan --survey`: two viewports, exact savings only, no estimate). Resources (JavaScript, CSS, fonts, favicons, compression) are captured on a sample. The sample is up to `--resource-sample <N>` pages per route type (default 3), spread across the type: first, middle and last. The other survey pages are surveyed without resources. Their record says so (`options.resources: false`). `--resource-sample 0` captures no resources in the survey. The deep pages always have them. The summary's survey line gives the count, for example `resources on 45 of 299 pages (3 per route type)`.
+2. **recheck**: the outlier pages are measured again, with the same survey options and no cache. A page is an outlier if either of these is true:
+   - its image bytes per view are more than twice the median of its route type (the type needs at least three measured pages), or
+   - one image is at least half of the page's image bytes and at least 500 KB.
+
+   At most 20 pages are re-checked, largest first. If the two loads' image bytes differ by more than 20% of the larger value, the page is marked `variesBetweenLoads`, in its survey JSON and in `run.json`. The mark gives both loads' bytes and up to five images that load in one load only. The page keeps the first load's numbers. The summary leaves marked pages out of the site mean and the route-type ranking, and names them. If no page is an outlier, this step is skipped. `--no-recheck` turns it off.
+3. **heaviest pages**: one per route type, ranked by image KB per view (exact KB only as the tie-break), route types
    ordered by their total KB per view. `--deep <N>` (default 20) types are chosen; the summary names the types left out.
    Broken pages are not ranked.
-3. **deep**: a full scan of those pages (six viewports, exact and est.). `--gpu`, `--gpu-device`, `--gpu-encode`,
-   `--page-concurrency`, `--idle-timeout`, `--no-cache`, `--no-resources`, `--resource-time`, `--svg-budget`, `--root`, `--storage-state`, `--ignore-robots`, `--block-third-party`
+4. **deep**: a full scan of those pages (six viewports, exact and est.). `--gpu`, `--gpu-device`, `--gpu-encode`,
+   `--page-concurrency`, `--idle-timeout`, `--no-cache`, `--no-resources`, `--resource-time`, `--checks`, `--svg-budget`, `--root`, `--storage-state`, `--ignore-robots`, `--block-third-party`
    and `--allow-host` pass through.
-4. **locate** (with `--dev <origin>`): each deep page at the same path on the dev server (`scan --locate-only`).
-5. **hints**: the fix hints of the deep pages (or of their located copies), grouped by call site, as `hints.json`.
+5. **locate** (with `--dev <origin>`): each deep page at the same path on the dev server (`scan --locate-only`).
+6. **hints**: the fix hints of the deep pages (or of their located copies), grouped by call site, as `hints.json`.
+
 
 Options: `--out <dir>` (default `.imgtune/run/<timestamp>`), `--qualities <list>` (passed to hints), `--deep <N>`,
-`--dev <origin>`, `--route-map <file>`. Run `imgtune run --help` for all of them.
+`--dev <origin>`, `--route-map <file>`, `--resource-sample <N>` (0 to 1000, default 3; `--no-resources` turns every resource
+capture off), `--no-recheck`. Run `imgtune run --help` for all of them.
+
+Route-level JavaScript findings from the survey rest on the sampled pages only. Each finding says so in its title: `(based on 3 of 40 pages of this type)` for a route type, or `(based on 3 sampled of 299 pages)` for the whole site.
 
 `check` and `run` share the survey, the route types and the deep selection. `run` is kept because it does what `check` does
 not: it locates the deep pages on a dev server (`--dev`), groups the fix hints by call site, and writes `hints.json`.
@@ -188,7 +253,7 @@ Measure live pages by URL. Writes one JSON file per page to `--out`.
 | `--page-concurrency <N>` | scan up to N pages at once on the shared browser, 1 to 6 (default 1). Results keep the input order |
 | `--idle-timeout <ms>` | cap on the wait for network idle after scroll, 0 to 600000 (default 10000). `0` skips the wait |
 | `--shared-loads` | one page load per viewport class (mobile, desktop) instead of one per viewport, each in its own browser context (the default). The other viewports of a class change the viewport and DPR of the open page (re-scrolled and settled, no reload). Saves CPU but costs wall time (survey: 98.7 s shared against 69.1 s fresh). The numbers are the same in the equivalence check; the mode is recorded in each page's options, so `--resume` and `compare` never mix the two silently |
-| `--root <dir>` | the folder project source files are read from, for `--locate-only` and source checks. Default: the nearest folder above the cwd that holds the file, else the nearest with a `package.json` or `.git`. Unread sources are named in the output with the folder they were looked up in |
+| `--root <dir>` | the folder project source files are read from, for `--locate-only` and source checks. Default: the nearest folder above the cwd that holds the file, else the nearest with a `package.json` or `.git`. Unread sources are named in the output with the folder they were looked up in. With `scan --root`, and with `run` given `--dev` or `--root`, the JS modules of chunks with no source map are named from the folder's `.next` build (only when `.next/BUILD_ID` exists; a chunk whose file is not in `.next/static/chunks` is not named) |
 | `--no-quality` | skip the SSIMULACRA2 quality measurement |
 | `--markdown <file>` | write a PR-comment Markdown summary: per page, its top groups and the method |
 | `--fail-over <pct>` | exit 3 when a page's estimated saving (its `exact + est.` share) is above this percentage (default: never fail) |
@@ -199,6 +264,7 @@ Measure live pages by URL. Writes one JSON file per page to `--out`.
 | `--max-pages <N>` | stop after N pages (scanned or resumed); run again with `--resume` to continue |
 | `--no-cache` | do not read or write `.imgtune/cache`. The cache keeps the local encode sizes and scores, so a rescan or a second run reuses them; the numbers are the same either way |
 | `--resource-time <s>` | the heavy resource work of a run (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60). A file over the budget keeps its cheap finding, marked estimate or not measured (see [Resources](/guide/resources)) |
+| `--checks <list>` | turn on the opt-in checks: `audio` (the audio re-encode and the lazy-load fix), `vector` (trace flat images to SVG, see `--svg-budget`), or `all`. A comma list, case-insensitive (`audio,vector`). Off by default. An unknown or empty name is an error that lists the valid names. Accepted by `scan`, `check`, `audit` and `run`; the recorded options of a page include the checks, so `--resume` does not reuse a page scanned with other checks. Without `audio`, each audio file a page loads gets one informational line with its size |
 | `--no-resources` | skip the resource phase: no capture of the non-image responses and none of the resource findings (compression, favicons, fonts, SVG, Lottie, 3D, audio; see [Resources](/guide/resources)). The page is recorded with `resources: false`, so `--resume` does not reuse it for a scan that has them |
 | `--max-images <N>` | stop after the page that brings the images counted to N (checked between pages) |
 | `--max-qualities <N>` | the most values for `images.qualities` in `next.config`, 1 to 4 (default 2): the site-level line of the output, the Markdown report and the PR comment |
@@ -218,7 +284,7 @@ Measure live pages by URL. Writes one JSON file per page to `--out`.
 | `--gpu` | score SSIMULACRA2 on an NVIDIA GPU (opt-in). Needs the `imgtune-ssimu2-gpu` program; without it, a warning and the CPU. See [GPU scoring](#gpu-scoring-gpu) |
 | `--gpu-device <n[,n]>` | the GPU to score on, by CUDA index (implies `--gpu`; default 0; see [GPU scoring](#gpu-scoring-gpu)). A comma list (`0,1`): the first GPU scores, and with `--gpu-encode` each listed GPU gets its own encode workers |
 | `--gpu-encode` | **experimental**: encode the videos and animated images on the GPU (NVENC, CUDA VMAF) instead of the CPU. Off by default. Bytes are scaled to a CPU encode (÷1.4) and labelled as such. See [Animated media and video](#animated-media-and-video) |
-| `--svg-budget <N>` | trace at most N flat still images (logos, icons, flat illustrations) to SVG and check them, heaviest first, 0 to 1000 (default 50; 0 traces none). Skipped in `--survey` and with `--no-quality`. |
+| `--svg-budget <N>` | with `--checks vector`: trace at most N flat still images (logos, icons, flat illustrations) to SVG and check them, heaviest first, 0 to 1000 (default 50; 0 traces none). Skipped in `--survey` and with `--no-quality`. Without `--checks vector` it has no effect, and a one-line note says so. |
 | `--media-budget <N>` | sample-encode at most N animated images and videos per run, heaviest first, 0 to 1000 (default 20); the rest keep their cheap hints, marked `over --media-budget` |
 | `--media-time <s>` | time limit of the media encodes in seconds, 1 to 3600 (default 600) |
 | `--video-bar <n>` | minimum VMAF of a video or animated encode, 0 to 100 (default 93), against the served file at its display size |
@@ -269,7 +335,7 @@ Vimeo) are not reported. Static GIFs get the normal image hints.
 - **Bytes.** Per view counts what the first view fetches: an autoplay video its full file, `preload="auto"` the bytes the
   scan saw (browser-dependent), `preload="metadata"` or `"none"` 0. Per play is the full file, shown for every video.
 - **Encodes** run on the heaviest animated assets first, up to `--media-budget` per run (default 20) and `--media-time`
-  seconds (default 600). Each asset is encoded once per run and cached by URL and content hash. Estimates come from 2 s
+  seconds (default 600). Each asset is encoded once per run and cached by URL and content hash. Each asset's search is capped at 180 seconds. A search that a time limit cuts short gives no quality result: the asset keeps its cheap hints. Estimates come from 2 s
   samples (one for a video of up to 6 s, three for a longer one); the full-file bytes are extrapolated and labelled.
 - **Quality** is checked with VMAF (`--video-bar`, default 93) and a still-frame SSIMULACRA2 guard (`--video-still-bar`,
   default 65, lowered for a source whose own best encode scores low, never below 20).
@@ -277,11 +343,14 @@ Vimeo) are not reported. Static GIFs get the normal image hints.
   three widths and leaves the choice to the agent.
 - **ffmpeg** is taken from `PATH` and not bundled. Without it, the bytes and widths are still reported, with one note.
   `--survey` and `--no-quality` make no encodes.
-- **Cache.** Cache version 3 (ImgTune 0.2.0). Entries from 0.1 are not reused.
+- **Cache.** Cache version 4 (ImgTune 0.4.0). Entries from 0.3 and earlier are not reused.
 
 See the README section "GIFs and video" for the reasoning behind these rules.
 
 ## hints
+
+`imgtune hints --diff <check or audit run dir>` prints the added, grew and touched hints of a diff check, from its
+`diff-hints.txt`.
 
 ```sh
 npx imgtune hints <scan.json> [options]
@@ -319,7 +388,7 @@ need different widths, `shared component: pass sizes per caller` with each page'
 bytes are left out (the scan's `no saving` note; the count is printed). Each
 entry's saving is split into sizes, resize and quality when the scan gave the split. With `--format json` the default output is an
 object with `page`, `groups`, `images`, `offset`, `limit` and `callSites` (each with `key`, `file`, `line`, `component`,
-`count`, `pages`, `saved`, `sizes`, `ids` and its `hints`). With `--flat`, it is `page`, `total`, `offset`, `limit` and
+`count`, `pages`, `saved`, `sizes`, `ids` and its `hints`; `lcp: true` when the call site holds the LCP image, absent otherwise). With `--flat`, it is `page`, `total`, `offset`, `limit` and
 `hints`. Each hint has the fields `id`, `page`, `component`, `file`, `line`, `kind`, `verified`, `testid`, `alt`, `classes`,
 `find`, `selector`, `sizes`, `srcset`, `rendered`, `width`, `quality`, `format`, `bytes`, `rung` and `notes`. The `bytes` field
 has `saved` and `addedForSharpness` (both per page view), and `sizes`, `resize` and `quality` when the scan gave the split. See
@@ -402,11 +471,11 @@ Opt-in, for `scan`, `scan --recheck` and `image`. Only SSIMULACRA2 scoring moves
 - **What it says.** The output starts with `scored on GPU; may differ slightly from CPU (device <n>: <name>)`. Each page
   of the scan JSON records its `scorer`, and the summary JSON records the run's. `scan --recheck` warns when its scorer
   differs from the scan's.
-- **How much it helps.** Scoring is the only stage it speeds up. On nextjs.org (RTX 4060, 6 viewports) scoring fell from
+- **How much it helps.** Scoring is the only stage it speeds up. On a Next.js docs site (RTX 4060, 6 viewports) scoring fell from
   19 s to 1 s, and a timed scan from 110 s to 89 s on a loaded machine (1.14x to 1.24x over three pairs). Encoding, page
   loads and settling are unchanged, so a page with little scoring gains little.
-- **How much it changes.** On the nextjs.org re-encode pairs the GPU score is within 1.2 points of the CPU score (mean
-  +0.4). The quality targets and the per-image records of the nextjs.org scan were identical. A score near the bar can
+- **How much it changes.** On the re-encode pairs of that site the GPU score is within 1.2 points of the CPU score (mean
+  +0.4). The quality targets and the per-image records of that scan were identical. A score near the bar can
   still flip a target: `image` chose a different JPEG quality for one test image. Compare before and after scans only
   when both used the same scorer.
 

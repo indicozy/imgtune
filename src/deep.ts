@@ -16,6 +16,8 @@ export interface DeepPick {
   kbPerView: number;
   /** Total image KB per view of the type's measured pages (the order of the picks). */
   typeKbPerView: number;
+  /** js: picked so the JS check has two pages. The type has no images (kbPerView 0). */
+  reason?: "js";
 }
 
 /** A route type that was not deep-scanned, and why. */
@@ -77,7 +79,8 @@ export function deepRetries(failed: string[], survey: PageResult[], routes: Rout
 /**
  * The deep pages of a survey: at most `count` route types, each with its heaviest measured page. Route types with no image
  * are left out (reason no-images); the ones after the cap are left out with reason cap, so the output can say what was not
- * scanned. Picks are worst first.
+ * scanned. Picks are worst first. With fewer than two picks, no-image types are picked after them (reason js) so the JS check
+ * has two pages.
  */
 export function selectDeepPages(results: PageResult[], routes: RouteGrouping, count: number): DeepSelection {
   const byType = new Map<string, Candidate[]>();
@@ -86,20 +89,28 @@ export function selectDeepPages(results: PageResult[], routes: RouteGrouping, co
     if (list) list.push(candidate);
     else byType.set(candidate.pattern, [candidate]);
   }
+  // A page whose two loads differ (variesBetweenLoads) is not the type's deep page while another page of the type is stable.
+  const varying = new Set(results.filter((r) => r.variesBetweenLoads !== undefined).map((r) => r.url));
   const ranked = [...byType.entries()]
-    .map(([type, members]) => ({
-      type,
-      members,
-      typeKbPerView: members.reduce((sum, c) => sum + c.kbPerView, 0),
-      worst: heaviest(members),
-    }))
+    .map(([type, members]) => {
+      const stable = members.filter((c) => !varying.has(c.url));
+      return {
+        type,
+        members,
+        typeKbPerView: members.reduce((sum, c) => sum + c.kbPerView, 0),
+        worst: heaviest(stable.length > 0 ? stable : members),
+      };
+    })
     .sort((a, b) => b.typeKbPerView - a.typeKbPerView || a.type.localeCompare(b.type));
   const picks: DeepPick[] = [];
   const leftOut: LeftOutType[] = [];
+  const noImages: (typeof ranked)[number][] = [];
   for (const entry of ranked) {
     const base = { type: entry.type, pages: entry.members.length, typeKbPerView: entry.typeKbPerView };
-    if (entry.worst.kbPerView <= 0) leftOut.push({ ...base, reason: "no-images" });
-    else if (picks.length >= count) leftOut.push({ ...base, reason: "cap" });
+    if (entry.worst.kbPerView <= 0) {
+      noImages.push(entry);
+      leftOut.push({ ...base, reason: "no-images" });
+    } else if (picks.length >= count) leftOut.push({ ...base, reason: "cap" });
     else {
       picks.push({
         url: entry.worst.url,
@@ -108,6 +119,27 @@ export function selectDeepPages(results: PageResult[], routes: RouteGrouping, co
         kbPerView: entry.worst.kbPerView,
         typeKbPerView: entry.typeKbPerView,
       });
+    }
+  }
+  // The JS check judges chunks across the deep pages and needs two. When the images give fewer, the no-image types with the
+  // most pages are picked too, one page each (the stable one first), marked reason "js". A site with one route type has nothing to add.
+  if (count >= 2 && ranked.length >= 2) {
+    const byPages = [...noImages].sort((a, b) => b.members.length - a.members.length || a.type.localeCompare(b.type));
+    for (const entry of byPages) {
+      if (picks.length >= 2) break;
+      const page = entry.members.find((c) => !varying.has(c.url)) ?? entry.members[0];
+      picks.push({
+        url: page.url,
+        type: entry.type,
+        typePages: entry.members.length,
+        kbPerView: page.kbPerView,
+        typeKbPerView: entry.typeKbPerView,
+        reason: "js",
+      });
+      leftOut.splice(
+        leftOut.findIndex((t) => t.type === entry.type),
+        1,
+      );
     }
   }
   return { picks, leftOut };

@@ -83,7 +83,19 @@ export interface VideoRecord {
    * One row per viewport the video is in: its box, and `bytes`, what that viewport loads for the video (the claim's bytes when
    * the copy is shown there, the hidden copy's bytes when it is not). `hidden` is the reason it is not shown there.
    */
-  perViewport: { viewport: string; boxWidth: number; dpr: number; inFirstViewport: boolean; hidden?: HiddenReason; bytes: number }[];
+  perViewport: {
+    viewport: string;
+    boxWidth: number;
+    dpr: number;
+    inFirstViewport: boolean;
+    hidden?: HiddenReason;
+    bytes: number;
+    /**
+     * The bytes the browser fetched for the file on page load at this viewport (the scan saw them), whatever the preload
+     * claims: a preload=metadata video claims 0 per view but fetches its header range. Shown copies only; absent otherwise.
+     */
+    loadBytes?: number;
+  }[];
   /**
    * Loaded but not shown: the browser fetched bytes for a copy of this video that no viewport shows in full. Its bytes are
    * reported apart from the claim (bytes above), and the case is the same as an image's (see HiddenFix). Absent when no copy
@@ -460,6 +472,7 @@ export function videoRecordsOf(
         inFirstViewport: m.video.inFirstViewport,
         ...(m.video.hidden ? { hidden: m.video.hiddenReason ?? "display" } : {}),
         bytes: shownBytesAt.get(m) ?? 0,
+        ...(m.video.hidden ? {} : { loadBytes: observedBytesOf(m.obs, m.video.currentSrc) }),
       })),
       levers,
       ...(hidden !== undefined ? { hidden } : {}),

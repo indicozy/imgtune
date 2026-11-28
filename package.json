@@ -1,7 +1,7 @@
 {
   "name": "imgtune",
-  "version": "0.3.0",
-  "description": "Finds the wasted bytes on live pages (images, video, hidden downloads, fonts, compression, 3D and audio) and gives the fix for each, checked with SSIMULACRA2 and VMAF. Image and video fixes name the file and line when they resolve.",
+  "version": "0.4.1",
+  "description": "Finds the wasted bytes on live pages (images, video, hidden downloads, fonts, compression, loading, JavaScript and CSS, 3D and audio) and gives the fix for each, checked with SSIMULACRA2 and VMAF. Image and video fixes name the file and line when they resolve. A diff check reports what a pull request adds.",
   "license": "MIT",
   "author": "indicozy",
   "keywords": [
@@ -50,7 +50,11 @@
     "imgtune": "dist/cli.js"
   },
   "exports": {
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./engine": {
+      "types": "./dist/engine.d.ts",
+      "import": "./dist/engine.js"
+    }
   },
   "files": [
     "dist",

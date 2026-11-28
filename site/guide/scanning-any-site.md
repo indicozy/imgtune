@@ -58,10 +58,14 @@ type (up to `--deep`, default 20), optionally locates them on a dev server, and 
 npx imgtune run --urls-from sitemap.xml --sample-per-pattern 5 --deep 5 --dev http://localhost:3000
 ```
 
+If the images give only one deep page, the route type with the most pages and no images is scanned too, so the JS check has two pages to compare.
+
 It writes a run directory (`.imgtune/run/<timestamp>`, or `--out`) and prints a summary of at most 40 lines: the site totals,
 the worst route types, the deep pages, the top call sites by saving per view, the warnings and the next commands. The
 directory's `run.json` lists every file and every command, so a single step can be run again by hand.
 `imgtune summary <run dir>` prints the same summary again.
+
+A survey can give a misleading number in two ways, and `run` handles both. First, a survey captures resources (JavaScript, CSS, fonts) on only a few pages of each route type (`--resource-sample`, default 3). So a route-level JavaScript finding states how many pages it rests on. Second, some pages change between loads. A banner may show on some loads and not on others. `run` measures such pages a second time. If the two loads differ by more than 20%, the summary marks the page. The marked page keeps its first numbers and is left out of the site mean. `--no-recheck` turns the second measurement off. To get these checks, use `run`. A single `scan --survey` does neither.
 
 A page that cannot be measured as the app is (its document answered an HTTP error, a linked stylesheet did not load, or a
 full scan finds no images where the survey found some) is `broken`. A broken page has no numbers and counts in no total; its

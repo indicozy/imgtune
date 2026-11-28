@@ -2,14 +2,33 @@
 // view. The capture runs in the scan (remote.ts readGroup); the analyzers never see a Playwright object.
 import type { Page, Response } from "playwright";
 import { isFirstParty } from "../third-party.js";
-import { ANALYZERS } from "./index.js";
-import type { PageContext, ResourceRecord } from "./types.js";
+import { EMBED_VENDORS, type EmbedVendor } from "../embeds.js";
+import type { PageContext, ResourceAnalyzer, ResourceRecord } from "./types.js";
 
 /** A body larger than this is never kept (the record keeps its bytes): see ResourceRecord.body. */
 export const RESOURCE_BODY_MAX = 20 * 1024 * 1024;
 
-/** The page context as the browser reads it; the page URL and the viewport are added by the caller. */
-export type PageContextData = Omit<PageContext, "url" | "viewport">;
+/**
+ * The page context as the browser reads it; the page URL and the viewport are added by the caller. The loading fields
+ * (preloads, requested, timing, embeds) are read in the same pass; they are absent in an old scan and in a light read.
+ */
+export interface PageContextData extends Omit<PageContext, "url" | "viewport"> {
+  /** The link preloads of the document (rel preload and modulepreload), as the markup declares them; href is absolute. */
+  preloads?: { rel: string; href: string; as: string; imagesrcset?: string; media?: string; type?: string; runtime?: true }[];
+  /** The image URLs the served HTML declares as preloads (loading.ts servedImagePreloadsOf), set by the scan from the document. */
+  servedImages?: string[];
+  /** The script URLs the served HTML names: script[src], and the preload and modulepreload links that load scripts (loading.ts servedScriptsOf), absolute.
+   *  Set by the scan from the document. Unlike requested.scripts it does not hold the chunks a framework's loader inserted later. */
+  servedScripts?: string[];
+  /** The script and stylesheet URLs the markup names (script[src], link[rel~=stylesheet]), absolute. */
+  requested?: { scripts: string[]; stylesheets: string[] };
+  /** The resource timing of the page's images, backgrounds, sheets and scripts: request start and response end, in ms. */
+  timing?: { url: string; initiator: string; start: number; end: number }[];
+  /** The navigation's load event time in ms (loadEventEnd, or loadEventStart when End is 0); undefined when the browser gives none. */
+  loadEventMs?: number;
+  /** Per embed vendor (embeds.ts): the embed markup elements and the visible iframes from the vendor's hosts. */
+  embeds?: { vendor: string; markup: number; iframes: number }[];
+}
 
 /** The content type without parameters, lower-cased ("text/css; charset=utf-8" is "text/css"). */
 export function contentTypeOf(header: string | undefined): string {
@@ -22,9 +41,15 @@ export function contentEncodingOf(header: string | undefined): string | undefine
   return value === "" || value === "identity" ? undefined : value;
 }
 
-/** Whether any registered analyzer wants a response with this record (decided before its body is read). */
-export function anyAnalyzerWants(record: ResourceRecord): boolean {
-  return ANALYZERS.some((analyzer) => analyzer.wants(record));
+/**
+ * The analyzers a run captures bodies for: the run's enabled analyzers (see analyzersFor), or false when the resource capture
+ * is off. Only these decide a body is read, so a check that is off keeps no body for its files.
+ */
+export type ResourceCapture = false | readonly ResourceAnalyzer[];
+
+/** Whether any of the given analyzers wants a response with this record (decided before its body is read). */
+export function anyAnalyzerWants(record: ResourceRecord, analyzers: readonly ResourceAnalyzer[]): boolean {
+  return analyzers.some((analyzer) => analyzer.needsBody !== false && analyzer.wants(record));
 }
 
 /**
@@ -35,6 +60,7 @@ export function anyAnalyzerWants(record: ResourceRecord): boolean {
 export function resourceRecordOf(response: Response, pageUrl: string, viewport: string, contentType: string | undefined): ResourceRecord {
   const headers = response.headers();
   const declared = Number(headers["content-length"]);
+  const started = startedAtOf(response);
   return {
     url: response.url(),
     pageUrl,
@@ -45,7 +71,18 @@ export function resourceRecordOf(response: Response, pageUrl: string, viewport: 
     bytes: Number.isFinite(declared) && declared >= 0 ? declared : 0,
     status: response.status(),
     thirdParty: !isFirstParty(pageUrl, response.url()),
+    ...(started !== undefined ? { startedAt: started } : {}),
   };
+}
+
+/** The request's start in epoch ms from the browser's timing, or undefined when it gives none (a missing or zero start). */
+function startedAtOf(response: Response): number | undefined {
+  try {
+    const started = response.request().timing().startTime;
+    return Number.isFinite(started) && started > 0 ? started : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -55,7 +92,7 @@ export function resourceRecordOf(response: Response, pageUrl: string, viewport: 
 /** How long a scan waits for the resource bodies of a page view before it moves on (a body still streaming is fetched again by the phase). */
 export const RESOURCE_BODY_SETTLE_MS = 1500;
 
-export async function readResourceBody(record: ResourceRecord, response: Response): Promise<void> {
+export async function readResourceBody(record: ResourceRecord, response: Response, analyzers: readonly ResourceAnalyzer[], replayTransfer?: number): Promise<void> {
   await response.finished().catch(() => null);
   let encoded = 0;
   try {
@@ -65,7 +102,15 @@ export async function readResourceBody(record: ResourceRecord, response: Respons
   }
   const length = Number(response.headers()["content-length"]);
   record.bytes = encoded > 0 ? encoded : Number.isFinite(length) && length >= 0 ? length : 0;
-  if (record.bytes > RESOURCE_BODY_MAX || !anyAnalyzerWants(record)) return;
+  // A response with no Content-Encoding whose wire size is not known (0, or negative for a cached response) is "unknown", not raw:
+  // an SVG saved on the conservative brotli basis then, not on the raw one (val6 review 8).
+  if (record.contentEncoding === undefined && encoded <= 0) record.contentEncoding = "unknown";
+  // The wire size: the encoded body when the response is encoded; an unencoded one's body is its wire size.
+  if (record.contentEncoding !== undefined && encoded > 0) record.transferBytes = encoded;
+  else record.transferBytes = record.bytes;
+  // A replay serves the decoded body, so its wire size is the recorded one (replay.ts transferSizesOfHar), when the HAR has it.
+  if (replayTransfer !== undefined) record.transferBytes = replayTransfer;
+  if (record.bytes > RESOURCE_BODY_MAX || !anyAnalyzerWants(record, analyzers)) return;
   const body = await response.body().catch(() => undefined);
   if (body === undefined) return;
   // Playwright's headers can lack a Content-Encoding the server sent (seen on an SVG served as br): a body that decodes
@@ -78,13 +123,22 @@ export async function readResourceBody(record: ResourceRecord, response: Respons
   if (body.length <= RESOURCE_BODY_MAX) record.body = body;
 }
 
-/** What the page shows, read in one page.evaluate after the scroll (see types.ts PageContext). Never throws. */
-export async function readPageContext(page: Page): Promise<PageContextData | undefined> {
+/**
+ * What the page shows, read in one page.evaluate after the scroll (see types.ts PageContext). Never throws. `vendors`: the
+ * embed vendors whose markup and iframes are counted (embeds.ts).
+ */
+export async function readPageContext(page: Page, vendors: readonly EmbedVendor[] = EMBED_VENDORS): Promise<PageContextData | undefined> {
+  const embedVendors = vendors.map((v) => ({ vendor: v.vendor, markup: v.markup, frameHosts: v.frameHosts }));
   return page
-    .evaluate(() => {
+    .evaluate((embedVendors: { vendor: string; markup: string[]; frameHosts: string[] }[]) => {
       const TEXT_MAX = 200_000;
       const MAX_TEXT_ELEMENTS = 6000;
       const unquote = (value: string): string => value.trim().replace(/^["']|["']$/g, "").toLowerCase();
+      // A face's weight as the CSSOM and the rule spell it: "normal" and "bold" are 400 and 700, a rule with none is 400.
+      const weightKey = (value: string): string => {
+        const w = value.trim().toLowerCase();
+        return w === "" || w === "normal" ? "400" : w === "bold" ? "700" : w;
+      };
       const selectorOf = (el: Element): string => {
         const id = /^[A-Za-z][\w-]*$/.test(el.id) ? `#${el.id}` : "";
         const cls = Array.from(el.classList).slice(0, 2).map((c) => `.${c}`).join("");
@@ -134,7 +188,7 @@ export async function readPageContext(page: Page): Promise<PageContextData | und
         for (const rule of Array.from(rules)) {
           if (!(rule instanceof CSSFontFaceRule)) continue;
           const family = unquote(rule.style.getPropertyValue("font-family"));
-          const weight = rule.style.getPropertyValue("font-weight") || "400";
+          const weight = weightKey(rule.style.getPropertyValue("font-weight"));
           const fontStyle = rule.style.getPropertyValue("font-style") || "normal";
           const src = rule.style.getPropertyValue("src");
           const match = /url\(\s*["']?([^"')]+)["']?\s*\)/.exec(src);
@@ -148,7 +202,7 @@ export async function readPageContext(page: Page): Promise<PageContextData | und
       const fontFaces: PageContextData["fontFaces"] = [];
       document.fonts.forEach((face) => {
         const family = unquote(face.family);
-        const info = faceRules.get(`${family}|${face.weight}|${face.style}`);
+        const info = faceRules.get(`${family}|${weightKey(String(face.weight))}|${face.style}`);
         fontFaces.push({
           family,
           weight: face.weight,
@@ -187,8 +241,57 @@ export async function readPageContext(page: Page): Promise<PageContextData | und
         return { ...(src ? { src: new URL(src, document.baseURI).href } : {}), selector: selectorOf(el), ...rectOf(el) };
       });
 
-      return { text, usedFonts, fontFaces, icons, audio, lottie, models };
-    })
+      // The loading reads (see PageContextData): the preloads, what the markup names, the resource timing, the embed markup.
+      const preloads = Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="preload"], link[rel~="modulepreload"]'))
+        .filter((link) => link.href !== "")
+        .slice(0, 200)
+        .map((link) => {
+          const imagesrcset = link.getAttribute("imagesrcset");
+          const media = link.getAttribute("media");
+          const type = link.getAttribute("type");
+          return {
+            rel: (link.getAttribute("rel") ?? "").toLowerCase(),
+            href: link.href,
+            as: (link.getAttribute("as") ?? "").toLowerCase(),
+            ...(imagesrcset ? { imagesrcset } : {}),
+            ...(media ? { media } : {}),
+            ...(type ? { type } : {}),
+          };
+        });
+      const requested = {
+        scripts: Array.from(document.querySelectorAll<HTMLScriptElement>("script[src]"), (el) => el.src).filter((src) => src !== "").slice(0, 500),
+        stylesheets: Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel~="stylesheet"]'), (el) => el.href).filter((href) => href !== "").slice(0, 300),
+      };
+      // Scripts (a framework loader's chunks) have their own cap, so the images before them cannot cut them off.
+      const TIMED = new Set(["img", "css", "link", "script"]);
+      let others = 0;
+      let scripts = 0;
+      const timing = (performance.getEntriesByType("resource") as PerformanceResourceTiming[])
+        .filter((entry) => {
+          if (entry.initiatorType === "script") return scripts++ < 1000;
+          return TIMED.has(entry.initiatorType) && others++ < 600;
+        })
+        .map((entry) => ({ url: entry.name, initiator: entry.initiatorType, start: Math.round(entry.startTime), end: Math.round(entry.responseEnd) }));
+      const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+      const loaded = navigation === undefined ? 0 : navigation.loadEventEnd || navigation.loadEventStart;
+      const loadEventMs = loaded > 0 ? Math.round(loaded) : undefined;
+      const onHost = (host: string, domains: string[]): boolean => domains.some((domain) => host === domain || host.endsWith(`.${domain}`));
+      const embeds = embedVendors.map((vendor) => {
+        const markup = vendor.markup.reduce((sum, selector) => sum + document.querySelectorAll(selector).length, 0);
+        const iframes = Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe")).filter((frame) => {
+          const r = frame.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return false;
+          try {
+            return onHost(new URL(frame.src).hostname.toLowerCase(), vendor.frameHosts);
+          } catch {
+            return false;
+          }
+        }).length;
+        return { vendor: vendor.vendor, markup, iframes };
+      });
+
+      return { text, usedFonts, fontFaces, icons, audio, lottie, models, preloads, requested, timing, loadEventMs, embeds };
+    }, embedVendors)
     .catch(() => undefined);
 }
 

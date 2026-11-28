@@ -66,7 +66,8 @@ describe("hidden bytes count a shared file once", () => {
     expect(imageBytes).toBeGreaterThan(0);
     const hidden = result?.hidden;
     expect(hidden).toBeDefined();
-    expect(hidden!.images).toBe(LAYERS);
+    // The layers share one file: one finding for it (one record per served file, val4 svelte-dev 2, 3), not one per layer.
+    expect(hidden!.images).toBe(1);
     expect(hidden!.bytesPerView).toBeLessThanOrEqual(imageBytes);
     // One file, however many layers use it.
     expect(hidden!.bytesPerView).toBeLessThan(STILL.length * 2);

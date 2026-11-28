@@ -8,11 +8,15 @@ import type { ResultCache } from "../result-cache.js";
 import { isFirstParty, isThirdPartyBlocked, type ThirdPartyPolicy } from "../third-party.js";
 import type { Viewport } from "../types.js";
 import { newResourceRun, withResourceScope, type ResourceRun } from "./cache.js";
-import { ANALYZERS } from "./index.js";
+import { analyzersFor } from "./index.js";
+import type { OptInCheck } from "../checks.js";
 import { ICON_READ_MAX } from "./favicon.js";
 import { completeFontFaces, fontFaceRulesOf, RESOURCE_BODY_MAX, type FontFaceRule } from "./capture.js";
 import type { PageContextData } from "./capture.js";
 import { findingTier, LEAD_BYTES } from "./report.js";
+import { capClaimsPerFile } from "./claims.js";
+import { firstPartyTitle } from "./compression.js";
+import { DEV_SERVER_URL, devServerFindings } from "../js/findings.js";
 import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceKind, ResourceRecord } from "./types.js";
 
 /** The kinds that are weak for their cost: a small saving is a lead, not a headline (the spec: svg minify, lottie, favicon). */
@@ -23,23 +27,119 @@ const WEAK_KINDS: ReadonlySet<ResourceKind> = new Set<ResourceKind>(["svg", "lot
  * finding (the vendor fixes it), and a small saving of a weak-for-cost kind is a lead. The title gets the prefix, the
  * details the flags. Applied once per finding, when it enters the page's findings.
  */
-export function labelFinding(finding: ResourceFinding, pageUrl: string): ResourceFinding {
+export function labelFinding(finding: ResourceFinding, pageUrl: string, late = false): ResourceFinding {
   const thirdParty = finding.url !== "" && !isFirstParty(pageUrl, finding.url);
-  const lead = WEAK_KINDS.has(finding.kind) && finding.savedBytes > 0 && finding.savedBytes < LEAD_BYTES;
-  if (!thirdParty && !lead) return finding;
+  // A late third-party saving is a lead: the same tier and totals as a small weak-kind saving.
+  const lead = (WEAK_KINDS.has(finding.kind) && finding.savedBytes > 0 && finding.savedBytes < LEAD_BYTES) || (late && thirdParty && finding.savedBytes > 0);
+  const lateFirst = late && !thirdParty;
+  if (!thirdParty && !lead && !lateFirst) return finding;
   const prefix = `${thirdParty ? "third-party (ask the vendor): " : ""}${lead ? "lead: " : ""}`;
+  // A third-party file's minify line asks the vendor for its build: the page's own code is not what is unminified (val5 react-dev 8).
+  const fix = thirdParty && finding.details?.minify === true ? finding.fix.map(vendorMinifyLine) : finding.fix;
   return {
     ...finding,
     title: `${prefix}${finding.title}`,
-    details: { ...finding.details, ...(thirdParty ? { thirdParty: true } : {}), ...(lead ? { lead: true } : {}) },
+    fix,
+    details: { ...finding.details, ...(thirdParty ? { thirdParty: true } : {}), ...(lead ? { lead: true } : {}), ...(lateFirst ? { late: true } : {}) },
   };
 }
 
-/** One page view as the phase reads it: the viewport, the captured resources and the page context. */
+const ENABLE_MINIFY = "enable minification for ";
+/** The action line of a third-party minify finding: the vendor serves the minified build (the line's file is the vendor's). */
+function vendorMinifyLine(line: string): string {
+  return line.startsWith(ENABLE_MINIFY) ? `ask the vendor to serve ${line.slice(ENABLE_MINIFY.length)} minified (a third-party file: no change in this repo)` : line;
+}
+
+/**
+ * One saving per file where two resource lines claim the same bytes on different bases (val3 radix-website 7): an SVG's SVGO line
+ * and its compression line. A compression finding is a group (per host and type, or per vendor) summed over its files, so the
+ * file's own share is subtracted from the group and the other files' saving stays. A group left with nothing is dropped.
+ */
+export function oneSavingPerFile(findings: ResourceFinding[]): ResourceFinding[] {
+  const svgUrls = new Set(findings.filter((f) => f.kind === "svg").map((f) => f.url));
+  if (svgUrls.size === 0) return findings;
+  // An uncompressed SVG is saved in raw bytes (its svg finding, basis "raw"). The compression line keeps the file, at the optimised
+  // file's own size: raw after minus brotli after. The two savings then add up to the file's raw before minus its brotli after,
+  // without overlap (val6 review 5). A compressed SVG (basis "served") has no compression line, so it is dropped from the group.
+  const optimised = new Map<string, { url: string; bytes: number; brotli: number; saved: number }>();
+  for (const f of findings) {
+    if (f.kind !== "svg" || f.details?.basis !== "raw") continue;
+    const rawAfter = Number(f.details.rawAfter);
+    const brotliAfter = Number(f.details.brotliAfter);
+    if (!Number.isFinite(rawAfter) || !Number.isFinite(brotliAfter)) continue;
+    optimised.set(f.url, { url: f.url, bytes: rawAfter, brotli: brotliAfter, saved: rawAfter - brotliAfter });
+  }
+  const optimisedOf = new Set(optimised.values());
+  const out: ResourceFinding[] = [];
+  for (const f of findings) {
+    const perFile = f.kind === "compression" ? (f.details?.perFile as { url: string; bytes: number; brotli: number; saved: number }[] | undefined) : undefined;
+    if (perFile === undefined || !perFile.some((p) => svgUrls.has(p.url))) {
+      out.push(f);
+      continue;
+    }
+    const kept = perFile.flatMap((p) => {
+      if (!svgUrls.has(p.url)) return [p];
+      const raw = optimised.get(p.url);
+      return raw !== undefined && raw.saved > 0 ? [raw] : [];
+    });
+    if (kept.length === 0) continue;
+    const bytes = kept.reduce((sum, p) => sum + p.bytes, 0);
+    const brotli = kept.reduce((sum, p) => sum + p.brotli, 0);
+    const saved = kept.reduce((sum, p) => sum + p.saved, 0);
+    if (saved <= 0) continue;
+    const details = { ...f.details, perFile: kept, bytes, brotliBytes: brotli, files: kept.length, urls: kept.map((p) => p.url) };
+    // The optimised SVGs count at their optimised size, not the served one (radix-website-rc8 2): the title and the expected line say so,
+    // so the row does not read as the served 54 KB file it was copied from.
+    const optimisedKept = kept.filter((p) => optimisedOf.has(p));
+    const scope = optimisedKept.length === 0 ? "" : " (the optimised SVG at its optimised size, after the svg line)";
+    const title = (f.details?.host !== undefined
+      ? firstPartyTitle({ count: kept.length, contentType: String(f.details.contentType), host: String(f.details.host), bytes, brotli, saved })
+      : f.title) + (scope === "" ? "" : `; ${scope.trim()}`);
+    const fix = (f.fix ?? []).map((line) =>
+      line.startsWith("expected: ") && optimisedKept.length > 0
+        ? `expected: ${kbOf(brotli)} per view for these files (brotli 11), from ${kbOf(bytes)}${scope}`
+        : line,
+    );
+    out.push({ ...f, url: kept[0].url, bytes, savedBytes: saved, title, fix, details: optimisedKept.length > 0 ? { ...details, optimisedUrls: optimisedKept.map((p) => p.url) } : details });
+  }
+  return out;
+}
+
+const kbOf = (bytes: number): string => `${(bytes / 1024).toFixed(0)} KB`;
+
+/** The order of a page's findings: by tier (see findingTier), then by bytes saved, then by id. */
+export function sortFindings(findings: ResourceFinding[]): ResourceFinding[] {
+  return findings.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+}
+
+/** One page view as the phase reads it: the viewport, the captured resources, the page context and the page's load time. */
 export interface ResourceView {
   viewport: Viewport;
   resources?: ResourceRecord[];
   pageContext?: PageContextData;
+  /** The page's load event, in epoch ms (see ResourceRecord.startedAt). Absent: no response is late. */
+  loadedAt?: number;
+}
+
+/**
+ * A response that starts more than this many ms after the page's load event is late: the scan's network-idle wait is not
+ * recorded, so the window is fixed. A third-party late response is a lead (its saving is not claimed); a first-party one
+ * keeps its claim and is marked details.late. A URL is late when every timed response of it starts late.
+ */
+export const LATE_AFTER_LOAD_MS = 2000;
+
+/** The URLs whose every timed response, in every view, starts late (see LATE_AFTER_LOAD_MS). */
+export function lateUrlsOf(views: ResourceView[]): Set<string> {
+  const allLate = new Map<string, boolean>();
+  for (const view of views) {
+    if (view.loadedAt === undefined) continue;
+    for (const r of view.resources ?? []) {
+      if (r.startedAt === undefined) continue;
+      const late = r.startedAt - view.loadedAt > LATE_AFTER_LOAD_MS;
+      allLate.set(r.url, (allLate.get(r.url) ?? true) && late);
+    }
+  }
+  return new Set([...allLate].filter(([, late]) => late).map(([url]) => url));
 }
 
 /**
@@ -53,6 +153,8 @@ export interface ResourceDeps {
   fetcher: Fetcher;
   allowPrivate: boolean;
   thirdParty?: ThirdPartyPolicy;
+  /** The opt-in checks of the run (--checks): see analyzersFor. Undefined: none. */
+  checks?: ReadonlySet<OptInCheck>;
   /** The run's resource state (the memo of the heavy steps and the --resource-time budget). Undefined: a fresh one per page. */
   run?: ResourceRun;
 }
@@ -76,19 +178,24 @@ export function sniffImageType(body: Buffer): string | undefined {
  */
 function iconUrlsToFetch(view: ResourceView, pageUrl: string): string[] {
   const have = new Set((view.resources ?? []).filter((r) => r.body !== undefined).map((r) => r.url));
-  const declared = (view.pageContext?.icons ?? []).map((icon) => icon.href);
-  const urls = declared.length > 0 ? declared : [new URL("/favicon.ico", pageUrl).href];
+  const icons = view.pageContext?.icons ?? [];
+  // A mask-icon (Safari's pinned tab) is not a favicon and is not fetched.
+  const linked = icons.filter((icon) => !/mask-icon/i.test(icon.rel)).map((icon) => icon.href);
+  // Browsers fetch /favicon.ico when the page links no favicon; an apple-touch-icon alone does not stop that (val6 review 7).
+  const linksFavicon = icons.some((icon) => !/apple-touch|mask-icon/i.test(icon.rel));
+  const urls = linksFavicon ? linked : [...linked, new URL("/favicon.ico", pageUrl).href];
   return [...new Set(urls)].filter((url) => !have.has(url) && /^https?:/i.test(url));
 }
 
-/** The findings of a page's views, from the registered analyzers (see ANALYZERS). */
+/** The findings of a page's views, from the analyzers the run's checks turn on (see analyzersFor). */
 export function analyzeResources(views: ResourceView[], pageUrl: string, deps: ResourceDeps): Promise<ResourceFinding[]> {
-  return runPhaseWith(ANALYZERS, views, pageUrl, deps);
+  return runPhaseWith(analyzersFor(deps.checks), views, pageUrl, deps);
 }
 
 /** The phase over the given analyzers: the same merge for any list (the tests run one analyzer through it). */
 export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: ResourceView[], pageUrl: string, deps: ResourceDeps): Promise<ResourceFinding[]> {
   const run = deps.run ?? newResourceRun();
+  const late = lateUrlsOf(views);
   return withResourceScope(deps.cache, async () => {
     // Icons are fetched once per run (a favicon is shared by the pages of a site), and the fetches of a view run at once.
     const fetchIcon = (url: string): Promise<Buffer | undefined> => {
@@ -118,7 +225,7 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
     for (const view of views) {
       const records: ResourceRecord[] = [];
       for (const r of view.resources ?? []) {
-        const needsBody = r.body === undefined && r.status >= 200 && r.status < 300 && r.bytes <= REFETCH_MAX_BYTES && analyzers.some((a) => a.wants(r));
+        const needsBody = r.body === undefined && r.status >= 200 && r.status < 300 && r.bytes <= REFETCH_MAX_BYTES && analyzers.some((a) => a.needsBody !== false && a.wants(r));
         const blocked = deps.thirdParty !== undefined && isThirdPartyBlocked(deps.thirdParty, { pageUrl: r.pageUrl, requestUrl: r.url, resourceType: r.resourceType, subFrame: false });
         if (needsBody && !blocked) {
           const body = await bodyOf(r.url);
@@ -183,7 +290,7 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
         }
         for (const finding of found) {
           const prev = byId.get(finding.id);
-          if (prev === undefined || finding.bytes > prev.bytes) byId.set(finding.id, labelFinding(finding, pageUrl));
+          if (prev === undefined || finding.bytes > prev.bytes) byId.set(finding.id, labelFinding(finding, pageUrl, late.has(finding.url)));
           const seen = foundIn.get(finding.id) ?? new Set<string>();
           seen.add(view.viewport.name);
           foundIn.set(finding.id, seen);
@@ -192,7 +299,10 @@ export async function runPhaseWith(analyzers: ResourceAnalyzer[], views: Resourc
     }
     // A finding about what a viewport shows (details.perViewport "all", e.g. an unused font face) is kept only when every
     // viewport reports it. Savings come first (first-party, then third-party, then leads), informational findings last.
-    const kept = [...byId.values()].filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
-    return kept.sort((a, b) => findingTier(a) - findingTier(b) || b.savedBytes - a.savedBytes || a.id.localeCompare(b.id));
+    const devServer = views.some((v) => (v.resources ?? []).some((r) => DEV_SERVER_URL.test(r.url)));
+    const deduped = oneSavingPerFile([...byId.values()]);
+    const kept = (devServer ? devServerFindings(deduped) : deduped).filter((f) => f.details?.perViewport !== "all" || (foundIn.get(f.id)?.size ?? 0) === views.length);
+    // One claim per byte across the kinds on a file (see claims.ts), so the page's total never counts a file's bytes twice.
+    return sortFindings(capClaimsPerFile(kept));
   }, run);
 }

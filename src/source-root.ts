@@ -76,3 +76,17 @@ export async function unreadSourceNote(files: readonly string[], start: string, 
 export async function isFolder(path: string): Promise<boolean> {
   return (await kindAt(path)) === "dir";
 }
+
+/**
+ * The project root of a run, for the import locators (js/locate-imports.ts): the given --root (absolute), else the nearest folder
+ * among `cwd` and its ancestors that holds a project marker. Undefined when there is none: then no locator is filled.
+ */
+export async function projectRootFor(cwd: string, explicit?: string): Promise<string | undefined> {
+  if (explicit !== undefined) return resolve(explicit);
+  for (const dir of ancestorsOf(cwd)) {
+    for (const marker of PROJECT_MARKERS) {
+      if ((await kindAt(join(dir, marker))) !== undefined) return dir;
+    }
+  }
+  return undefined;
+}

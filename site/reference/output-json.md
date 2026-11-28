@@ -58,6 +58,7 @@ read the same numbers.
 | `exactEstPct` | the estimated saving (primary): the smaller-file part plus the re-encode part, as a percentage of the image bytes |
 | `fixablePct` | the same savings as a share of the bytes of the images that have a saving |
 | `sharpnessKB` | sharpness growth, in KB per view |
+| `imageUrlSetHash` | sha256 of the sorted, unique image URLs (query included) over all viewports. Two runs of one page with different hashes have different image sets (a page variant), which `scripts/repeat-diff.mjs` reports |
 | `aggressiveExactEstPct` | only with `--aggressive` |
 
 ## perViewport
@@ -93,6 +94,7 @@ One entry per viewport name. Each has:
 | `estSaved` | est. bytes saved on this image |
 | `estAggressiveSaved` | only with `--aggressive` |
 | `sharpnessGrowth` | sharpness growth in bytes for this image |
+| `sharpnessGrowthApprox` | `true` when the sharpness growth was not measured (an estimate, marked `est.` in the hints and the summary) |
 | `group` | the key of the group the image belongs to |
 | `quality` | `current`, `qualityAssumed`, `target`, `format` and `sampled`, when a quality estimate was made; `sweep: "skipped-small"` when the served file was under 2 KB and was not swept (it gets its group's ratio, if any) |
 | `qualityNA` | true when the quality could not be scored |
@@ -260,6 +262,7 @@ Each node in `nodes`:
 | `format` | the best format for the image. `avif` for a JPEG or PNG that has a saving |
 | `bytes.saved` | the bytes the fix saves per page view, averaged over the viewports |
 | `bytes.addedForSharpness` | the bytes the fix adds on undersized images, per page view |
+| `bytes.notShown` | the bytes loaded but not shown, apart from `bytes.saved`. `bytes.saved` stays 0 for them, because a lazy or removal fix is not measured |
 | `bytes.resize` | the part of `saved` that is a smaller file at the same format (an estimate), for a plain image with no `srcset`. `sizes` is then 0 and `quality` 0. Absent for any other image |
 | `srcset` | a plain image with no `srcset` (`<img>` with no `srcset` attribute, from a same-origin file or an unknown CDN host, on a page without Next.js detected): `widths` (the device-pixel widths of the variants to serve, 1 to 3, each rounded up to 10 px and never above the file's width), `largest` (the largest device px any viewport needs) and `sizes` (the measured `sizes` value, when one passed the check) |
 | `cdnQuality` | present on a CDN's auto quality (`q_auto`): `handled` (`true` when the CDN's quality is left alone, because its estimated saving is below a tenth of the group's served bytes; that saving is then not counted), and `saved`, the group's estimated quality saving per view |
@@ -321,7 +324,7 @@ neither field and is read as having no media.
 | `videos[].levers` | the audio track, the loading cost, a missing AV1 codec, a missing poster, and `info` (frame rate, duration, source width: informational, never in the claim) |
 | `videos[].estimate` | the chosen candidate: `codec`, `width`, `quality`, `bytes` (an estimate from 2 s samples; `measuredBytes` is what the encoder wrote, which differs for an NVENC encode) |
 | `videos[].steps` | the lever steps, which sum to the claimed saving |
-| `videos[].notEncoded` | why no encode was made (for example `over --media-budget` or `third-party blocked`, or `never-shown` for a video no viewport shows) |
+| `videos[].notEncoded` | why no encode was made (for example `over --media-budget`, `time-limit` when a search was cut short by the time limit (no partial quality is kept), `third-party blocked`, or `never-shown` for a video no viewport shows) |
 | `videos[].hidden` (0.3) | loaded but not shown: the copies the browser fetched bytes for while hidden. The same fields as `images[].hidden` (`reasons`, `inPanel`, `viewports`, `shownIn`, `of`, `widths`, `action` as `responsive`, `lazy` or `never-shown-on-load`, `perViewBytes`). Not part of `bytes.perView`. Absent when no copy was fetched while hidden |
 | `videos[].hidden.copies` (0.3) | each hidden copy the browser fetched bytes for: `viewport`, `src` (its URL), `bytes` (what that viewport loaded for it) and `reason`. The copies' bytes at a viewport add up to the fix's `perViewBytes` times the viewport count, over the viewports they hide |
 | `videos[].perViewport[].hidden` (0.3) | the reason the video is not shown at that viewport (`display`, `visibility`, `opacity`, `zero-size`, `clipped`); absent when shown |
@@ -338,7 +341,7 @@ the image totals). It is absent when the scan ran with `--no-resources`. Each fi
 | field | meaning |
 | --- | --- |
 | `id` | stable across viewports: `compression:<hash>` (a host and content type group) or `favicon:<hash>` (the icon URL) |
-| `kind` | `compression` (text served without `Content-Encoding`) or `favicon` (an icon over its size limit) |
+| `kind` | `compression` (text served without `Content-Encoding`), `favicon` (an icon over its size limit), `font`, `lottie`, `svg`, `model`, `audio`, `loading` (a page's loading finding, described under Loading findings below), or `js` and `css` (JavaScript and CSS findings, described under JavaScript and CSS below) |
 | `url` | the file (for a compression group, its largest member) |
 | `bytes` | bytes per view, as fetched (decoded) |
 | `savedBytes` | bytes per view the fix saves: measured by a brotli-11 encode (compression) or a PNG re-encode at 32 px or 180 px (favicon); `0` when none |
@@ -353,6 +356,51 @@ Two flags on a finding's `details` say where it belongs: `thirdParty: true` (the
 the page; the title starts "third-party (ask the vendor):", and the totals report it apart from first-party savings) and
 `lead: true` (a small saving, under 5 KB, of a kind that is weak for its cost: SVG, Lottie, favicon). Leads and
 informational findings sort after the savings.
+
+## Loading findings (0.4.0)
+
+A loading finding is a `resources` entry with `kind: "loading"`. Its `savedBytes` is the bytes per view the fix avoids, or `0`
+for an LCP-path finding, which is about when the image loads. Its `details` hold:
+
+| field | meaning |
+| --- | --- |
+| `details.check` | `lcp-lazy` (the LCP image has `loading="lazy"`), `lcp-priority` (the LCP has no priority: `details.reason` is `late`, `js-inserted` or `css-background`), `video-preload` (a large or poster-less preload), `unused-preload` (no view uses the file), `media-preload` (used only at other viewports), or `embed-no-embed` |
+| `details.viewports` | the viewports where the finding holds |
+| `details.lcpPath` | `true` when the finding concerns the LCP |
+| `details.preload`, `details.poster` | for `video-preload`: the `preload` kind, and whether the video has a poster |
+| `details.as` | for a preload: `font`, `image`, `script` or `style` |
+| `details.usedAt` | for `media-preload`: the viewports that use the file |
+| `details.vendor` | for `embed-no-embed`: `x`, `instagram`, `tiktok` or `facebook`; the finding is also `thirdParty: true` |
+| `locator` | `selector`, and `file` and `line` when the element resolves |
+
+## JavaScript and CSS (0.4.0)
+
+JS and CSS findings are `resources` entries with `kind` `js` (a script, or a module or package in one) or `css` (a stylesheet).
+Each has `id`, `kind`, `url`, `bytes` (the transfer bytes of the file, per view), `savedBytes` (per view), `estimate`, `title`,
+`fix` (lines) and `details`. Ids are `<kind>:<hash>` for a file, and `<kind>:<tag>:<hash>` for the others, where the tag is
+`never`, `dup`, `polyfill`, `vendor`, `unused` or `minify`.
+
+| `details` field | in | meaning |
+| --- | --- | --- |
+| `unusedShare`, `totalBytes`, `usedBytes` | file (`js:` or `css:` with the file hash) | the unused share of the file on the page, its size and its used size, in code units |
+| `module`, `package`, `version`, `routeType`, `routePages` | did not run during load | the source module (`src/...` or `pkg:<name>`), its package and version, the route type, and the pages of that route type |
+| `kind`, `module`, `chunks`, `copies` | duplicates | `versions` (one package at two or more versions) or `chunks` (one module in two or more chunks) |
+| `polyfill`, `module` | polyfill | the polyfill's name, and its module when it is a module (absent for a whole file) |
+| `sourceBytes`, `minifiedBytes` | minify | the file's size and the estimated minified size (the saving is an estimate) |
+| `vendor`, `domain`, `pages`, `usedShare` | vendor | the vendor's name, its registrable domain, the pages it loads on, and its used share |
+| `pages`, `usedShare` | unused everywhere | the pages the file or vendor loads on (all of them), and its used share |
+| `thirdParty` | any | `true` when the file is on another registrable domain than the page (the title says "ask the vendor") |
+
+A did-not-run-during-load finding gets `locator: { file, line }` in an `audit` or `check` run with a project root: the first static import of
+the module, or of the package, in the project. Other runs leave it out. The JSON has every JS and CSS finding of a page; the
+text output shows the 10 heaviest.
+
+A page file may also have `jsNotes`: an array of strings, absent when there are none. The notes of the JavaScript and CSS check
+that are not findings: the "did not run during load" check of a route type with too few scanned pages to judge (`not judged:
+"did not run during load" check for <route> has 1 scanned page of its route type (needs 2)`), and the dev-server build note (`dev-server build code not judged; scan a production build`). A note is not in
+`resources`, the hints, the totals or any saving; it is text for the reader. The text output prints each one as
+`JavaScript: <note>`.
+
 ## Fonts (0.3.0)
 
 Font findings are the `resources` entries with `kind: "font"` (the same shape as every resource finding: `id`, `url`,
@@ -402,3 +450,32 @@ table, with each page's top groups and the method. The CI action posts that Mark
 An image record's `fix` may carry `noSaving`: the reason a proposed `sizes` was left out (its predicted outcome adds
 bytes, or changes no bytes). In that case `fix.sizes` is absent and `fix.bytes.sizes` is 0. The reason also appears in the
 record's `evidence.notes`.
+
+## Diff (0.4.0)
+
+A diff check (`check` or `audit` with `--since` or `--changed-files`) writes a `diff` object into `run.json`. It is absent from
+other runs.
+
+- `base`: `"base-scan <dir>"`, `"base-url <origin>"`, or `"none"` (touched and untouched only, no comparison).
+- `head`: the site or list the run checked, as given.
+- `since`: the git ref of `--since`, or `null` for `--changed-files`.
+- `pages[]`: each picked page: `url`, and `reasons` (why it was picked: `route file <file>`, `imports <changed> via <file>`,
+  `references <path> in <file>`, `asset <path> loaded by the base scan`, `agent: <why>`, or `agent`).
+- `findings[]`: every classified finding: `class` (`added`, `grew`, `fixed`, `touched`, `untouched` or `failed`), `delta`
+  (bytes per view, negative when fixed; for a grew finding the larger growth, for a fixed one the more negative change),
+  and `item`:
+  - `item.key`: the finding's key on the page: the image join key, `video:<url>`, or `<kind>:<url>` (with an id suffix when a
+    URL has several findings);
+  - `item.page`: the head page URL;
+  - `item.bytesPerView`, `item.saving`: the bytes per view and the saving per view, in bytes;
+  - `item.file`, `item.line`: the source location, when it resolved;
+  - `item.assetPath`: the `public/` file the finding loads, when the repo has it;
+  - `item.variant`: present when the page varies between runs.
+- `unmapped[]`: changed files that map to no page: `{ file, why }`, where `why` is `no page`, `not a page file`,
+  `dynamic route, no known URL` or `unresolved import`.
+- `capped[]`: picked pages over `--max-pages`: `{ url, reasons }`.
+- `siteWide[]`: site-wide changes: `{ file, reason }`. With a base, when any is present, `pages` is the sample (see `sample`). Without a base, the run used the sampled check and `pages` is empty.
+- `sample`: `{ sampled, listed }`. Present when a site-wide sample is diffed. `sampled` is how many URLs the sample holds, `listed` how many URLs were listed.
+
+The rendered hint lines are not in the JSON. `hints --diff <run dir>` prints them from `diff-hints.txt`.
+

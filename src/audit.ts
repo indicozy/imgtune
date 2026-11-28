@@ -13,7 +13,10 @@ import { isLocalTarget } from "./address.js";
 import { learnedValues, matchRoute, routeFileOf, routesFromFiles, seedUrlsOf, staticRouteUrls, type AppRoute } from "./app-routes.js";
 import { CRAWL_DEPTH, crawlSite } from "./crawl.js";
 import { nextQualities } from "./next-config.js";
-import { DEFAULT_CHECK_SAMPLE, finishCheck, parseCheckFlags, routeMapOf, sampleUrls, scanCheckPages, type CheckArgs, type CheckSettings } from "./check.js";
+import { DEFAULT_CHECK_SAMPLE, diffResultOf, finishCheck, parseCheckFlags, routeMapOf, sampleUrls, scanCheckPages, writeRunIndex, type CheckArgs, type CheckSettings } from "./check.js";
+import { DIFF_USAGE } from "./diff/flags.js";
+import { planDiff, type DiffPlan } from "./diff/run.js";
+import { type DiffRun } from "./diff/result.js";
 import { groupRoutes, routeGrouping, type RouteGrouping, type RouteMapRule, type RouteOf } from "./routes.js";
 import { urlsFromSource } from "./urls.js";
 import { devUrlOf, type RunManifest } from "./run.js";
@@ -28,7 +31,7 @@ export const DEFAULT_AUDIT_DIR = ".imgtune/audit";
 const SOURCE_DIRS = ["app", "src/app", "pages", "src/pages"];
 
 const AUDIT_USAGE =
-  "usage: imgtune audit --app <dir> --prod <origin> [--dev <origin>] [--urls-from <file|sitemap-url>] [--max-locales N] [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--qualities list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--ignore-robots] [--storage-state file] [--block-third-party] [--allow-host h1,h2]";
+  `usage: imgtune audit --app <dir> --prod <origin> [--dev <origin>] [--urls-from <file|sitemap-url>] [--max-locales N] [--sample-per-pattern N] [--deep N] [--route-map file] [--out dir] [--qualities list] [--checks list] [--gpu] [--gpu-device n] [--page-concurrency N] [--idle-timeout ms] [--no-cache] [--no-resources] [--ignore-robots] [--storage-state file] [--block-third-party] [--allow-host h1,h2] ${DIFF_USAGE}`;
 
 /** The values of a dynamic first segment (`[store]`, `[locale]`) the crawl expands, when --max-locales is not given. */
 export const DEFAULT_MAX_LOCALES = 3;
@@ -239,6 +242,7 @@ async function preflight(
   const pages = await runScan([`${prod}/`], {
     cwd,
     log,
+    locateImports: true,
     storageState,
     cache: !settings.noCache,
     ignoreRobots: settings.ignoreRobots,
@@ -324,6 +328,7 @@ async function locateDeep(input: {
 /** `imgtune audit`: the arguments after `audit`. Writes the audit directory and returns the terminal text and the exit code. */
 export async function auditCommand(argv: string[], cwd: string, log: (message: string) => void): Promise<{ output: string; exitCode: number }> {
   const args = parseAuditArgs(argv);
+  if (args.flags.markdown !== undefined) throw new Error("--markdown is for check: audit writes its report in the run folder");
   const started = new Date();
   const appRoot = resolve(cwd, args.app);
   const outRoot = resolve(cwd, args.flags.out ?? join(DEFAULT_AUDIT_DIR, stamp(started)));
@@ -350,7 +355,18 @@ export async function auditCommand(argv: string[], cwd: string, log: (message: s
   const routeFiles = routeFilesByType(fullRoutes, appRoutes);
   const sample = args.flags.samplePerPattern ?? DEFAULT_CHECK_SAMPLE;
   const picked = sampleUrls(listed, fullRoutes, sample, log);
-  const scans = await scanCheckPages({ cwd, log, outRoot, urls: picked.urls, routes: picked.routes, settings, storageState });
+  // A diff run (--since, --changed-files) full-scans the pages the pick chose; a site-wide change with no base keeps the sampled check.
+  const plan: DiffPlan | undefined = args.flags.diff !== undefined ? await planDiff({ cwd, options: args.flags.diff, urls: listed, agent: [], samplePerPattern: sample, routeMap, log }) : undefined;
+  const diffRunning = plan !== undefined && plan.diffed;
+  const scanUrls = plan !== undefined && diffRunning ? plan.scanUrls : picked.urls;
+  const scanRoutes = plan !== undefined && diffRunning ? groupRoutes(scanUrls, { routeMap }) : picked.routes;
+  const scans = await scanCheckPages({ cwd, log, outRoot, urls: scanUrls, routes: scanRoutes, settings, storageState, deepAll: diffRunning });
+  if (args.flags.writeIndex === true) await writeRunIndex(cwd, scans.deep, log);
+  const diffCommands: RunManifest["commands"] = [];
+  const diff: DiffRun | undefined =
+    plan !== undefined
+      ? await diffResultOf({ cwd, log, outRoot, args: args.flags, plan, scans, routeMap, storageState, headLabel: args.prod, extraCommands: diffCommands })
+      : undefined;
 
   // 4. Locate the deep pages on the dev server, when --dev is given.
   const warnings: string[] = [];
@@ -387,11 +403,14 @@ export async function auditCommand(argv: string[], cwd: string, log: (message: s
     scans,
     storageState: args.flags.storageState !== undefined,
     extraPhases,
-    extraCommands,
+    extraCommands: [...extraCommands, ...diffCommands],
     warnings,
     qualitiesNote: quality.note,
     dev: args.dev,
     routeFiles,
+    diff,
+    failOnAdded: args.flags.diff?.failOnAdded,
+    failOver: args.flags.failOver,
   });
   return { output: finished.output, exitCode: finished.exitCode };
 }

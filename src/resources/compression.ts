@@ -2,8 +2,9 @@
 // brotli-11 length (a real encode; a body over SAMPLE_BYTES is encoded in part and extrapolated, labelled an estimate).
 // Findings are grouped per host and content type: one server or CDN setting covers the group.
 import { brotliCompressSync, constants } from "node:zlib";
-import type { ResourceAnalyzer, ResourceFinding, ResourceRecord } from "./types.js";
+import type { PageContext, ResourceAnalyzer, ResourceFinding, ResourceRecord } from "./types.js";
 import { digestOf, heavyValue } from "./cache.js";
+import { isFirstParty, siteDomainOf } from "../third-party.js";
 
 /** Responses smaller than this are not worth a setting: the saving is below a packet. */
 export const MIN_BYTES = 1024;
@@ -59,41 +60,104 @@ function hostOf(url: string): string {
   }
 }
 
+/** The vendor of a third-party file: its registrable domain (siteDomainOf), so its subdomains are one vendor. */
+function vendorOf(url: string): string {
+  try {
+    return siteDomainOf(new URL(url).hostname);
+  } catch {
+    return "unknown host";
+  }
+}
+
+/** A member of the analysis: a file with its numbers, and its vendor when it is on another site than the page. */
+function memberOf(
+  r: ResourceRecord,
+  ctx: PageContext,
+  numbers: { bytes: number; saved: number; brotli: number; estimate: boolean },
+): Member {
+  const vendor = isFirstParty(ctx.url, r.url) ? undefined : vendorOf(r.url);
+  return { url: r.url, host: hostOf(r.url), contentType: r.contentType, ...numbers, vendor };
+}
+
 /** The cheap filter: an uncompressed text-like response of at least MIN_BYTES, successful, under the body cap. */
 export function wantsRecord(r: ResourceRecord): boolean {
   return r.contentEncoding === undefined && r.status >= 200 && r.status < 300 && isTextLike(r.contentType) && r.bytes >= MIN_BYTES && r.bytes <= 20 * 1024 * 1024;
 }
 
+interface Member {
+  url: string;
+  host: string;
+  contentType: string;
+  bytes: number;
+  saved: number;
+  brotli: number;
+  estimate: boolean;
+  /** The vendor (registrable domain) when the file is on another site than the page; undefined for a first-party file. */
+  vendor?: string;
+}
+
+/** The title of a first-party compression group (also re-rendered when a file leaves the group). */
+export function firstPartyTitle(g: { count: number; contentType: string; host: string; bytes: number; brotli: number; saved: number }): string {
+  return `${g.count} ${g.contentType} file(s) from ${g.host} sent uncompressed: ${kb(g.bytes)}, brotli would send ${kb(g.brotli)} (saves ~${kb(g.saved)})`;
+}
+
+/** The file-name extensions a static file is served under (a file on disk, which a static-file setting compresses). */
+const STATIC_EXTENSION = /\.(html?|json|webmanifest|xml|txt|css|m?js|svg|map)$/i;
+
+/**
+ * Whether a URL is a dynamic server response rather than a static file (val4 review 7): an HTML or JSON URL with no file extension
+ * (a route such as `/` or `/blog`), or a JSON route whose name starts with `_` (a framework's payload, `/_payload.json`). A URL with a
+ * static file extension is a file on disk.
+ */
+export function isDynamicResponse(url: string, contentType: string): boolean {
+  if (!/html|json/.test(contentType)) return false;
+  let name: string;
+  try {
+    name = new URL(url).pathname.split("/").pop() ?? "";
+  } catch {
+    return false;
+  }
+  if (name === "" || !name.includes(".")) return true;
+  if (/^_.*\.json$/i.test(name)) return true;
+  return !STATIC_EXTENSION.test(name);
+}
+
+/**
+ * The fix lines of a first-party compression group, by path (review 7): a group of static files gets the static-file setting only;
+ * a group with a dynamic response (see isDynamicResponse) gets both lines, since the URL may be either: the static setting for a file
+ * on disk, and the response middleware or host setting for a server response.
+ */
+export function compressionFixOf(list: { url: string; contentType: string }[], host: string, contentType: string): string[] {
+  const dynamic = list.some((m) => isDynamicResponse(m.url, m.contentType));
+  const staticLine = `enable brotli (or gzip) for ${contentType} responses from ${host} at the server or CDN (nginx: \`brotli on; brotli_types ${contentType};\` or \`gzip on; gzip_types ${contentType};\`)`;
+  const dynamicLine = `enable compression for the server responses: in the server's response middleware or the host's setting (a static-file setting does not reach them); then re-scan`;
+  if (!dynamic) return [staticLine];
+  return [`if this is a static file: ${staticLine}`, `if this is a server response (a rendered page or a route): ${dynamicLine}`];
+}
+
 export const analyzer: ResourceAnalyzer = {
   kind: "compression",
   wants: wantsRecord,
-  async analyze(records: ResourceRecord[]): Promise<ResourceFinding[]> {
+  async analyze(records: ResourceRecord[], ctx: PageContext): Promise<ResourceFinding[]> {
     try {
-      interface Member {
-        url: string;
-        host: string;
-        contentType: string;
-        bytes: number;
-        saved: number;
-        brotli: number;
-        estimate: boolean;
-      }
       const members: Member[] = [];
       for (const r of records) {
         if (!wantsRecord(r)) continue;
         if (r.body === undefined) {
           // No body: the headers and the size decide the finding, and the brotli size is estimated (never claimed as measured).
           const brotli = Math.round(r.bytes * TYPICAL_BROTLI_RATIO);
-          members.push({ url: r.url, host: hostOf(r.url), contentType: r.contentType, bytes: r.bytes, saved: Math.max(0, r.bytes - brotli), brotli, estimate: true });
+          members.push(memberOf(r, ctx, { bytes: r.bytes, saved: Math.max(0, r.bytes - brotli), brotli, estimate: true }));
           continue;
         }
         const { bytes: brotli, estimate } = await brotliSizeOf(r.body);
         const bytes = r.body.length;
-        members.push({ url: r.url, host: hostOf(r.url), contentType: r.contentType, bytes, saved: Math.max(0, bytes - brotli), brotli, estimate });
+        members.push(memberOf(r, ctx, { bytes, saved: Math.max(0, bytes - brotli), brotli, estimate }));
       }
+      // First-party files group per host and content type (one setting covers them). Third-party files group per vendor:
+      // one finding per vendor on the page, since the vendor sets the header for all its files.
       const groups = new Map<string, Member[]>();
       for (const m of members) {
-        const key = `${m.host}\n${m.contentType}`;
+        const key = m.vendor !== undefined ? `vendor\n${m.vendor}` : `${m.host}\n${m.contentType}`;
         groups.set(key, [...(groups.get(key) ?? []), m]);
       }
       const findings: ResourceFinding[] = [];
@@ -103,8 +167,33 @@ export const analyzer: ResourceAnalyzer = {
         const bytes = list.reduce((sum, m) => sum + m.bytes, 0);
         const brotli = list.reduce((sum, m) => sum + m.brotli, 0);
         const largest = [...list].sort((a, b) => b.bytes - a.bytes);
-        const { host, contentType } = largest[0];
         const estimate = list.some((m) => m.estimate);
+        const vendor = largest[0].vendor;
+        if (vendor !== undefined) {
+          // No prefix in the title: labelFinding adds "third-party (ask the vendor): " (the URL is on another site).
+          findings.push({
+            id: `compression:${digestOf(key).slice(0, 16)}`,
+            kind: "compression",
+            url: largest[0].url,
+            bytes,
+            savedBytes: saved,
+            estimate,
+            title: `${vendor} serves ${list.length} uncompressed file(s), ${kb(bytes)}, brotli would save ~${kb(saved)}`,
+            fix: [
+              `ask ${vendor} to serve these files with brotli or gzip (its CDN or server setting); expected: ${kb(brotli)} per view for these files, from ${kb(bytes)}`,
+            ],
+            details: {
+              vendor,
+              // One type per field, as in the first-party findings: files is the count, urls the list of the files.
+              files: list.length,
+              urls: list.map((m) => m.url),
+              bytes,
+              brotliBytes: brotli,
+            },
+          });
+          continue;
+        }
+        const { host, contentType } = largest[0];
         findings.push({
           id: `compression:${digestOf(key).slice(0, 16)}`,
           kind: "compression",
@@ -112,11 +201,8 @@ export const analyzer: ResourceAnalyzer = {
           bytes,
           savedBytes: saved,
           estimate,
-          title: `${list.length} ${contentType} file(s) from ${host} sent uncompressed: ${kb(bytes)}, brotli would send ${kb(brotli)} (saves ~${kb(saved)})`,
-          fix: [
-            `enable brotli (or gzip) for ${contentType} responses from ${host} at the server or CDN (nginx: \`brotli on; brotli_types ${contentType};\` or \`gzip on; gzip_types ${contentType};\`)`,
-            `expected: ${kb(brotli)} per view for these files (brotli 11), from ${kb(bytes)}`,
-          ],
+          title: firstPartyTitle({ count: list.length, contentType, host, bytes, brotli, saved }),
+          fix: [...compressionFixOf(list, host, contentType), `expected: ${kb(brotli)} per view for these files (brotli 11), from ${kb(bytes)}`],
           details: {
             host,
             contentType,
@@ -124,6 +210,8 @@ export const analyzer: ResourceAnalyzer = {
             bytes,
             brotliBytes: brotli,
             urls: largest.slice(0, MAX_URLS).map((m) => m.url),
+            // Each file's own figures, so a finding can drop one file's share from the group (see oneSavingPerFile in phase.ts).
+            perFile: list.map((m) => ({ url: m.url, bytes: m.bytes, brotli: m.brotli, saved: m.saved })),
           },
         });
       }

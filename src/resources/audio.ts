@@ -65,7 +65,8 @@ function formatBytes(n: number): string {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function isAudioRecord(r: ResourceRecord): boolean {
+/** Whether a response is an audio file (not an adaptive-stream piece). */
+export function isAudioRecord(r: ResourceRecord): boolean {
   if (SEGMENT_PATH.test(new URL(r.url).pathname)) return false;
   return r.contentType.startsWith("audio/") || AUDIO_EXTS.has(extOf(r.url));
 }
@@ -193,7 +194,27 @@ async function analyzeOne(r: ResourceRecord, ctx: PageContext, ffmpegOk: boolean
       }
     }
 
-    if (!reportReencode && !eager) return undefined;
+    if (!reportReencode && !eager) {
+      // A probed file with no saving is one informational line (no claim), so the file is not silent under --checks audio.
+      const kbNow = Math.round(perView / 1024);
+      const reason = !wantsReencode
+        ? "bitrate and channels within the target"
+        : encodedFull === undefined
+          ? "re-encode not measured"
+          : `re-encode saves under ${formatBytes(MIN_SAVING_BYTES)} and ${Math.round(MIN_SAVING_SHARE * 100)}%`;
+      return {
+        id: `audio:${hashUrl(r.url)}`,
+        kind: "audio",
+        url: r.url,
+        bytes: perView,
+        savedBytes: 0,
+        estimate: false,
+        title: `audio ${name}: ${kbNow} KB, no saving (${reason})`,
+        fix: [],
+        details: { ...details, reason },
+        ...(selector !== undefined ? { locator: { selector } } : {}),
+      };
+    }
 
     const channelsArg = mono ? " -ac 1" : "";
     const fix: string[] = [];
@@ -237,6 +258,44 @@ async function analyzeOne(r: ResourceRecord, ctx: PageContext, ffmpegOk: boolean
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+/**
+ * The audio check off (no --checks audio): each audio file the page loaded is one informational line, its size and no
+ * claim. The re-encode and the lazy-load fix need the audio check. Reads no body, so none is fetched for it.
+ */
+export const offAnalyzer: ResourceAnalyzer = {
+  kind: "audio",
+  needsBody: false,
+  wants(r: ResourceRecord): boolean {
+    try {
+      return isAudioRecord(r);
+    } catch {
+      return false;
+    }
+  },
+  async analyze(records: ResourceRecord[]): Promise<ResourceFinding[]> {
+    const out: ResourceFinding[] = [];
+    for (const r of records) {
+      try {
+        if (!isAudioRecord(r)) continue;
+        out.push({
+          id: `audio:${hashUrl(r.url)}`,
+          kind: "audio",
+          url: r.url,
+          bytes: r.bytes,
+          savedBytes: 0,
+          estimate: false,
+          title: `audio ${fileName(r.url)}: ${Math.round(r.bytes / 1024)} KB loaded on page load (audio checks are off; --checks audio measures it)`,
+          fix: ["rerun with --checks audio to measure the Opus re-encode and the lazy-load fix"],
+          details: { fetchedBytes: r.bytes, checks: "off" },
+        });
+      } catch {
+        // One unreadable record does not drop the others.
+      }
+    }
+    return out;
+  },
+};
 
 export const analyzer: ResourceAnalyzer = {
   kind: "audio",

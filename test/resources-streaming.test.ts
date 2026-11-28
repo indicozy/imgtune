@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runScan } from "../src/remote.js";
 import { readResourceBody } from "../src/resources/capture.js";
+import { analyzersFor } from "../src/resources/index.js";
 import type { ResourceRecord } from "../src/resources/types.js";
 import type { Viewport } from "../src/types.js";
 
@@ -71,7 +72,7 @@ describe("the body of a captured response (readResourceBody)", () => {
   it("keeps an uncompressed response uncompressed when its reported wire size is close to the body", async () => {
     const body = Buffer.alloc(260_470, 0x7b);
     const record = blank();
-    await readResourceBody(record, fakeResponse(body, 260_000));
+    await readResourceBody(record, fakeResponse(body, 260_000), analyzersFor(undefined));
     expect(record.contentEncoding).toBeUndefined();
     expect(record.body?.length).toBe(260_470);
   });
@@ -79,7 +80,7 @@ describe("the body of a captured response (readResourceBody)", () => {
   it("marks a response compressed on the wire (wire under half the body) as unknown-encoded", async () => {
     const body = Buffer.alloc(260_470, 0x7b);
     const record = blank();
-    await readResourceBody(record, fakeResponse(body, 40_000));
+    await readResourceBody(record, fakeResponse(body, 40_000), analyzersFor(undefined));
     expect(record.contentEncoding).toBe("unknown");
   });
 });

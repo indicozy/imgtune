@@ -67,11 +67,6 @@ export interface CandidateResult {
   /** The VMAF bar this result was judged against (the requested bar; VMAF is not relativised). */
   vmafBar: number;
   estimate: true;
-  /**
-   * Set when the search ended at its deadline with this as its best passing quality so far: a result of a search cut short,
-   * not of a finished one. Reports label it (estLabel); it is not cached as a finished search.
-   */
-  timeLimited?: true;
   /** Always false: the encodes drop audio, and the audio saving is attributed separately. */
   audio: boolean;
   /**
@@ -1193,9 +1188,9 @@ function clipSeconds(durationS: number, count: number): number[] {
  * monotonically, so the bisection keeps the passing side and narrows toward the cheapest passing quality.
  *
  * The samples are local files (cutSamples). Each step encodes every sample at the width, scores VMAF and the guard,
- * then removes its files. The deadline is checked before every encode and run: when it passes, the best passing
- * quality so far is returned, or time-limit when none passed. Encoder and VMAF failures are reported as no-encoder and
- * no-vmaf, and a failure to prepare the reference is probe-failed.
+ * then removes its files. The deadline is checked before every encode and run: when it passes, the result is time-limit,
+ * even when a quality passed before it (a partial search is never a result). Encoder and VMAF failures are reported as
+ * no-encoder and no-vmaf, and a failure to prepare the reference is probe-failed.
  *
  * The bisection has 1-CRF resolution: it stops after the codec's steps, so the result can sit one CRF (or one WebP q
  * step) below the true cheapest passing quality. Accepted for performance (see the performance round in the report).
@@ -1267,13 +1262,11 @@ export async function searchQuality(
     if (isTooLarge(err)) return { ok: false, reason: "too-large" };
     // A broken scorer is reported even when an earlier quality passed: the passes before it were not checked by it.
     if (err instanceof StageError && err.reason === "score-failed") return { ok: false, reason: "score-failed" };
-    if (best) {
-      // A search the deadline ended keeps its best passing quality, labelled as cut short (never silently a finished search).
-      if (isDeadline(err)) return { ok: true, best: { ...best, timeLimited: true }, tried: ctx.cache.size };
-      return { ok: true, best, tried: ctx.cache.size };
-    }
+    // Only a complete search yields a result: a search the deadline or a timeout cut short, or one a plain error stopped, is
+    // reported as its reason, even when a quality passed before it (the partial best is dropped).
+    if (isDeadline(err)) return { ok: false, reason: "time-limit" };
     if (err instanceof StageError) return { ok: false, reason: err.reason };
-    return { ok: false, reason: isDeadline(err) ? "time-limit" : "probe-failed" };
+    return { ok: false, reason: "probe-failed" };
   }
   return best ? { ok: true, best, tried: ctx.cache.size } : { ok: false, reason: "no-passing-quality" };
 }

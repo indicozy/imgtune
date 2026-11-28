@@ -10,7 +10,8 @@ import { APPROX_MARK, siteNumbers, type PageResult } from "./remote.js";
 import type { RouteGrouping } from "./routes.js";
 import type { DeepRetry, DeepSelection, LeftOutType } from "./deep.js";
 import { errorLine, mdCode, mdText, safeText } from "./text.js";
-import { resourceTotalsLine } from "./resources/report.js";
+import { compareByRank, isOncePerSite, savingOf, siteResourceTotalsLine } from "./resources/report.js";
+import { diffLines, type DiffRun } from "./diff/result.js";
 
 /** How many fixes, heavy pages, sharpness images and survey route types the report lists in full. */
 export const REPORT_FIXES = 15;
@@ -55,6 +56,8 @@ export interface CheckReportInput {
   qualitiesNote?: string;
   /** The route files each route type renders from (audit only): a route-file column in the route type table. */
   routeFiles?: Map<string, string[]>;
+  /** The diff check's result, when the run was a diff check: its section leads the report. */
+  diff?: DiffRun;
 }
 
 interface PageTotals {
@@ -64,6 +67,8 @@ interface PageTotals {
   exactPct: number;
   exactEstPct: number;
   sharpnessKB: number;
+  /** The sharpness figure includes an upscale estimate: printed with "est.". */
+  sharpnessApprox?: boolean;
 }
 
 const kb = (value: number): string => value.toFixed(1);
@@ -80,6 +85,7 @@ function totalsOf(page: NonNullable<PageResult["page"]>): PageTotals {
     exactPct: page.exactPct,
     exactEstPct: page.exactEstPct,
     sharpnessKB: page.sharpnessKB,
+    sharpnessApprox: page.sharpnessApprox === true,
   };
 }
 
@@ -124,6 +130,8 @@ export interface FixGroup {
   qualityKBPerPage: number;
   /** Sharpness bytes the fix adds per view (separate: never netted). */
   sharpnessKBPerPage: number;
+  /** Some of the group's sharpness bytes are an upscale estimate. */
+  sharpnessApprox?: boolean;
 }
 
 /**
@@ -192,6 +200,7 @@ export function fixGroupsOf(deep: PageResult[], qualities?: number[]): FixGroup[
       resizeKBPerPage: perPage(resize),
       qualityKBPerPage: perPage(saved - sizes - resize),
       sharpnessKBPerPage: perPage(sharp),
+      sharpnessApprox: group.hints.some((h) => h.sharpnessApprox === true),
     });
   }
   return out.sort((a, b) => b.savedKBSum - a.savedKBSum || a.key.localeCompare(b.key));
@@ -221,7 +230,7 @@ function fixLines(fix: FixGroup, rank: number): string[] {
   return [
     `${rank}. ${where}`,
     `   ${sizes}; ${quality}${fix.format ? `; format -> ${mdText(fix.format)}` : ""}`,
-    `   ${saving}; sharpness +${kb(fix.sharpnessKBPerPage)} KB (separate)`,
+    `   ${saving}; sharpness +${kb(fix.sharpnessKBPerPage)} KB${fix.sharpnessApprox === true ? " est." : ""} (separate)`,
     `   ${where2}: ${fix.pages.slice(0, 3).map((u) => mdCode(pathOf(u))).join(", ")}${fix.pages.length > 3 ? ` and ${fix.pages.length - 3} more` : ""}`,
   ];
 }
@@ -257,6 +266,8 @@ export function buildCheckReport(input: CheckReportInput): string {
   );
   out(`time: survey ${input.timings.survey.toFixed(1)} s, deep ${input.timings.deep.toFixed(1)} s, total ${(input.timings.survey + input.timings.deep).toFixed(1)} s`, "");
 
+  if (input.diff !== undefined) out(...diffLines(input.diff, "markdown"), "");
+
   // The media phase's note is printed once, at the top (the same note is on each page that has media).
   const media = [...input.survey, ...input.deep].find((p) => p.mediaNote !== undefined)?.mediaNote;
   if (media !== undefined) out(mdText(media), "");
@@ -285,7 +296,7 @@ export function buildCheckReport(input: CheckReportInput): string {
       `- Deep (${deepOk.length} page(s), viewports ${input.options.deepViewports.map(mdText).join(", ")}): mean image ${kb(numbers.meanImageBytes / 1024)} KB/view.`,
       `  - exact: ${kb(exact)} KB/view (${pct(numbers.exactPct)})`,
       `  - exact + est.: ${APPROX_MARK.trim()} ${kb(exactEst)} KB/view (${pct(numbers.exactEstPct)})${approx ? " (some estimates are approximate)" : ""}`,
-      `  - sharpness: +${kb(mean(deepTotals.map((t) => t.sharpnessKB)))} KB/view, a separate number: it is never netted against the saving`,
+      `  - sharpness: +${kb(mean(deepTotals.map((t) => t.sharpnessKB)))} KB/view${deepTotals.some((t) => t.sharpnessApprox === true) ? " est." : ""}, a separate number: it is never netted against the saving`,
     );
     const hiddenLine = hiddenPagesLine(deepOk);
     if (hiddenLine !== undefined) out(`  - ${mdText(hiddenLine)}`);
@@ -309,7 +320,7 @@ export function buildCheckReport(input: CheckReportInput): string {
     fixes.slice(0, REPORT_FIXES).forEach((fix, i) => out(...fixLines(fix, i + 1), ""));
   }
 
-  // 3b. Video: the self-hosted <video> files of the deep pages, per view and per play, largest saveable first.
+  // 3b. Video: the <video> files of the deep pages, per view and per play, largest saveable first.
   const videos = deepOk.flatMap((p) => (p.videos ?? []).map((video) => ({ page: p.url, video })));
   if (videos.length > 0) {
     out("## Video", "");
@@ -327,10 +338,20 @@ export function buildCheckReport(input: CheckReportInput): string {
   const resourceRows = deepOk.flatMap((p) => (p.resources ?? []).map((finding) => ({ page: p.url, finding })));
   if (resourceRows.length > 0) {
     out("## Resources", "");
-    out(mdText(resourceTotalsLine(resourceRows.map((r) => r.finding)) ?? ""), "");
-    const ranked = [...resourceRows].sort((a, b) => b.finding.savedBytes - a.finding.savedBytes || a.page.localeCompare(b.page));
+    // The totals line is written by imgtune (no page text in it), so it is not escaped: an escaped colon or tilde is shown raw.
+    out(siteResourceTotalsLine(deepOk.map((p) => p.resources ?? [])) ?? "", "");
+    // A favicon is one finding for the site (the same URL on other pages is not listed again).
+    const listedIcons = new Set<string>();
+    const ranked = resourceRows
+      .filter((r) => {
+        if (!isOncePerSite(r.finding)) return true;
+        if (listedIcons.has(r.finding.url)) return false;
+        listedIcons.add(r.finding.url);
+        return true;
+      })
+      .sort((a, b) => compareByRank(a.finding, b.finding) || a.page.localeCompare(b.page));
     for (const row of ranked.slice(0, REPORT_FIXES)) {
-      const saved = row.finding.savedBytes > 0 ? `, saves ${kb(row.finding.savedBytes / 1024)} KB/view${row.finding.estimate ? " (est.)" : ""}` : "";
+      const saved = row.finding.savedBytes > 0 ? `, ${savingOf(row.finding)}${row.finding.estimate ? " (est.)" : ""}` : "";
       out(`- ${mdText(row.finding.kind)}: ${mdText(row.finding.title)}${saved} on ${mdCode(pathOf(row.page))}`);
       if (row.finding.fix[0] !== undefined) out(`  - fix: ${mdText(row.finding.fix[0])}`);
     }
@@ -352,7 +373,7 @@ export function buildCheckReport(input: CheckReportInput): string {
 
   // 5. Too small (adds bytes).
   out("## Too small (adds bytes)", "");
-  const sharp: { page: string; where: string; current: string; proposed: string; kb: number }[] = [];
+  const sharp: { page: string; where: string; current: string; proposed: string; kb: number; approx: boolean }[] = [];
   for (const result of deepOk) {
     for (const record of result.images ?? []) {
       if (record.fix.bytes.addedForSharpness <= 0) continue;
@@ -362,6 +383,7 @@ export function buildCheckReport(input: CheckReportInput): string {
         current: record.current.sizes ?? "none",
         proposed: record.fix.sizes?.value ?? "-",
         kb: record.fix.bytes.addedForSharpness / 1024,
+        approx: record.fix.sharpnessApprox === true,
       });
     }
   }
@@ -370,7 +392,7 @@ export function buildCheckReport(input: CheckReportInput): string {
     sharp.sort((a, b) => b.kb - a.kb || a.page.localeCompare(b.page));
     out(`${sharp.length} image(s) are shown smaller than their pixels need: a larger file adds bytes to keep the sharpness. Shown in full, largest first (top ${Math.min(REPORT_SHARPNESS, sharp.length)}).`, "");
     for (const row of sharp.slice(0, REPORT_SHARPNESS)) {
-      out(`- ${mdCode(row.where)} on ${mdCode(row.page)}: sizes ${mdCode(row.current)} -> ${mdCode(row.proposed)}, +${kb(row.kb)} KB/view (separate)`);
+      out(`- ${mdCode(row.where)} on ${mdCode(row.page)}: sizes ${mdCode(row.current)} -> ${mdCode(row.proposed)}, +${kb(row.kb)} KB${row.approx ? " est." : ""}/view (separate)`);
     }
     out("");
   }
@@ -379,7 +401,7 @@ export function buildCheckReport(input: CheckReportInput): string {
   out("## Route types (survey)", "");
   if (survey.length === 0) out("No survey page measured.", "");
   else {
-    const deepPicks = new Map(input.selection.picks.map((p) => [p.type, p.url]));
+    const deepPicks = new Map(input.selection.picks.map((p) => [p.type, p]));
     const leftOut = new Map(input.selection.leftOut.map((t: LeftOutType) => [t.type, t.reason]));
     const rows = new Map<string, { pages: PageResult[] }>();
     for (const result of survey) {
@@ -399,7 +421,7 @@ export function buildCheckReport(input: CheckReportInput): string {
     for (const [type, row] of ordered) {
       const numbered = row.pages.filter((p) => p.page !== undefined);
       const heaviest = [...numbered].sort((a, b) => (b.page?.meanImageBytes ?? 0) - (a.page?.meanImageBytes ?? 0) || a.url.localeCompare(b.url))[0];
-      const deepCell = deepPicks.has(type) ? "yes" : leftOut.get(type) === "no-images" ? "no images" : leftOut.has(type) ? "left out (--deep)" : "-";
+      const deepCell = deepPicks.has(type) ? (deepPicks.get(type)?.reason === "js" ? "yes, picked for the JS check (no images)" : "yes") : leftOut.get(type) === "no-images" ? "no images" : leftOut.has(type) ? "left out (--deep)" : "-";
       out(
         `| ${mdCode(type)} | ${files ? `${(files.get(type) ?? []).map((f) => mdCode(f)).join(", ") || "-"} | ` : ""}${row.pages.length} | ${numbered.length > 0 ? kb(mean(numbered.map((p) => (p.page?.meanImageBytes ?? 0) / 1024))) : "-"} | ${numbered.length > 0 ? pct(mean(numbered.map((p) => p.page?.exactPct ?? 0))) : "-"} | ${heaviest?.page ? `${mdCode(pathOf(heaviest.url))} ${kb(heaviest.page.meanImageBytes / 1024)}` : "-"} | ${deepCell} |`,
       );

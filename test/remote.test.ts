@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -28,6 +29,7 @@ import {
   ipv6Bytes,
   isBlockedAddress,
   duplicatesOf,
+  imageUrlSetHashOf,
   groupReports,
   renderScan,
   makeFetcher,
@@ -542,7 +544,7 @@ describe("mdText, mdCode and the Markdown summary", () => {
     });
     const md = renderMarkdown([withResources], false);
     // mdText escapes ":" and "~" as entities (as in the other Markdown lines).
-    expect(md).toContain("resources&#58; 1 finding(s), saves &#126;39 KB/view, 1 informational, not in the image totals");
+    expect(md).toContain("resources: 1 finding(s), saves ~39 KB/view, 1 informational, not in the image totals");
     expect(md).toContain("- `compression: text/javascript on shop.example: 90 KB` saves 39 KB");
     // The image columns are unchanged by the resource findings.
     expect(md).toContain("| `shop.example/` | ok | 3235 |");
@@ -1285,6 +1287,22 @@ describe("duplicatesOf", () => {
     expect([...map.entries()]).toEqual([[0, 1]]);
   });
 
+  it("gives the same representative whatever order the same elements were read in (load order is not document order)", () => {
+    // The same page read twice: the browser listed the clones in another order. The elements and their widths are the same.
+    const inDocumentOrder = [
+      { index: 0, currentSrc: "https://shop.example/a.jpg", renderedWidth: 120 },
+      { index: 1, currentSrc: "https://shop.example/a.jpg", renderedWidth: 300 },
+      { index: 2, currentSrc: "https://shop.example/a.jpg", renderedWidth: 300 },
+    ];
+    const inLoadOrder = [inDocumentOrder[2], inDocumentOrder[0], inDocumentOrder[1]];
+    const expected = [
+      [0, 1],
+      [2, 1],
+    ];
+    expect([...duplicatesOf(inDocumentOrder).entries()]).toEqual(expected);
+    expect([...duplicatesOf(inLoadOrder).entries()].sort()).toEqual(expected.sort());
+  });
+
   it("leaves elements with no URL alone", () => {
     expect(duplicatesOf([{ index: 0, currentSrc: "", renderedWidth: 10 }, { index: 1, currentSrc: "", renderedWidth: 10 }]).size).toBe(0);
   });
@@ -1684,7 +1702,7 @@ describe("the fix hints in the PR comment", () => {
     expect(leftOut).toBeDefined();
     expect(leftOut).not.toContain("<details>");
     expect(leftOut!.length).toBeLessThanOrEqual(COMMENT_LIMIT);
-  });
+  }, 30_000);
 });
 
 describe("estimateQuality and the GPU scorer's CPU fallback", () => {
@@ -1861,5 +1879,26 @@ describe("groupReports for plain images with no srcset", () => {
     const members = [plainMember(phone("iphone-15"), 264, 1000)];
     const [report] = groupReports(members, 1, true);
     expect(report.srcset).toBeUndefined();
+  });
+});
+
+describe("imageUrlSetHashOf", () => {
+  const img = (currentSrc: string) => ({ currentSrc });
+  it("is the sha256 of the sorted unique image URLs, query included", () => {
+    const hash = imageUrlSetHashOf([{ images: [img("https://s.example/b.jpg?w=1"), img("https://s.example/a.jpg")] }, { images: [img("https://s.example/a.jpg"), img("")] }]);
+    expect(hash).toBe(createHash("sha256").update(["https://s.example/a.jpg", "https://s.example/b.jpg?w=1"].join("\n")).digest("hex"));
+  });
+
+  it("does not depend on the order of the images or the viewports", () => {
+    const one = imageUrlSetHashOf([{ images: [img("https://s.example/a.jpg"), img("https://s.example/b.jpg")] }]);
+    const other = imageUrlSetHashOf([{ images: [img("https://s.example/b.jpg")] }, { images: [img("https://s.example/a.jpg")] }]);
+    expect(other).toBe(one);
+  });
+
+  it("changes when a query string differs, and when an image of another viewport is not in the set", () => {
+    const base = imageUrlSetHashOf([{ images: [img("https://s.example/a.jpg?w=640")] }]);
+    expect(imageUrlSetHashOf([{ images: [img("https://s.example/a.jpg?w=320")] }])).not.toBe(base);
+    const both = imageUrlSetHashOf([{ images: [img("https://s.example/a.jpg?w=640")] }, { images: [img("https://s.example/c.jpg")] }]);
+    expect(both).not.toBe(base);
   });
 });

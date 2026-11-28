@@ -1,6 +1,541 @@
 # Changelog
 
-## 0.3.0 (date TBD)
+## 0.4.1 (unreleased)
+
+- The diff check no longer counts drift-prone resource changes (third-party, dev-server, font and JS/CSS group findings) as added, grew or fixed unless the PR touches their file. It reports how many it ignored. `--keep-drift` turns this off.
+- A site-wide change (a shared layout, `package.json`, global CSS) diffs a sample of the URL list when there is a base. The sample is the URLs the sampled check would scan, capped at `--max-pages`. Before, such a PR was never compared with the base.
+- `run` captures resources (JavaScript, CSS, fonts, favicons) in the survey on a sample of each route type. It does not capture them on every page. `--resource-sample <N>` sets the sample size (default 3, 0 for none). The deep pages keep their resources. A survey page without resources says so. The summary's survey line gives the number of pages that had them.
+- `run` measures the outlier pages a second time. If a page's image bytes differ by more than 20% between the two loads, the page is marked `variesBetweenLoads` in its survey JSON and in `run.json`. Marked pages are left out of the site mean and the route-type ranking. `--no-recheck` turns the second measurement off.
+- Route code that the framework prefetches is labelled "prefetched route code". It is not counted as a saving. The text and Markdown output list these files in their own group, with the total. A file the page's own scripts load during page load, but never run, is a normal waste finding with its saving. A file requested after the load event is prefetched.
+- A chunk without a source map gets its module names from a local Next.js build (`.next`). This needs the project folder: `scan --root <dir>`, `run --dev` or `run --root`, and `audit` or `check` with a project root. A chunk is named only when the build has that chunk file.
+- A chunk that the markup loads up front can hold code that almost every route uses and code that only a few routes use. When the pages barely use such a chunk, imgtune flags it as "bundles A with B". The route counts come from the client-reference manifests of the Next.js build, so this check needs the project folder.
+- The run summary still lists call sites with LCP images first. An LCP row is marked, and the list title says so when a shown row is an LCP image. Rows that save 0.0 KB are left out when another row saves. If no row saves, one line says "call sites: no saving found".
+- Without `--dev`, no call site is located, so rows no longer repeat "not located: no source found". One line under the block says to re-run with `--dev` to find the file and line of each call site.
+- The vector line prints only when an image was traced to a smaller SVG.
+- The videos block leaves out a page whose video KB per view, KB per play and saveable are all 0.
+- `hints --format json` call sites carry `lcp: true` when the call site holds the LCP image. The key is absent otherwise.
+- If the images give fewer than two deep pages, `run` and `check` also deep-scan the route type that has no images and the most pages. The JS check then has two pages to compare. The deep-pick line says which type was picked for the JS check.
+- The prefetch and preload checks resolve the URLs in the served HTML against its `<base href>` and the final URL after redirects. Before, they used the requested URL. Script preloads in the Link header of the response count as served scripts.
+- Before, a page that kept navigating after load failed after four reads that a navigation cut off. Now imgtune waits until the navigations stop for 1.5 s and then takes one more quick read before it gives up.
+
+## 0.4.0 (2026-11-16)
+
+- A colour-scheme copy (an image hidden in the light scheme and shown in the dark one by the system setting) is loaded and kept as a record with
+  its bytes, not skipped. Its hint says it is shown only in the other colour scheme and, for a system-setting copy, how to serve both through
+  `<picture media="(prefers-color-scheme: dark)">`; the hint never says "remove". A system copy counts in the hidden totals; a class-toggle copy
+  (dark:/light: classes) is kept as informational and left out of the totals.
+
+- The colour-scheme check needs a second light read: a hidden element shown in the dark read and hidden again in the light read is a copy. An
+  element shown in the second light read too was a timing state (a crossfade or carousel slide that moved between reads): it is flagged
+  unstable ("not verified") rather than read as a colour-scheme copy (a hero crossfade, its poster copies).
+
+- A srcset image whose candidate file cannot be read (not fetched, or a replay miss) keeps a local resize estimate to the candidate's width, marked
+  approx and booked as a resize, not a quality claim. Before, its saving was a silent zero with no note (seen in 16 cases, for example <picture> sources). The record notes why.
+
+- A vector (SVG) background layer keeps its file: the record names the file's src and its bytes, skipped as a vector. It had an empty src and no
+  bytes. The record id now follows the URL, so the layer's id changes with it.
+
+- A clipped element that loading="lazy" does not defer is "render on demand", not "lazy". A slide or marquee logo in a transform track inside an overflow:hidden box (not a scroll container) saved 0 bytes with
+  loading="lazy". The scan now records the box that clips the element; an element already loading="lazy" that still loaded is render on demand
+  too. Lazy stays for what lazy defers: below the vertical band, or past the horizontal band of a scroll container. The text names a carousel
+  only when the clipping box is one. A video gets its own render-on-demand line. Scan JSON from before this change keeps its actions.
+
+- The page's loaded-but-not-shown total is the sum of its items' bytes. A file is downloaded once per viewport, so the
+  bytes are attributed per viewport to the first item that hides the file there; a repeated item says "the same file as <id>".
+
+- A CSS finding of an inline <style> block carries its own key (<page>#inline-style-<n>) and the title says "inline <style> n", not the
+  page's last path segment. An external stylesheet keeps its URL.
+
+- The Astro densities advice names the width attribute as the base when it differs from the rendered CSS size: densities are relative to
+  width. Set width to the rendered size, then densities={[1, 2, 3]}.
+
+- A URL that already carries the proposed width and format is applied: no resize is listed or counted.
+
+- The SVG compression row names the optimised file it counts, and its expected line is computed from that size. The
+  two SVG rows still add up: 34,673 (the svg line) + 14,961 (the optimised file's brotli) = 54,407 - 4,773.
+
+- The resize line names dpr only when the URL has a dpr parameter.
+
+- A font with no file name in its URL (a third-party kit) is named by its @font-face family, not "font font".
+
+- The summary.md resource line carries its saving with the basis and the estimate label: "saves 3 KB/view (est.)".
+
+- Every favicon fix names the command that writes its file, from the source as the page serves it: a PNG, JPEG or WebP is a pinned
+  `npx sharp-cli@6.1.0` resize; an ICO is exported by magick at its own size (PNG32) and resized by sharp-cli; an SVG that wraps a bitmap
+  is extracted by a node one-liner and resized; a vector SVG names svgo (with its measured size) and a 32 px PNG. The estimate runs the same
+  settings in process (PNG compression 9, cover), so the printed size is the file the command writes.
+
+- A below-need hint says how to get more pixels without a larger rendered size: Astro `<Image>`/`<Picture>` adds `densities` and keeps
+  `width`; next/image pass a larger `sizes` or let the loader pick from `deviceSizes`, keeping `width` and `height`; a plain `<img>` adds 2x and
+  3x srcset files and keeps the `width` attribute. Before, "raise the requested width" changed the rendered size on Astro.
+
+- A sizes proposal is printed for a listing card that also has a resize width. Before, the width suppressed the "sizes X -> Y" line, so the
+  readable hints dropped a change that hints.json carried.
+
+- Growth of a below-need image is the bytes of a wider real file the page offers, and nothing else. The growth candidate is the smallest
+  candidate covering the wanted width, or the largest when none does; its measured bytes are counted when it is wider than the file
+  served. Below need with no wider real file, a larger variant is an estimate, counted (labelled est.) only when the hint proposes a concrete
+  larger file: the source is larger than the file served, or the source is unknown and the URL takes a width on request. When the source
+  is the limit, or the URL cannot be resized, the estimate is shown in the hint ("would add about X, est., not counted") and not summed. Before, that estimate was counted: one site's 15 rows predicted 527 KB against
+  43 KB measured, and the page sharpness read 347 and 233 KiB where the real figures were 12 and 30 KiB.
+- A diff check of an app in a monorepo sub-folder (docs/, apps/web) picks its pages. The dev-server index names the app's
+  files relative to the app, while git names changed files relative to the repository, so every changed file was "unmapped (no
+  page)" and 0 pages were picked (one real PR: 0 pages, now 9). The index records its app folder (`root`), an index
+  written before that is mapped by the folder its names fit, and the changed files, routes, import graph and public/ assets are
+  compared in the repository's paths. `--changed-files` takes a list or a diff with repository paths or app-relative paths. A
+  changed file outside the app folder that reaches no page is listed as "outside the app folder". `--index auto` also looks at the
+  repository top when run from the app folder, and the other way round.
+
+- A response with no Content-Encoding whose wire size is unknown (zero or cached) is "unknown", so an SVG from it is saved on the brotli basis, not the raw one.
+
+- A font row with no saving says "not judged" when its use could not be judged, and "used" only when it was.
+
+- In a diff check, a resource row with no saving claims no bytes: a new one is not "added" at its full size, and it cannot grow.
+
+- A CSS minify line says it is the strip share (CSS is not calibrated). Only the JavaScript line says "calibrated".
+
+- A page that links only an apple-touch or mask icon still has /favicon.ico fetched and measured, as browsers fetch it. A mask icon is never fetched.
+
+- An SVG favicon is a bitmap wrapper only when it has one embedded image and no drawing element. A vector logo with a small texture is not re-encoded as the texture.
+
+- An SVG's render is checked when either basis (raw or brotli) passes the saving bar, so an uncompressed SVG with a large raw saving is no longer dropped silently.
+
+- The minify and SVG-measure caches are keyed by a formula version, so a verdict stored under an older formula is not read back.
+
+- A dev-server page no longer loses its unused-JavaScript saving to a minify share it never reports: the minify claim is made only when its line is emitted.
+
+- A Safari mask-icon is not a favicon (it is not measured), and an SVG favicon's saving that is sent compressed is labelled brotli.
+
+- Fonts. Every fetched font file is a row:
+  a used file with no saving is listed with 0 saved (before it was left out, and a row missing from a scan reads as a removed file).
+  A file is used if any face mapped to its URL is used, so one variable file that serves several weights is not "not used" on
+  the strength of one weight. A face the browser loaded at a view uses the file there, so a preload is not moved to other viewports
+  for a file the stylesheet also fetches at them. A family name from a broken name table (a control byte, no letter or digit) is no
+  family.
+
+- A third-party file's minify line asks the vendor. Its title already said "third-party (ask the vendor)",
+  but the action was "enable minification for X", a change to this repo. It now reads "ask the vendor to serve X minified (a third-party
+  file: no change in this repo)". The file was checked: the Sandpack bundle is an unminified development build (comments and
+  indentation, 24% strip), so the finding stands.
+
+- Favicons measure the icon the page links. The fixed
+  /favicon.ico is measured only when the page links no favicon. A linked icon under the bar is a row with no saving, so the after scan
+  shows the new file (it was missing, and a removed file reads as -100%). The ICO export writes the frame at the size the estimate
+  assumes (`magick ... -resize 32x32`, it wrote 48 px). An SVG that only wraps a bitmap is re-encoded as that bitmap, with no SVGO hint.
+
+- An SVG's saving follows what the server sends. A file sent uncompressed (no content-encoding) saves
+  its raw bytes: a dropdown SVG on one site is 54 KB raw and the optimised file 20 KB, so the finding now predicts 34.7 KB, not the 10.3 KB
+  brotli figure that the after scan measured as 34.7 KB. A compressed response keeps the brotli basis. The uncompressed file stays in
+  the compression group at its optimised size (raw after minus brotli after), so the SVG line and that compression share add up to
+  raw before minus brotli after, with no byte counted twice.
+
+- Resource totals are site-wide on the image totals' basis. The site line was the
+  sum of every page's rows, so a file that each page loads was counted once per page ("saves ~6 KB/view" for a 3 KB chunk on two
+  pages). It is now the mean over the pages of each page's per-view total, a page with no finding counting 0, as the image
+  totals are the mean over pages. A favicon stays once per site, and each listed finding appears once.
+
+- Minify estimate calibrated on held-out files. The saving was the share that comments
+  and whitespace take, about a fifth of what a minifier saved on the measured bundles. A JavaScript file's saved share is now
+  min(60%, 1.31 x strip share), fitted on 23 held-out files outside the calibration set that the report gate would report, on
+  brotli-compressed transfer (the basis it is applied to). Median error 12% per file, 80th percentile 40%. Out of sample, two of the bundles are under-predicted by about 30%, so a real app bundle can save more than the estimate. Read it as an estimate, roughly
+  +-12% typically and 30 to 40% off for a bundle like those. CSS keeps the strip share. The minify line takes its share of the whole
+  transfer, and the unused line takes its share of the rest, so the two add up to at most the file. The report gate reads the raw
+  strip share, so no new file is reported.
+- A sizes hint's file:line is the file that writes the sizes attribute. The text search matched the image's URL first, which in one project is the page that passes the image into a component, so the hero and content sizes hints named `about.astro` and
+  `index.astro`. When the sizes value occurs on exactly one source line, that line is the location. A value
+  written on more than one line, or too short to name one (`100vw`), falls back to the URL as before.
+- The width a URL-parameter make-it names (`w=`) is the largest need over the viewports, not the reference viewport's. A URL with a
+  height (`h=`, for a crop) gets its height scaled in proportion, so the crop keeps its ratio.
+
+- The lazy band is measured on both axes. A clipped element is inside it only when it is within the band of the viewport
+  vertically and of its nearest scroll or clip box horizontally (Chrome 121+ applies the lazy threshold to horizontal scroll
+  containers). A scroll container (overflow auto or scroll) now clips what lies past its box, as overflow hidden does, so a
+  scroll-snap carousel's slides are hidden copies. Inside an overflow hidden box the advice is hedged ("lazy may not defer it there;
+  rendering it on demand does"); inside a scroll container it is categorical.
+
+- A below-need image says the source is the limit whether or not it has a srcset: the record carries the source's width (`sourcePx`).
+  Before, only a srcset record had it, so an original whose 144 px file was needed at 432 px still got "add a larger variant".
+
+- The sharpness growth of an estimated upscale is capped at the source's width when it is known, and at three times the served width
+  when it is not. Every growth that was not measured is marked "est." in the hints, the check report, the summary table, the
+  comment and the JSON (`sharpnessGrowthApprox`). The per-image rows of a plain image without a srcset carry the same growth as its
+  record, so the rows add up to the viewport figure.
+
+- A sizes hint's file:line can be the file that writes the sizes attribute. The text search tries the image's URL, asset or
+  rendition first. The sizes value breaks a tie among those lines (narrowed by the owner files and the alt text, data files never
+  returned), or finds the line when the URL finds nothing. A URL with one line keeps that line, so the page that passes the image into a component is not
+  changed when the URL is unique. The hint names the sizes attribute as the match.
+
+- A URL that takes a width parameter gets a make-it line that names the width too. An Unsplash avatar served at `w=64&dpr=2` for a
+  75 device px need got "change the URL's parameters to fm=avif" and no w, and with the format already avif no line at all. The line now names `w=<device width>` (and `fm=` when the format changes). The format row's estimate
+  (3 to 5 times the measured saving) is a resize the applied change did not make: the saving is booked as resize plus format,
+  and the measured change was the format alone. The line now asks for both, so the next validation can measure both.
+
+- A saving under 1 KB is printed in bytes: "saves 154 B/view", not "saves 0 KB/view". Whole KB above 1 KB, as before.
+- A loaded-but-not-shown copy with no counted saving or sharpness says "no saving counted: N KB/view loaded but not shown", not
+  "saves 0 KB/view, +0 KB sharpness" (the clipped avatars were listed with a zero saving). The copy stays in the list:
+  its bytes are a finding, and the owner decides whether the copy is needed.
+
+- A below-need image whose source is its largest file is not told to "add a larger variant". The variants stop at the source's own
+  width, so such a hint now says the source is the limit (no larger variant can be made, a larger source is the only fix). Before, one docs site's avatars (84 px source, 168 px needed at DPR 3) said "add a larger variant" while their make-it lines resized to
+  60 and 84 px, and another site's hero said the same of a 1080 px original. Where the source is larger than the largest file,
+  the advice keeps the larger variant, now capped "up to the source's N px".
+
+- An applied sizes change is not listed as a pending change. The page's own sizes (on the `<img>`, or on the `<picture>`'s `<source>`
+  that holds the served file when the img has none) are read as the current sizes, so a proposal the page already has gives no "sizes X -> X" line and no
+  saving. Before, the after scan listed the applied sizes again on four pages (two with a `<picture>` source), and a fifth kept a no-op sizes line.
+
+- A clipped image inside the vertical lazy band is "render on demand", never "add loading=lazy". A carousel slide or marquee item
+  clipped sideways (carousels on four sites) gave the action "lazy" with the sideways text beside
+  it, so the agent got both. loading="lazy" loads an element within about 1250 px of the viewport at once, so it defers nothing
+  there. The scan now records whether a hidden element's box is inside that band at the snapshot (`inBand`, LAZY_BAND_PX); an
+  element clipped inside the band is "render on demand" (a new hidden action, counted as "render on demand N" in the summary line).
+  An element outside the band keeps "lazy". Before, an already-lazy clipped image inside the band got the "add lazy again" advice.
+
+- A theme logo is not "remove it". A colour-scheme copy whose display class is any `hidden` variant (`light:sl-hidden` on Starlight's
+  dark logo, `dark:tw-hidden`) is a pair, and so is a `-visible` switch whose mode is known (react-dev's `uwu-visible` logo, shown
+  only while <html> carries the `uwu` mode class; a `theme-*` class or a class on <html>/<body>). `overflow-visible`, `is-visible` and
+  the breakpoint twins are not switches, and `dark:overflow-hidden` is not a display variant. Before, the scan ran in light mode and could not flip those classes, so the logo got the
+  "never shown on load: remove it" advice. The pair check is unchanged for breakpoint twins
+  (`mobile-hidden`), which still get the responsive-twin advice.
+
+- A fix that makes an image wider adds bytes, and its prediction now says so. An undersized image (a larger candidate exists and the
+  browser picked one below 0.9 x its need), a below-need image (the largest file the page offers is below 0.9 x the wanted width),
+  or a plain image whose proposed variant is wider than its file is booked as sharpness
+  growth, not as a saving. The growth of a file that was not measured wider is an estimate (marked "est."). Before, an undersized
+  plain image was booked as a saving on the viewports that were not undersized (one docs page: +0.9 KB predicted, +21.4 KB measured),
+  and a below-need srcset image was booked as a saving (another page: +0.6 to +1.4 KB predicted, 5 to 13 KB added).
+
+- `scan --locate-only` finds the source of an image the dev build cannot name, by a search of the project text. Before, an Astro,
+  Django or Wagtail page, a Vue page without component data, or an imported asset on a bundler gave no file:line at all (0 of the flagged images on four test apps). A flagged image with no file after the join is
+  now searched for in the project: by its URL (the query taken out), by the name of the asset its bundler built (Astro, Vite, Next), or
+  by its Wagtail rendition. A match is kept only when exactly one line is left after the element's Vue component files and its alt text
+  narrow the candidates; two matches, or a walk cut short by a time or count cap, locate nothing. A file over 2 MB is skipped and
+  named. The search indexes the sources once per run and stops at its 15 s bound, saying so. Markdown, JSON and style files count
+  toward ambiguity but never give the locate; a hit in a test, a story, a comment or outside the owner files is a text match. Every
+  text match is unverified and the hint says "located by text search". The search skips node_modules, dist, build and the framework
+  output folders. The "joined, no file" reason counts only what the text search did not locate; a text-located image whose dev element
+  did not join keeps its join reason as "located by text, not joined".
+
+- Programmatic engine API: `imgtune/engine` (createEngine, scanPage) for running scans in-process with a shared browser,
+  progress events and abort.
+- License: stays MIT.
+- A tracking beacon is not a page image. An element drawn at 2 by 2 CSS pixels or less whose file is a 2 by 2 pixel image, has no body, or was never fetched (an ad tag's pixel) is left out of the image list, the findings, the totals and the page's image URL set hash. Before, such a pixel could be reported as an image and made a page look like a different page on the next run.
+- A navigation that a replayed redirect aborts (a redirect that lands on a 204, `ERR_ABORTED`) no longer ends the run. The
+  page it belongs to has its own result. Any other internal unhandled rejection is printed, the run goes on, and the exit code
+  is 1.
+- The family finding of a font ("N static faces could be one variable font") has an id keyed on the family name. Before, it
+  took the id of whichever file arrived first, so two viewports that loaded the faces in another order gave two findings.
+- An LCP image the served page preloads (a `<link rel=preload as=image>`, its href or a srcset candidate) is not reported as
+  "has no priority". The check read the preloads of the live page only, which missed some of them.
+- A third-party script with no saving left once the lines of its own files and the loading lines are counted is no finding.
+  It is not listed in the findings, the hints or the totals, and no output lists it now. Before, such a vendor was listed with
+  0 KB saving.
+- An inline `<script>` (no `src`) is reported under the same floor as an inline stylesheet: a saving under 1 KB, or under 5%
+  of its transfer bytes, is no finding. Before, a row another line had claimed down to 0 KB stayed in the list.
+- A scan no longer grows the heap with every source map a page loads. A parsed map kept its segments as nested arrays (about 40 bytes of
+  heap per segment), and a scan keeps up to 64 of them (512 with `--index`), so a site with large bundles reached the
+  "heap out of memory" limit within a few pages. The segments are now in typed arrays (about 33 bytes each, outside the heap).
+  On a synthetic 15-page site with large bundles and maps (`--index`), the heap after each page went from 0.7 GB to 2.0 GB
+  in the survey and now stays at 0.18 to 0.25 GB over all 15 pages of the survey and the deep pass. The findings are unchanged.
+
+- `imgtune index` writes nothing into the scanned app's `.imgtune/cache`. Its result cache, its asset digests and its per-page scan output go under the index folder: the folder of `--out-index`, else `.imgtune/index/` in the working directory (`cache/` and `scan/<timestamp>/`). `check` and `audit` keep their cache in `.imgtune/cache`.
+- Dev-server index (beta, `imgtune index`). Run it against a dev server (`next dev`, `astro dev`, `vite`) on the repository, and it
+  writes `.imgtune/index/<commit>.json`: for each page, the project files that render its elements (React and Next.js owners,
+  Server Components included; Astro, Vue and Svelte dev attributes), the project files of the chunks it loaded (their source
+  maps), and its assets (matched to repository files by sha256). The scan uses all six viewports and skips the quality search
+  and the encodes. A production build has no owner source, so its index holds the chunk and asset files only.
+- `check --index` and `audit --index` (a bare flag on a full run) write the same index from their deep pages.
+- The diff check reads the index: `--index auto` (the default of a `--since` run) takes the base commit's index, or its nearest
+  ancestor's (at most 50 commits back), and adds the files changed since that ancestor to the change. `--index <file>` names one.
+  Without an index the report says "no index". A changed file a page loads through the index is picked with the reason
+  "indexed file <path>".
+- Next.js Server Components resolve to project files in `next dev`: their owner frames name the server chunk, and its map comes
+  from the dev server's `/__nextjs_source-map` endpoint (a local target, files inside the project only). The `locate` path
+  gets this too. Before, a Server Component printed its name and no file.
+- `projectPath` decodes the percent-encoded names of `file:` sources (a Next route folder such as `[store]` was dropped).
+- Source maps are keyed without the query and hash of a chunk URL (`app.js?v=2` read `app.js?v=2.map`, now `app.js.map`).
+
+- Diff checks (beta): `check` and `audit` take `--since <ref>` or `--changed-files <file|->` and scan only the pages the change can
+  affect. The pages come from the import graph (a changed component reaches the routes that render it), the route files and
+  their layouts, the public/ assets they load, and a URL list. A global stylesheet under a root layout, or a file in 90% of the
+  indexed pages, is site-wide, and the whole list is then checked by sample.
+- The diff's report leads with one line: "This change: +X KB per view on N pages (added A, grew G), fixed F KB". Added and grew
+  findings come first, then fixed and touched. In a PR comment the touched findings are collapsed. The run.json has a `diff`
+  object (see output-json.md).
+- Base results for a diff: `--base-scan <dir>` reads an earlier check or audit folder (refused on another imgtune version or
+  other scan settings); `--base-url <url>` scans the same pages on another origin.
+- `--max-pages <N>` (1 to 500, default 30) caps the picked pages; `--fail-on-added <KB>` exits 3 when the added and grew bytes
+  per view are over the value; `--diff-ignore <glob,...>` adds to the default ignore list.
+- `imgtune pages` prints the pick (pages with reasons, site-wide, unmapped, capped) without scanning, in text or JSON.
+  `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
+- Asset references: a public/ file a page loads is traced to the pages that load it, through the base scan or, without a base,
+  through every text file that names its path (binary files are not read).
+- "Loaded on all N pages" (first-party files and vendors) is judged only on a run with at least two scanned pages in all, across route types. A single-page run never says "all 1 pages".
+- JS "never runs" is now "did not run during load", a lead (out of the headline totals). A module any page ran (at more than 1%) is not claimed, whatever its route type. Load-time coverage cannot see code that runs on an interaction, so the hint says to check first that nothing needs it before interaction.
+- JS "did not run during load" is judged only when its route type has at least 2 scanned pages. A route type with one page gets one line, `not judged: <route type> has 1 scanned page (needs 2)`, and no finding.
+- On a dev server (its scripts include the Vite client, React Refresh, or the Next dev HMR and overlay), build and tooling code (dev runtimes, HMR clients, bundler runtimes) gets no "did not run during load" finding. The run prints one note, `dev-server build code not judged; scan a production build`. A production build keeps the finding.
+- A CSS or minify row, including an inline block of the page, is judged again after another line claims its bytes. Cut below the floor (1 KB or 5%), it is no finding. Cut and kept, its title states the saving it keeps.
+- A preload whose response is 4xx or 5xx gets its own line, `preload of <file> fails (<status>): remove it`, with the error body's transfer bytes and no saving. It is never reported as an unused preload.
+- A vendor row says it counts its scripts ("N KB per view of scripts"). Its iframes are the embed row's, which claims them with the loader, so the two do not add up to the same figure and are not double counted.
+- On a replay (`IMGTUNE_REPLAY_HAR`), a resource's transfer size is the wire size recorded in the HAR (`bodySize`, else the decoded size of an unencoded response, else `_transferSize`), not the decoded body the replay serves. Replay byte claims that use transfer size now match live ones.
+- An unused preload is judged only when the served page declares it: a `<link rel=preload>` or `modulepreload` element, or a `Link:` header entry, compared by its resolved, decoded URL without the fragment. A file name that only appears in another attribute (an image `srcset` such as `/_next/image?url=…`) no longer counts as declared.
+- An unused preload is judged only when the served HTML or its `Link:` header names it. A preload that a script inserted at runtime is not judged, and the page gets one line, `N runtime preloads not judged`.
+- An LCP CSS background whose URL the served HTML names (an inline style, an <img>, or a preload) is found with the document, so it gets no "has no priority" finding from its request timing.
+- On a replay (`IMGTUNE_REPLAY_HAR`), a video preload finding says "bytes on load not measured on replay" and claims no bytes: a replayed range returns the whole recorded body.
+- A vendor row sums the wire bytes of every script response of the vendor on each page, once per URL. Before, it summed only the scripts with captured coverage, so a vendor with a script that had no captured text was under-counted.
+- An embed loader's finding claims the transfer bytes (what crosses the wire) of the loader and its frames, not their decoded sizes. The X loader row claimed 411 KB for 131 KB on the wire.
+- A file's finding details label its size as `decodedBytes` (the captured text, decoded); the saving is its unused share of the transfer bytes. The key was `totalBytes`.
+- A CSS or minify finding that saves under 1 KB, or under 5% of the file's transfer bytes, is no longer reported (it was a 5-byte stylesheet "0.0 KB" or a 0-byte saving).
+- Inline blocks of one page (several `<style>` or `<script>` blocks share the page's URL) get their own finding ids (the URL and the block index). Before, their ids collided, so a row could show one block's title with another block's numbers.
+- The diff pick lists a changed file as "unresolved import" only when no picker mapped it, once. A file the index or the import graph maps is no longer listed for an alias import it could not resolve.
+- Opt-in checks. `--checks <list>` turns on the checks that are off by default: `audio`, `vector`, or `all` (a comma list,
+  case-insensitive). It is accepted by `scan`, `check`, `audit` and `run`, and the composite action takes it as the input
+  `checks`. An unknown or empty name is an error that lists the valid names; the scan never runs with fewer checks than asked.
+- Audio is opt-in. Without `--checks audio`, each audio file a page loads gets one informational line with its size, and
+  no re-encode or lazy-load claim. With the check, the measured analysis runs as before.
+- With `--checks audio`, a probed file with no saving gets one informational line, `audio <file>: <KB>, no saving (<reason>)`, instead of nothing.
+- Vector trace is opt-in. Without `--checks vector`, a flat image keeps its "looks like vector art" line, with no trace, no
+  byte claim and no vectorizer note. `--svg-budget` without `--checks vector` prints a one-line note that it has no effect.
+- Video bytes on load are the bytes the browser received. A range response the browser cut short (a metadata preload stops early) was counted at its whole Content-Range span (a video on an about page showed 69 MB). It is now the browser's body count, else the bytes the data events showed, capped at the span.
+- LCP names. Each LCP finding and LCP line names the element: a short CSS selector (tag with its id or class), its alt text, the image file name, and file:line when located, e.g. `img.photo (alt "Store front", hero-3f9a.jpg) at components/Hero.tsx:42`. Before, it named the React component, which could be a minified name (`Jfe`).
+- The lazy-LCP "for the first N items of the list" count groups a plain HTML list: the LCP image's nearest ancestor (up to four levels) with siblings of the same tag and class list under one parent. N is how many of those siblings are in the first viewport. Before, only a React component or a file line grouped items, so a plain list got no count.
+- The scan text prints the vector-art count line ("vector art: N image(s) look like vector art ...") under the scan, as the summary does. Before, the lead was in `imgtune hints` only.
+- A vector trace that hits its time limit is reported as "not traced: time limit" on the image, and the summary line counts it (N not traced: time limit). Before, it was silent.
+- `--checks vector` with `--no-quality` prints one note, once per command: "--checks vector needs quality scoring; drop --no-quality to trace flat images".
+- Third-party compression is one finding per vendor. The uncompressed files of one vendor (its registrable domain, all its
+  subdomains) on a page are one line, `third-party (ask the vendor): <vendor> serves <n> uncompressed file(s), <KB>, brotli
+  would save ~<KB>`, with the file count in `details.files` and the URLs in `details.urls`. They stay out of the first-party totals, as before.
+- A media search cut short by the time limit gives no quality result. When the deadline or a timeout ends a video or GIF
+  search, the asset now reports `notEncoded: "time-limit"` with the cheap hints, and never a partial best quality. Before, a
+  search cut short after a quality passed kept that quality, so one run could report a cheaper file than a run with more
+  time. Such a result is not cached, so a later run with more time searches again.
+- The result cache version is 4 (was 3), so entries written before are not read again. The `timeLimited` mark that a
+  partial search carried is removed from the results; the cache version bump is what keeps old entries that carry it out.
+- The per-asset cap of the media phase is 180 s (was 60 s). A video or GIF that needed more than a minute was cut short, so
+  repeated scans of the same page gave different results. With the longer cap they give the same one; the phase time limit
+  still caps the total.
+- A third-party resource that starts more than 2 s after the page's load event is a lead: its saving is shown but not
+  claimed in the totals. A first-party one keeps its claim and is marked `details.late`. The scan's network-idle wait is
+  not recorded, so the window is fixed.
+- A viewport's instances of a page follow document order. A repeated image URL is still measured at its widest element
+  (its slot sets the size advice), ties to the first in document order.
+- The page JSON has `imageUrlSetHash`: the sha256 of its sorted, unique image URLs (query included) over all viewports.
+  `repeat-diff` flags a page-variant by it when both runs have it.
+- `scripts/repeat-diff.mjs <runA> <runB> [--json]` compares two scan folders of the same URLs: the wasted total per page (image
+  exact + est., video saveable, resources) in each run, the differences, the pages whose image URLs differ (page-variant), and
+  the 90th percentile of the difference. It measures how repeatable a scan is.
+- Known limit: the render-blocking CSS check (unused CSS at first paint, with the "inline the critical CSS" hint) is not in 0.4.
+  It needs a first-paint coverage snapshot, which the scan does not take yet.
+- JavaScript and CSS weight. The scan reads Chromium's JS and CSS coverage of each page (every viewport and the scroll
+  pass) and reports the bytes the page downloads and never uses: unused code per file (at 30% or more unused), modules that did not run during load
+   (every page of a route type, with the import's `file:line` in audit and check runs with a project root), duplicate
+  packages and modules, legacy polyfills, unminified files (at least 5 KB and 20% smaller, an estimate), third-party vendors
+  (bytes per view and used share, one line per vendor), and files every page loads and almost none of it uses. The text output
+  has a JavaScript and CSS section (the top 10 per page); the JSON has all of them. Guide: `/guide/javascript-and-css`.
+- Source maps for the JS findings are read once per chunk URL per run, through the scan's egress and third-party policy, and
+  only for first-party scripts.
+
+
+- A rebuilt script or stylesheet with a new hashed URL and the same content pairs with its base in the diff check, so it is
+  not reported as one added and one fixed resource.
+- The diff check's site-wide rule (a file in 90% of the indexed pages) needs at least 10 indexed pages.
+- A local `--since` run reads the working tree's untracked files that git does not ignore, so an import from a new file is
+  followed. Under `CI=true` only tracked files count.
+- A JavaScript or CSS file served uncompressed is sized at its gzip size, and the compression line claims the rest, so the same
+  bytes are not claimed twice. A compressed file keeps its served size.
+- Each byte is claimed once across the JavaScript and CSS lines: a file flagged unused on every page, its minify line and its
+  vendor line share one claim.
+- A plain error during a media search (not the time limit) is a probe failure, never a partial quality result.
+
+### Upgrading from 0.3
+
+- **License.** imgtune stays MIT. The CLI and its use in CI are unchanged.
+- **New commands (beta).** `imgtune pages --since <ref> | --changed-files <file|->` prints the pages a change can affect, with the
+  reason of each, without scanning. `imgtune index <origin | --urls-from>` writes the dev-server index a diff check reads.
+  `imgtune hints --diff <run dir>` prints the added, grew and touched hints of a diff check.
+- **Beta: the diff check.** The diff check is beta in 0.4.0. It finds every page a real PR changed. It can scan extra pages, though, and it can list unrelated changes as added or grown: third-party scripts, dev-server chunks and rotating content. Fixes are planned for 0.4.1.
+- **New flags for the diff check** (`check` and `audit`, beta): `--since <ref>`, `--changed-files <file|->`, `--base-scan <dir>`,
+  `--base-url <url>`, `--index <file|auto>` (a bare `--index` on a full run writes the index), `--max-pages <N>` (default 30),
+  `--fail-on-added <KB>` (exit 3), `--fail-over <pct>` (exit 3 when a deep page's exact + est. share is above the percentage,
+  as in `scan`; it combines with `--fail-on-added`) and `--diff-ignore <glob,...>`. `imgtune check --help` and
+  `imgtune audit --help` list them.
+- **Audio and vector tracing are now opt-in** via `--checks <list>` (`scan`, `check`, `audit`, `run`; the action's input
+  `checks`): `audio`, `vector` or `all`. To keep the 0.3 numbers for both, pass `--checks all`, and in CI set `checks: all`.
+  An unknown name is an error.
+- **Time limit.** A video or GIF search cut short by `--media-time` or by the per-asset cap gives no quality result: the asset
+  reports `notEncoded: "time-limit"` with its cheap hints. Before, a search cut short after a quality passed kept that partial
+  best, so a run could report a cheaper file than a run with more time.
+- **Per-asset cap is 180 s** (was 60 s). A heavy video that needed more than a minute now gets its full search; only a
+  pathological file reaches the cap. `--media-time` (default 600 s) still caps the whole media phase.
+- **Cache version 4.** Entries written by 0.3 are not read (`CACHE_VERSION` is 4, was 3), so the first 0.4 run re-measures
+  every image, video and animated image. `--no-cache` skips the cache entirely.
+- **JSON: new `resources` kinds.** `loading` (the page's loading findings), `js` (a script, a module or a package in one) and
+  `css` (a stylesheet), alongside the 0.3 kinds. The diff check adds a `diff` object to `run.json`, and each page JSON has
+  `imageUrlSetHash`. See the output reference.
+- **More findings in the totals.** The loading and JavaScript and CSS findings are resource findings, so they add to the
+  resources totals, not to the image totals. Third-party compression is one line per vendor, kept out of the first-party
+  totals, as before. `--no-resources` turns all of them off.
+- **GitHub Action.** New inputs for `mode: diff` (beta) (opt-in; the default stays `full`): `base`, `base-scan`, `max-pages`,
+  `fail-on-added`, `pages-file`, `dev-command` and `dev-origin`. Diff mode needs `fetch-depth: 0` in `actions/checkout`. See
+  [docs/ci.md](docs/ci.md) for the merge job and the pull request job.
+- **Loading findings.** A new resource kind, `loading`, reports the page's own loading mistakes, grouped under a "Loading"
+  heading in the text report, LCP-path first, then by bytes saved. They are in the JSON `resources` list and the PR comment.
+  The checks are: the LCP image is lazy (`loading="lazy"`); the LCP image has no priority (no `fetchpriority="high"`, not
+  preloaded, and a CSS background, inserted by script, or requested after the first two stylesheets and scripts have
+  finished); a `<video>` that loads 500 KB or more before play, or has no poster, with `preload` not `none`; a
+  `<link rel=preload>` that nothing uses (a font face no text uses, an image never painted, a script or style never
+  requested), or that is used only at other viewports (named by a `media` condition); and an embed loader
+  (X/Twitter, Instagram, TikTok, Facebook) loaded on a page with none of its embed markup or visible iframe, labelled
+  third-party. Each finding names its viewports in `details.viewports`, and an LCP one has `details.lcpPath: true`. The
+  no-srcset hints are linked from the group with one line. A loading finding is resource analysis: `--no-resources` gives
+  none. Where a font finding or the hidden-image check already claims a preload's file, the preload finding keeps its place
+  with `savedBytes: 0` so the bytes are counted once. The PR comment and the summary rank an LCP-path finding first.
+- The page context reads the link preloads, the scripts and sheets the markup names, the resource timing of images,
+  backgrounds, sheets and scripts, and the embed markup per vendor, once per viewport after the scroll. Images record
+  `fetchpriority`, and `notInHtml` when the document's response HTML does not name the file. An LCP that is a CSS background
+  reports its URL.
+- A font face with no explicit weight now gets its URL from its `@font-face` rule. The page context matched the rule and the
+  face by weight, but the browser spells a default weight "normal" and the rule side read "400", so such faces had no URL
+  and their `font` findings and preloads could not be matched.
+- The `hints` header for a located page ("located on the dev page at ...: N of M flagged image(s) have a file:line") counts
+  only the flagged images with a resolved project file and line. It counted every joined element, so a page whose dev build
+  gave no file read "8 of 9" when none had one.
+- `scan --locate-only` no longer warns "the scan is older: scan again" for a CSS background layer. A background has no element
+  order and is never located, so it is not counted as a measured element without one.
+- A favicon that is an ICO with BMP frames is measured: its 8, 24 and 32-bit BMP frames are decoded, and the largest one is
+  re-encoded at 32 px (or 180 px for an apple-touch-icon). Before, the file was called "unreadable". A frame that cannot be
+  decoded here (a compressed or 4-bit BMP) is reported as "not measured".
+- A hint prints its format only when it changes ("format jpeg -> avif"). Before, an image already in the best format printed
+  "format avif", which read as a recommendation. A loader note such as "format handled by next/image (f_auto)" still shows.
+- A "not judged" line (a route type with too few scanned pages to judge "never runs") is a note of its page, not a resource
+  finding: it is no longer listed in the resources, the hints or the totals. The page's JSON has it in `jsNotes`, and the text
+  output prints it under the page. The dev-server build note moved the same way.
+- A CSS background layer with no file loaded at any viewport and no saving (a tiny, hidden, `data:` or SVG layer) is no image
+  record: it is left out of the images, the located index and the hints. A layer that has a file, a hidden copy of a file or
+  a saving is still listed.
+- A favicon's saving is per first visit, not per view: a favicon is fetched once per site. The row says "saves 14.7 KB per first visit" (the same unit as its title), and the favicon bytes are summed apart from the per-view resource total. Before, the title said "per first visit" and the row said "saves 14 KB/view".
+- An ICO favicon's fix starts from the frame imgtune reads: it names the largest frame's directory entry and exports it to PNG with ImageMagick before the 32 px re-encode. Before, it named a sharp command that cannot read an ICO.
+- A font from Astro's fonts API (served from `/_astro/fonts/`) gets the Astro fix: set `formats: ["woff2"]` on that font in the Astro config, which removes its ttf and woff sources. Before, the WOFF2 hint was applied as one config line that kept ttf, and the browser downloaded the larger TTF. The generic WOFF2 hint now says where to get `woff2_compress` (Google's woff2 tools) and that it reads a TTF or OTF.
+- The hints command prints the locate line once per page that has flagged images, and names the page when several are given. Before, a page with no flagged image printed "located on the dev page at <viewport>: 0 of 0 flagged image(s)", so the line appeared twice for two pages.
+- The resource totals line in the check summary is plain text. Before, `summary.md` showed `resources&#58;` and `&#126;145 KB`.
+- A "split or lazy-load" finding on a framework runtime file is labelled "framework runtime: not counted" and saves nothing, so it is not in the totals. A file is framework runtime when its unused bytes are all react, react-dom, react-router, scheduler, next, astro, svelte, vue or nuxt code (the source map's module attribution), or, with no source map, when its name is a bundler's runtime name (`entry.client`, `jsx-runtime`, `framework-`, `main-app`). Before, the React Router runtime chunks were counted as about 71 KB per view of savings that the site cannot act on.
+- `locate` joins an Astro image on the dev server: the dev page's `/_image/?href=<source>` URL and the built `/_astro/<name>.<hash>.<ext>` file join by the source file's base name. Before, the URL join matched 0 of 6 flagged images on a Starlight dev page and reported no file:line for any of them.
+- A plain image's layout need is kept whole (`wantedPx` per viewport). The file is undersized when the served file has under 90% of that need, the same rule as CSS backgrounds. Before, a plain image's need was capped at the served width, so a 96 px derivative of a 400 px source read "needed 96, served 96" and was never undersized.
+- The need the estimate and the variant widths use is capped at the SOURCE width only when the source is known: an original is its own source, an Astro dev href's `origWidth` gives it, or a fetched original does. A derivative with no known source is not capped, and its hint says "served at 96 px, the display needs up to 168 px at DPR 3: raise the requested width or add densities". The predicted saving of a variant is taken at its rounded width, not the exact need. Before, six avatars on one Starlight site were predicted 22.6% too high (median).
+- A theme image, hidden in the light colour scheme and shown in the dark one (a logo with `light:sl-hidden`, or under a `prefers-color-scheme` rule), is not reported as "never shown on load: remove it". The scan re-reads the never-shown candidates with the dark colour scheme emulated, and an element the dark read shows is a theme image: it gets no removal fix and no saving. The re-read is one extra page load per run, and only when a never-shown image exists. Before, the header logo of a Starlight docs site was told to be removed, which would have broken dark mode. The `data-theme` and class toggles are not emulated.
+- The sizes hint of a plain image whose known source is smaller than the layout need no longer prints a capped width next to its srcset line: that line gives the source and the display need.
+- `summary.md` writes its resource totals line as plain text, and a favicon's row in it says "per first visit" (it said "saves 14 KB" with no unit). Before, the totals line showed `resources&#58;` and `&#126;145 KB`.
+- The Astro fonts API check matches `/_astro/fonts/` anywhere in the path, so a site with an Astro `base` path is covered.
+- The Astro image key reads base64url hashes: names with `-` or `__` in the hash (for example `RmeetsH.MA7hy-4v_EpbEK.webp`) join now. Before, about one built Starlight file name in five did not join.
+- A favicon is counted once per site: the same icon URL on several pages is one finding in the site totals, the check report and summary.md. Before, ten pages with the same favicon printed ten times 14.7 KB. A favicon's bytes are also left out of the per-view resource sum of each page (repeat diff).
+- Without a source map, the framework-runtime name rule applies only to a same-origin, non-inline `.js` file: `framework-` and `main-app-` only under `/_next/static/chunks/`. A third-party widget or an inline block is never judged this way. Such a file is titled "likely framework runtime (no source map)", not "framework runtime: not counted".
+- The theme check reads the open page: at each viewport with a hidden image, the page is switched to the dark colour scheme for one read at the same viewport and DOM, then back to light. There is no extra page load. The marks are kept through a staged, resumed run.
+- A sizes proposal is no longer made for an image with no srcset. The browser ignores `sizes` without `srcset`, so the hint saved nothing: 41 SVG logos and icons on one site got `sizes none -> Npx` with 0 KB saved. The no-srcset gate read only the reference viewport's kind, so a skipped copy of the element turned the variant advice off. An SVG gets no variant advice (it is a vector file), and a raster single-src image gets the variant advice only when it has a saving.
+- A light and a dark copy of one picture, switched by a class (`dark:hidden` on one, `hidden dark:block` on the other), is a colour-scheme pair and gets no never-shown or responsive advice. The theme check emulates `prefers-color-scheme`, which cannot see a class switch. A pair is found from the element's and its ancestors' classes: a `dark:`/`light:` display variant, or a `.dark`/`.light`/`data-theme` root with a display class on the element. Before, one site's dark logos were told to be removed; its breakpoint twins keep their advice.
+- The colour-scheme pair check reads the scheme root on `<html>` and `<body>` only (a nested `section.dark` is not a root), and an element's own classes count only as display variants (`dark:hidden`, `hidden dark:block`), so `dark:opacity-80` is not a pair.
+- An image on another site whose URL names no width (`tunable.width` false, "fix in the loader") is the host's fix. The hint names the host and says so: no srcset, sizes, width, format or quality line is asked of the repo, since the repo cannot apply it. The saving stays counted in the image totals, as before (the owner can fix it at the host; the third-party split of resource findings does not apply to images). A named adapter (cloudinary, next) and a same-site host keep their advice. An image on such a host with no saving at all (a badge, a pixel, a correctly sized avatar) gets no hint.
+- A `<picture>` whose `<source>` elements carry candidates is not a no-srcset image: no "no srcset today" variant advice is given, the served file's candidates come from the source that holds it (or the first source with a srcset), and a sizes proposal is checked against every candidate the picture offers. One site's LCP image had a 2560 px source that the advice would have dropped, leaving 1280 px for an 1806 px need.
+- A `<picture>` fallback is no longer read as a source: when the served file is in no `<source>`, its candidates are the `<img>`'s own (the first source is not used). Art-directed sources (a `<source media>`) show a different picture per viewport, so they do not judge a sizes proposal.
+- A hint that asks for new variant or AVIF files now names how to make them: a `make it` line with the framework prop where the component is Next.js (`next/image` builds the variants) or Astro (`<Image>`/`<Picture>` with `widths` and `formats`), else a `sharp-cli` command per width. Before, one site's format hints (png to avif, 15 to 349 KB) and another site's variant hints named no command, so no encoded file could be produced.
+- For an image whose URL already resizes or converts on request (Cloudinary, a named adapter, or a width or format parameter in the URL), the make-it line names the URL parameter to change (`w=…&fm=avif`, or Cloudinary's `w_…,f_avif`), not a sharp command that would write a file the repo does not need.
+- The sharpness estimate (added bytes of an undersized image) reads the file the browser would get from the same source. In a `<picture>` the browser chooses from the `<source>` it supports (AVIF), not from the JPEG `<img>` fallback, so the estimate took the JPEG's bytes. One site's 15 sharpness estimates summed 73.8 KB against 43.4 KB measured (per finding -29% to -67%); on the saved scans the corrected estimate sums to 43.4 KB and matches each measured value.
+- A plain image with no `<source>` or srcset candidate has only a same-format resize estimate. That saving is now booked as a resize (it was booked as a format change or a quality change), and no AVIF format change is proposed on it. On one site the avatars' "format jpeg -> avif" (2.9 to 4.3 KB) and the later "avif -> avif quality" (3 to 5 KB) were the resize to the 75 px need: the after measurement of the format change alone at the served 128 px was 0.2 to 1.2 KB. The same booking applies on Next.js pages, which now show the resize as the saving.
+- The lazy-load advice on a loaded-but-not-shown image says what `loading="lazy"` can defer. A carousel slide clipped sideways sits inside the vertical lazy band, which lazy does not defer: once lazy is there, the hint says so and names the fix (render the off-screen slides on demand, or the carousel's lazy option), and it no longer says "add lazy again". A component that fetches the file before it renders the `<img>` (Radix Avatar's `new Image()`) is named as a limit. The hint's "loaded but not shown" bytes are also in the JSON as `bytes.notShown`, apart from `bytes.saved`, which stays 0 because a lazy or removal fix is not measured. Before, the text gave 6 to 10 KB/view while the JSON saving was 0.
+- A hidden element revealed by an interaction (inside a tooltip, menu, dialog or popover, or a state wrapper a component opens) gets "load on demand", not "remove it". Six hover previews in one site's navigation menu were told to be removed, which would break the menu.
+- A native `<dialog>` (opened with `showModal()`) is a revealed element too, so its hidden logos get "load on demand", not "remove it" (the timeline modals of one site).
+- A revealed element (a tooltip, menu, dialog, popover, or a closed-state wrapper a component opens) has its own wording, "shown on interaction: load it on demand", separate from a hover swap. An open accordion or tab is not a closed state, so a carousel inside it keeps its sideways text.
+- A script's file line and its vendor line use one byte base: the script response's wire bytes (a `latest.js` script had 4808 B in the file line and 5894 B in the vendor line, so the same file summed two different sizes). A dev-server page drops its minify and compression lines, including those the JS pass makes, and a `?v=` duplicate keeps one line. An SVG's SVGO line stands, and its share is subtracted from the compression group it sits in, so the other files' saving stays.
+- A preload used at some viewports saves its bytes only at the viewports that do not use it, averaged over the page's viewports (a font preload, used at 2 of 6 viewports, saved all 20 KB per view; it saves 4/6 of that, about 13.5 KB).
+- The title of such a preload states the averaged saving per view (with the full size it costs when loaded), so it matches the saving.
+- A sizes outcome keeps a plain image's resize saving in the total: `saved` is sizes + resize + quality (it dropped the resize before).
+- A font family with several static faces is labelled as the family. Its row's URL names the family (the files' origin with the family as the fragment), not its first file: a row was labelled `Assistant-Bold.woff2` while its 81 KB bytes summed four faces.
+- A dev server's resource findings no longer carry minify or compression savings: the page is served unminified and uncompressed, so its "not minified, saves ~995 KB/view" was not a production saving. A dev page is recognised by its dev-only URLs (Vite's `/@vite/client`, `/@id/`, `/@fs/`, `node_modules/.vite`, React Refresh, Next's HMR). A content-hash `?v=` alone is not a dev marker (production CDNs use it). On a dev page, a module named twice by `?v=` keeps one line.
+- The minify estimate says what it measures. The title gives the share as whitespace and comments of the source, a floor: a real minifier also shortens names and drops dead code, so it saves more (the chunks measured 43% and 53% against 23% and 29% estimated). The KB figure applies the share to the bytes the unused line leaves, and the line says so. The numbers are unchanged; the wording no longer reads as a measured minify saving.
+
+- CSS background sprites are one finding per served file. Layers that draw the same file (a site's 96 supporter layers on two
+  6144 px sprites) were 96 findings each carrying the file's full saving (the summary's estimate was 17 times the two files). Now one
+  finding per file: the saving is the single resize's, counted once; the width is the widest need of any layer at any viewport
+  (fluid layers were sized from the reference viewport alone and came out undersized at larger phones). The page's background
+  totals are per file, and the summary says "N file(s) from M layer(s)".
+
+- A `<picture>` with art direction saves only where its proposal applies. The proposal changes the sources without a media condition,
+  but the saving summed the resize of every viewport's file, so a desktop source the change never touches (`<source media="(min-width:
+  800px)">`) counted toward a mobile-only change: one site's hero hint said 5414 B per view, the measured change was about 805 B
+  (the iphone-se viewport's 4828 B over six). A viewport served from a media source is outside the record's saving and sharpness;
+  a picture with no plain source keeps every viewport.
+
+- A video on another site is "third-party", not "self-hosted": the list's header counts the two kinds, and a third-party file gets a
+  file line (its host, and that its encoding is the host's) with only the markup's preload lever. The re-encode, codec, width, audio
+  and poster lines are not offered for a file the repo does not serve (a preview MP4 hosted on another site).
+- A video preload's saving is the bytes on load averaged over the viewports measured, the basis of the video's own claim. It was the
+  largest viewport's bytes, so one video read as 4568 KB/view in the claim and 3452 KB in its loading finding.
+
+- A font finding's bytes are what the page transferred (the wire size), not the decoded body the analysis read. An unused face is
+  reported only where it is unused at every viewport (a face used at one viewport is no longer "not used" in another's row), so the
+  font row and the preload row no longer contradict each other. Open: the after scan still transfers
+  the dm-serif face, so that row's bytes are real transfer; why the browser fetches it after the preload is gone is not yet explained.
+
+- A compression finding on HTML or JSON says the response is probably dynamic (a rendered page or a server route): a static-file
+  setting does not reach it, so the fix is the response middleware or the host's setting, and the re-scan shows whether it applied
+ . The per-view saving is per page view, not summed over viewports: the analyzer runs once per view. Open: a Vercel
+  deploy already compresses responses, so the saving may be counted twice there; the scan does not record the response's server
+  header, so this is not yet detected.
+
+- The loaded-but-not-shown total of a CSS background file counts its bytes once per viewport (not once per layer that draws it), so the
+  hidden total is at most the page's image bytes again (with the sprite fix above).
+
+- A lazy image that was not fetched on the load says so ("lazy: not fetched on this page load"); it is no longer recorded as untunable
+ . A quality saving needs a scored quality target: an image whose group has none keeps only its sizes saving, and its
+  note says so.
+
+- A duplicate image (its file is another element's) takes the shared file's served pixels and the undersize check of its own need, so
+  an undersized avatar shared by two elements is flagged.
+
+- A minified bundle is not reported as unminified: the comment share counts block comments only. A `//` pattern read the rest of a
+  minified line as comment (a 577 KB bundle read as 13% comment; its block comments are 0.005%).
+
+- A largest file below the display's need is a signal of its own (`belowNeed`), not the undersized flag, which keeps its meaning (the
+  browser picked a too-small candidate when a larger one exists). The hint says "the largest variant is N px; the display needs up to M
+  px at DPR D: add a larger variant (or raise the requested width)" in place of "width N px (device pixels needed)".
+  Open: a hidden (clipped) copy of an avatar is not checked for the signal, because a hidden copy is not measured for size.
+- A resolved sizes slot is printed with its device pixels beside the layout's wanted device pixels: "slot at <viewport>: 49 CSS px x DPR 2
+  = 98 device px (wanted 98 device px)". The sizes line stays the same.
+- Open: the resize estimate for a chat-app image is 36% high (predicted 1983 B per view, measured 1267.7 B). The cause is not yet found.
+
+- Review fix: a resize saving is no longer withdrawn when the reference copy is a skipped duplicate (17 KB per view booked as quality and then removed). The record's reference is a measured copy; "resize only" is decided over every copy; a srcset
+  member past the group's samples takes the group target, so its saving keeps a quality target; a withdrawn saving updates the vendor
+  line and the format.
+
+- Review fix: a CSS background that draws more than one file (a media swap, an image-set by DPR) books each file's saving for the views
+  that show that file, not the widest file's saving for every view. Element groups merge only when they draw the same set of files, so one
+  file's saving never reaches another element's viewports. The record names the reference copy's file in its source and width.
+
+- Review fix: the page headline and the per-viewport rows are read from the image records, so they print the same bytes as the hints
+  (scope and quality withdrawal applied). Exact is a record's sizes share, the estimate the rest of its saving. Detail rows per copy
+  keep their own measurements, and the --aggressive estimate and the sizes-group report still sum per copy (see the open notes).
+
+- Review fix: a media condition that holds at every scanned viewport (all, screen, (min-width: 0px), or sources that together cover
+  each width) is not art direction. An img with no srcset whose src is not a media source's file is in scope.
+
+- Review fix: an unused font has its own id (`-unused`), so "not used" survives across views only where the face is unused at every
+  view. A cached copy (nothing transferred on the load) makes no unused or duplicate claim.
+
+
+- Review fix: a compression fix is chosen by path. A file with a static extension gets the static-file setting; an extensionless or
+  route-like HTML or JSON response, or a `_`-prefixed JSON payload, gets both lines: the static setting if it is a file, the
+  response middleware or host setting if it is a server response.
+
+- Review fix: a srcset duplicate follows its representative (below-need, not undersized, when it serves the largest candidate); the
+  below-need line names the resize target on a plain image; a limited srcset with a below-need signal prints one line for that fact;
+  an image with only the below-need signal has a hint.
+
+- Video on another site follows the third-party rules for images: by default it is measured and hinted; under
+  --block-third-party its host is blocked unless --allow-host names it. A blocked video is not encoded, takes no budget slot and
+  adds nothing to the totals (its line says so). A third-party video is labelled "hosted on <host>" and its encode is worded
+  "re-encode and re-upload it, or ask the host". The totals read the same encode figures the lines print.
+
+## 0.3.0 (2026-11-15)
 
 - Page weight, not only images. `scan` now reports what else a page downloads, each with its bytes per view and a fix an
   agent can apply: images and video that are loaded but never shown, fonts, compression, favicons, vector art, SVG, Lottie

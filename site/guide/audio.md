@@ -1,7 +1,8 @@
 # Audio
 
-`scan` finds the audio files a page loads and reports each one with its bytes per view, the bytes a re-encode saves, and the
-command to apply it.
+`scan` finds the audio files a page loads and reports each one with its bytes per view. The re-encode and the lazy-loading fix
+are opt-in: pass `--checks audio` (or `--checks all`). Without it, each audio file gets one informational line with its size
+and no saving.
 
 ## What is checked
 

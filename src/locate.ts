@@ -2,6 +2,7 @@
 // names to project paths, and the URL pattern of an image loader. Pure apart from the injected map loader.
 
 import { adapterFor } from "./loaders.js";
+import { type PlacedSection, SegmentTable, SegmentTableBuilder } from "./segment-table.js";
 
 /** A browser stack frame that points into a bundled chunk. */
 export interface StackFrame {
@@ -18,10 +19,10 @@ export interface OwnerTrace {
   frames: StackFrame[];
 }
 
-/** The source-map fields this module reads. `lines[i]` holds the segments of generated line i + 1. */
+/** The source-map fields this module reads. `lines` holds the segments of each generated line (see SegmentTable). */
 export interface SourceMapData {
   sources: string[];
-  lines: number[][][];
+  lines: SegmentTable;
 }
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -55,29 +56,34 @@ function decodeSegment(segment: string): number[] {
  * the whole string, as the format specifies.
  */
 export function decodeMappings(mappings: string): number[][][] {
-  const lines: number[][][] = [];
+  const table = decodeTable(mappings);
+  return Array.from({ length: table.lineCount }, (_, i) => table.lineAt(i) ?? []);
+}
+
+/** The segments of a `mappings` string as a SegmentTable (the form a parsed map keeps; see decodeMappings for the reading). */
+function decodeTable(mappings: string): SegmentTable {
+  const builder = new SegmentTableBuilder();
   let sourceIndex = 0;
   let sourceLine = 0;
   let sourceColumn = 0;
   for (const line of mappings.split(";")) {
     let generatedColumn = 0;
-    const segments: number[][] = [];
     for (const segment of line.split(",")) {
       if (segment === "") continue;
       const values = decodeSegment(segment);
       generatedColumn += values[0];
-      const decoded = [generatedColumn];
       if (values.length >= 4) {
         sourceIndex += values[1];
         sourceLine += values[2];
         sourceColumn += values[3];
-        decoded.push(sourceIndex, sourceLine, sourceColumn);
+        builder.add(generatedColumn, sourceIndex, sourceLine, sourceColumn);
+      } else {
+        builder.add(generatedColumn);
       }
-      segments.push(decoded);
     }
-    lines.push(segments);
+    builder.endLine();
   }
-  return lines;
+  return builder.build();
 }
 
 /** Most generated lines an index map may place: a hostile offset cannot make the reader allocate more. */
@@ -91,7 +97,7 @@ function plainMap(json: unknown): SourceMapData | undefined {
   const map = json as { sources?: unknown; mappings?: unknown } | null;
   if (!map || typeof map !== "object" || !Array.isArray(map.sources) || typeof map.mappings !== "string") return undefined;
   if (map.sources.length > MAX_SOURCES) return undefined;
-  return { sources: map.sources.map(String), lines: decodeMappings(map.mappings) };
+  return { sources: map.sources.map(String), lines: decodeTable(map.mappings) };
 }
 
 /** A section offset: a non-negative safe integer, or undefined. */
@@ -106,7 +112,7 @@ const offsetOf = (value: unknown): number | undefined =>
 function flattenSections(sections: unknown[]): SourceMapData | undefined {
   if (sections.length > MAX_SECTIONS) return undefined;
   const sources: string[] = [];
-  const lines: number[][][] = [];
+  const placed: PlacedSection[] = [];
   let lastLine = 0;
   for (const raw of sections) {
     const section = raw as { offset?: { line?: unknown; column?: unknown }; map?: unknown } | null;
@@ -115,24 +121,14 @@ function flattenSections(sections: unknown[]): SourceMapData | undefined {
     const offsetColumn = offsetOf(section.offset?.column);
     if (offsetLine === undefined || offsetColumn === undefined || offsetLine < lastLine) continue;
     const map = plainMap(section.map);
-    if (!map || offsetLine + map.lines.length > MAX_MAP_LINES) continue;
+    if (!map || offsetLine + map.lines.lineCount > MAX_MAP_LINES) continue;
     lastLine = offsetLine;
     const base = sources.length;
     sources.push(...map.sources);
-    while (lines.length < offsetLine + map.lines.length) lines.push([]);
-    map.lines.forEach((segments, i) => {
-      const target = offsetLine + i;
-      for (const segment of segments) {
-        const moved = [...segment];
-        if (i === 0) moved[0] += offsetColumn;
-        if (moved.length >= 4) moved[1] += base;
-        lines[target].push(moved);
-      }
-    });
+    placed.push({ table: map.lines, offsetLine, offsetColumn, base });
   }
   if (sources.length === 0) return undefined;
-  for (const segments of lines) segments.sort((x, y) => x[0] - y[0]);
-  return { sources, lines };
+  return { sources, lines: SegmentTable.join(placed) };
 }
 
 /** Parses a source map's JSON text (a plain map or an index map). Undefined when it is neither. */
@@ -148,18 +144,11 @@ export function parseSourceMap(text: string): SourceMapData | undefined {
 
 /** The original source and line of a generated position (both 1-based), or undefined when no segment covers it. */
 export function originalPosition(map: SourceMapData, line: number, col: number): { source: string; line: number } | undefined {
-  const segments = map.lines[line - 1];
-  if (!segments) return undefined;
-  const target = col - 1;
-  let best: number[] | undefined;
-  for (const segment of segments) {
-    if (segment[0] > target) break;
-    if (segment.length >= 4) best = segment;
-  }
+  const best = map.lines.sourceAt(line - 1, col - 1);
   if (!best) return undefined;
-  const source = map.sources[best[1]];
+  const source = map.sources[best.sourceIndex];
   if (source === undefined) return undefined;
-  return { source, line: best[2] + 1 };
+  return { source, line: best.sourceLine + 1 };
 }
 
 /** Bundler schemes a source name may carry. Any other scheme (file:, http:, about:, rsc:) is not a project source. */
@@ -190,6 +179,23 @@ export function sanitizeText(text: string, limit = 120): string {
  * untrusted (it comes from the scanned site's source map), so the result is only ever a relative path under the project.
  */
 export function projectPath(source: string): string | undefined {
+  return projectPathWith(source, SCRIPT_NAME);
+}
+
+/**
+ * A project path of a chunk's source (the index's chunk files, index-read.ts): the same cleaning as projectPath, with the styles
+ * and the component formats a bundle can carry (CSS, Vue, Svelte, Astro, MDX) allowed as well.
+ */
+export function projectSourcePath(source: string): string | undefined {
+  return projectPathWith(source, CHUNK_SOURCE_NAME);
+}
+
+/** The file names projectPath keeps: scripts and MDX, the names an owner's source has. */
+const SCRIPT_NAME = /\.(?:tsx?|jsx?|mdx?)$/i;
+/** The file names a chunk's sources keep (projectSourcePath): scripts, styles and the component formats. */
+const CHUNK_SOURCE_NAME = /\.(?:[cm]?[jt]sx?|mdx?|css|scss|sass|less|vue|svelte|astro)$/i;
+
+function projectPathWith(source: string, names: RegExp): string | undefined {
   if (source.length > MAX_SOURCE_NAME || CONTROL.test(source)) return undefined;
   if (/node_modules|\[turbopack\]|webpack\/runtime/i.test(source)) return undefined;
   let rest = source;
@@ -203,6 +209,12 @@ export function projectPath(source: string): string | undefined {
     const marker = APP_FOLDER.exec(rest);
     if (!marker) return undefined;
     rest = rest.slice(marker.index + marker[1].length);
+    // A file: URL is percent-encoded (Next's route folders are "[store]" as "%5Bstore%5D"): decoded before the checks below.
+    try {
+      rest = decodeURIComponent(rest);
+    } catch {
+      return undefined;
+    }
   }
   const segments = rest.split("/").filter((s) => s !== "");
   if (segments.some((s) => s === "..")) return undefined;
@@ -210,7 +222,7 @@ export function projectPath(source: string): string | undefined {
   while (segments.length > 0 && (segments[0] === "." || /^[([].*[)\]]$/.test(segments[0]))) segments.shift();
   const path = segments.join("/");
   if (path === "" || path.length > MAX_PATH || path.startsWith("/") || !SAFE_PATH.test(path)) return undefined;
-  if (!/\.(tsx?|jsx?|mdx?)$/i.test(path)) return undefined;
+  if (!names.test(path)) return undefined;
   return path;
 }
 
@@ -258,7 +270,7 @@ export function loaderName(src: string, pageUrl: string): string {
  * or from its stack frames resolved through the chunk's source map. Undefined when none resolves.
  */
 /** How a locator was found: the React dev data (owner source or stack frames), or a production source map. */
-export type LocatorVia = "react-dev" | "prod-sourcemap";
+export type LocatorVia = "react-dev" | "prod-sourcemap" | "text-search";
 
 /**
  * A production build has no React owner source. The owner components' function locations (read by the browser through
@@ -289,7 +301,7 @@ export interface OwnerSource {
 }
 
 /** The project source of one owner (its recorded source first, then its first two stack frames through the source map). */
-async function ownerSourceOf(
+export async function ownerSourceOf(
   owner: OwnerTrace,
   loadMap: (chunkUrl: string) => Promise<SourceMapData | undefined>,
 ): Promise<{ file: string; line: number } | undefined> {
@@ -366,9 +378,9 @@ export function cleanOwnerChain(raw: unknown): OwnerSource[] {
  * What a resolved source is, once checked against the project file. `image`: the line (or its window) holds an image.
  * `owner`: the file:line is the call site of the component that renders the image; the image itself is elsewhere (the
  * component is named in the hint). `unread`: the project file is not readable from the scan's directory. `unchecked`:
- * the page is not local, so no project file is read.
+ * the page is not local, so no project file is read. `text`: a source-text match (locate-text.ts) that does not render the image itself.
  */
-export type LocatorKind = "image" | "owner" | "unread" | "unchecked";
+export type LocatorKind = "image" | "owner" | "unread" | "unchecked" | "text";
 
 /** Lines on each side of a resolved line that are searched for an image token. */
 export const SOURCE_WINDOW = 3;

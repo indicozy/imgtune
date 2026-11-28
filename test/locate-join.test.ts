@@ -7,6 +7,9 @@ import {
   applyLocate,
   applyLocateVideos,
   isFlaggedVideo,
+  astroImageKey,
+  joinKeyOfImage,
+  joinKeyOfRecord,
   joinKeyOfUrls,
   joinVideos,
   type DevVideo,
@@ -20,10 +23,12 @@ import {
   joinUrl,
   readMeasuredScan,
   reasonCounts,
+  resolvedCountOf,
+  locateReasons,
   type DevImage,
 } from "../src/locate-join.js";
 import { judgeChoice, layoutDiffers, sizesRecheck } from "../src/sizes-recheck.js";
-import { parseLocateArgs, defaultLocateOut } from "../src/locate-only.js";
+import { locateCountLine, locateVerdictOf, parseLocateArgs, defaultLocateOut } from "../src/locate-only.js";
 import { parseSizesArgs } from "../src/sizes-recheck.js";
 import { locateNoteOf, type Hint } from "../src/hints.js";
 import type { ImageRecord } from "../src/images.js";
@@ -91,6 +96,49 @@ describe("joinUrl and the record's join key", () => {
   });
 });
 
+describe("Astro images: the dev /_image/ URL joins the built /_astro/ name", () => {
+  const devAstro = (href: string) => `http://127.0.0.1:4104/_image/?href=${href}&w=96&h=96&f=webp`;
+
+  it("maps a dev /_image/?href= URL to its source file's base name, encoded or not", () => {
+    expect(astroImageKey(devAstro("%2Fsrc%2Fassets%2Frachelnabors.jpg"), PAGE)).toBe("astro-image:rachelnabors");
+    expect(astroImageKey(devAstro("/src/assets/rachelnabors.jpg"), PAGE)).toBe("astro-image:rachelnabors");
+    expect(astroImageKey(devAstro("/@fs/home/me/site/src/assets/hero.photo.png"), PAGE)).toBe("astro-image:hero.photo");
+  });
+
+  it("maps a built /_astro/ image to the same base name, with one hash or two", () => {
+    expect(astroImageKey("https://shop.example/_astro/rachelnabors.DomMquzz_ZCSEAq.webp", PAGE)).toBe("astro-image:rachelnabors");
+    expect(astroImageKey("https://shop.example/_astro/hero.photo.abc12345.png", PAGE)).toBe("astro-image:hero.photo");
+    // base64url hashes: "-" in the first hash, "__" and "_" in the second (real starlight names).
+    expect(astroImageKey("https://shop.example/_astro/RmeetsH.MA7hy-4v_EpbEK.webp", PAGE)).toBe("astro-image:RmeetsH");
+    expect(astroImageKey("https://shop.example/_astro/sulco.VG__aNRa_Z2lqAxS.webp", PAGE)).toBe("astro-image:sulco");
+    expect(astroImageKey("https://shop.example/_astro/my-hero.a-b_cd-e_12_xy-z.jpg", PAGE)).toBe("astro-image:my-hero");
+  });
+
+  it("leaves every other URL to the URL pattern (no Astro key)", () => {
+    expect(astroImageKey("https://shop.example/img/p1-1280.jpg", PAGE)).toBeUndefined();
+    expect(astroImageKey("https://shop.example/_astro/app.DxFv12.js", PAGE)).toBeUndefined();
+    expect(astroImageKey("https://shop.example/_image/", PAGE)).toBeUndefined();
+    expect(astroImageKey("not a url at all", "not a page either")).toBeUndefined();
+  });
+
+  it("joins the dev page's Astro image to its built file, and the record gets the dev source", () => {
+    const rec = measured("astro", { url: "/_astro/rachelnabors.DomMquzz_ZCSEAq.webp", alt: "Rachel", domIndex: 1 });
+    const devPattern = joinKeyOfImage({ currentSrc: devAstro("%2Fsrc%2Fassets%2Frachelnabors.jpg"), srcset: "" }, PAGE);
+    expect(devPattern).toBe("astro-image:rachelnabors");
+    expect(joinKeyOfRecord(rec)).toBe("astro-image:rachelnabors");
+    const join = joinLocate([rec], "iphone-15", [dev(1, { pattern: devPattern, alt: "Rachel", file: "src/Rachel.astro", line: 4 })], always);
+    expect(join.pairs.get(rec)?.dev.file).toBe("src/Rachel.astro");
+    expect(join.reasons.size).toBe(0);
+  });
+
+  it("does not join two different source files, even when both are Astro images", () => {
+    const rec = measured("astro", { url: "/_astro/rachelnabors.DomMquzz_ZCSEAq.webp", alt: "Rachel", domIndex: 1 });
+    const other = joinKeyOfImage({ currentSrc: devAstro("%2Fsrc%2Fassets%2Fanother.jpg"), srcset: "" }, PAGE);
+    const join = joinLocate([rec], "iphone-15", [dev(1, { pattern: other, alt: "Rachel", file: "src/Other.astro", line: 4 })], always);
+    expect(join.pairs.has(rec)).toBe(false);
+  });
+});
+
 describe("joinLocate", () => {
   it("never joins a video's poster to an <img> of the dev page, though they share the URL", () => {
     // The poster and the <img> have one URL and alt; the dev page has one <img> with that URL. The poster is skipped, so the
@@ -140,6 +188,17 @@ describe("joinLocate", () => {
     const join = joinLocate(records, "iphone-15", [dev(1)], always);
     expect(join.reasons.get(records[0])?.code).toBe("no-dev-image");
     expect(join.noOrder).toBe(1);
+  });
+
+  it("does not count a CSS background as an element without an order: it has none, and is never located", () => {
+    // A background layer that was saved (flagged) and has no element order: the stale-scan count must not include it, but an
+    // <img> with no order still does.
+    const background = { ...measured("bg", { domIndex: undefined, saved: 40_000 }), kind: "css-background" } as ImageRecord;
+    const img = measured("old", { domIndex: undefined });
+    const join = joinLocate([background, img], "iphone-15", [dev(1)], always);
+    expect(join.noOrder).toBe(1);
+    const onlyBackground = joinLocate([background], "iphone-15", [], always);
+    expect(onlyBackground.noOrder).toBe(0);
   });
 
   it("only pairs flagged records, but counts every measured element in the groups", () => {
@@ -345,6 +404,15 @@ describe("argument parsing", () => {
     expect(defaultLocateOut("out/scan.json")).toBe("out/scan.located.json");
   });
 
+  it("counts the locate line's located images only when they have a file and line, with joined as its own count", () => {
+    // Three flagged images are joined to the dev page, but only two have a resolved file and line.
+    const flagged = (locator: object) => ({ kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator }) as unknown as ImageRecord;
+    const images = [flagged({ file: "src/a.tsx", line: 3 }), flagged({ file: "src/b.tsx", line: 7 }), flagged({ file: "src/c.tsx" })];
+    expect(resolvedCountOf(images)).toBe(2);
+    expect(locateCountLine(4, 3, resolvedCountOf(images))).toBe("flagged images: 4; located (file:line): 2; joined to the dev page: 3; not located: 2");
+    expect(locateCountLine(9, 8, 0)).toBe("flagged images: 9; located (file:line): 0; joined to the dev page: 8; not located: 9");
+  });
+
   it("reads the sizes-only arguments", () => {
     expect(parseSizesArgs(["--recheck", "s.json", "--sizes-only", "--ids", "ab1,cd2", "--url", "http://localhost:3300/a"])).toEqual({
       file: "s.json",
@@ -363,10 +431,35 @@ describe("the hints note", () => {
     const result = { url: PAGE, images: [] } as unknown as PageResult;
     const hint = { file: undefined } as unknown as Hint;
     expect(locateNoteOf(result, [hint, hint])).toMatch(/2 of 2 image\(s\) have no file:line/);
-    const block = { url: "http://localhost:3300/list.html", viewport: "iphone-15", scannedAt: "2026-11-01T10:00:00.000Z", imgtuneVersion: "0.1.0", seconds: 1, flagged: 4, joined: 3, notJoined: 1, devLeft: 0, noOrder: 0, reasons: {} };
-    const located = { ...result, locate: block } as unknown as PageResult;
-    expect(locateNoteOf(located, [])).toMatch(/located on the dev page at iphone-15: 3 of 4/);
+    const block = { url: "http://localhost:3300/list.html", viewport: "iphone-15", scannedAt: "2026-11-01T10:00:00.000Z", imgtuneVersion: "0.1.0", seconds: 1, flagged: 4, joined: 4, notJoined: 0, devLeft: 0, noOrder: 0, reasons: {} };
+    // Four flagged images are joined to the dev page, but only three have a resolved file and line: the header counts those three.
+    const flaggedAt = (locator: object) => ({ kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator });
+    const images = [
+      flaggedAt({ file: "src/a.tsx", line: 3 }),
+      flaggedAt({ file: "src/b.tsx", line: 7 }),
+      flaggedAt({ file: "src/c.tsx", line: 1 }),
+      flaggedAt({ file: "src/d.tsx" }),
+    ];
+    const located = { ...result, images, locate: block } as unknown as PageResult;
+    expect(locateNoteOf(located, [])).toMatch(/located at iphone-15: 3 of 4 flagged image\(s\) have a file:line/);
+    const none = { ...result, images: images.map((r) => ({ ...r, locator: {} })), locate: block } as unknown as PageResult;
+    expect(locateNoteOf(none, [])).toMatch(/at iphone-15: 0 of 4 flagged image/);
     expect(locateNoteOf(result, [{ file: "a.tsx" } as unknown as Hint])).toBeUndefined();
+  });
+
+  it("prints no locate line for a page with nothing flagged, and names the page when several are given", () => {
+    const result = { url: PAGE, images: [] } as unknown as PageResult;
+    const block = { url: "http://localhost:3300/list.html", viewport: "iphone-15", scannedAt: "2026-11-01T10:00:00.000Z", imgtuneVersion: "0.1.0", seconds: 1, flagged: 0, joined: 0, notJoined: 0, devLeft: 0, noOrder: 0, reasons: {} };
+    // "0 of 0 flagged image(s)" used to be printed once per page, so the same line appeared twice.
+    expect(locateNoteOf({ ...result, locate: block } as unknown as PageResult, [])).toBeUndefined();
+    const flagged = { ...block, flagged: 2, joined: 2 };
+    const images = [
+      { kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator: { file: "src/a.tsx", line: 3 } },
+      { kind: "img", fix: { bytes: { saved: 900, addedForSharpness: 0 } }, locator: { file: "src/b.tsx", line: 7 } },
+    ];
+    const one = { ...result, images, locate: flagged } as unknown as PageResult;
+    expect(locateNoteOf(one, [], "/products/1")).toBe("located at iphone-15 (/products/1): 2 of 2 flagged image(s) have a file:line (from the dev page, or from a text search of the project: see each hint; the others: see scan --locate-only)");
+    expect(locateNoteOf(one, [], undefined)).toMatch(/^located at iphone-15: 2 of 2/);
   });
 });
 
@@ -550,5 +643,55 @@ describe("video locate (the join of measured videos to the dev page's)", () => {
     const join = joinVideos([measuredVideo(HERO)], [devVideo("https://shop.example/other.mp4", "src/Other.tsx")], () => true);
     expect(join.pairs.size).toBe(0);
     expect(join.devLeft).toBe(1);
+  });
+});
+
+describe("the locate command's reasons and verdict", () => {
+  it("the not-located reasons add up to the flagged images that are not located, joined-no-file included", () => {
+    // Four flagged images: one joined to a dev element with a file (located); one joined to a dev element with no file; one with
+    // no element order; one whose URL is not on the dev page.
+    const records = [
+      measured("nofile", { domIndex: 1 }),
+      measured("located", { domIndex: 2, url: "/img/x.jpg" }),
+      measured("noorder", { domIndex: undefined }),
+      measured("gone", { domIndex: 4, url: "/img/gone.jpg" }),
+    ];
+    const devs = [dev(1), dev(2, { pattern: "/img/x.jpg", file: "src/X.tsx", line: 5 })];
+    const join = joinLocate(records, "iphone-15", devs, always);
+    const resolved = resolvedCountOf(applyLocate(records, join, "iphone-15"));
+    expect(resolved).toBe(1);
+    const reasons = locateReasons(join, resolved);
+    expect(reasons).toEqual({ "joined-no-file": 1, "no-order": 1, "no-dev-image": 1 });
+    expect(Object.values(reasons).reduce((a, b) => a + b, 0)).toBe(records.length - resolved);
+  });
+
+  it("a record the text search located leaves the not-located reasons: only what is still not located counts", () => {
+    // The same four as above; the no-dev-image one and the joined-no-file one are located by a text search.
+    const records = [
+      measured("nofile", { domIndex: 1 }),
+      measured("located", { domIndex: 2, url: "/img/x.jpg" }),
+      measured("noorder", { domIndex: undefined }),
+      measured("gone", { domIndex: 4, url: "/img/gone.jpg" }),
+    ];
+    const devs = [dev(1), dev(2, { pattern: "/img/x.jpg", file: "src/X.tsx", line: 5 })];
+    const join = joinLocate(records, "iphone-15", devs, always);
+    const found = new Set(["nofile", "gone"]);
+    const reasons = locateReasons(join, 1 + 1, found);
+    expect(reasons).toEqual({ "no-order": 1 });
+  });
+
+  it("with joined elements and none resolved, the verdict is a failure and never 'next: imgtune hints'", () => {
+    const verdict = locateVerdictOf({ flagged: 9, joined: 8, resolved: 0 }, "/x/located.json");
+    expect(verdict.exitCode).toBe(1);
+    expect(verdict.line).toMatch(/^nothing located with a project file and line/);
+    expect(verdict.line).not.toMatch(/next: imgtune hints/);
+    const none = locateVerdictOf({ flagged: 9, joined: 0, resolved: 0 }, "/x/located.json");
+    expect(none.exitCode).toBe(1);
+    expect(none.line).toMatch(/^nothing located: is this the dev page/);
+  });
+
+  it("with at least one resolved image, the verdict is a success and points at the hints", () => {
+    const verdict = locateVerdictOf({ flagged: 9, joined: 8, resolved: 3 }, "/x/located.json");
+    expect(verdict).toEqual({ exitCode: 0, line: "next: imgtune hints /x/located.json" });
   });
 });

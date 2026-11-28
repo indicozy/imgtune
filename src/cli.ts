@@ -8,10 +8,15 @@ import { imageCommand } from "./image-file.js";
 import { compareCommand } from "./compare.js";
 import { reportCommand } from "./report.js";
 import { runCommand, DEFAULT_RUN_DIR, DEFAULT_DEEP } from "./run.js";
+import { DEFAULT_RESOURCE_SAMPLE } from "./resource-sample.js";
+import { hintsDiffCommand, pagesCommand } from "./diff/pages-command.js";
 import { checkCommand, DEFAULT_CHECK_DIR, DEFAULT_CHECK_SAMPLE } from "./check.js";
 import { auditCommand, DEFAULT_AUDIT_DIR, DEFAULT_MAX_LOCALES } from "./audit.js";
+import { indexCommand, DEFAULT_INDEX_MAX_PAGES, INDEX_USAGE } from "./index-command.js";
 import { ALLOW_THIRD_PARTY_NOTE } from "./third-party.js";
+import { svgBudgetNoteOf } from "./checks.js";
 import { summaryCommand } from "./summary.js";
+import { UsageError } from "./usage-error.js";
 import { ChromiumMissingError } from "./browser.js";
 import { IMGTUNE_VERSION } from "./version.js";
 
@@ -23,7 +28,11 @@ const progress = (message: string) => {
 const OPTION_HELP = {
   out: ["--out <dir>", "directory for the JSON files (default: .imgtune/scan)"],
   noCache: ["--no-cache", "do not read or write the result cache in .imgtune/cache (the numbers are computed again)"],
-  noResources: ["--no-resources", "skip the resource phase: no capture of the non-image responses, so none of the resource findings (compression, favicons, fonts, SVG, Lottie, 3D, audio)"],
+  noResources: ["--no-resources", "skip the resource phase: no capture of the non-image responses, so none of the resource findings (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS)"],
+  checks: [
+    "--checks <list>",
+    "turn on the opt-in checks: audio (measure the audio re-encode and lazy load), vector (trace flat images to SVG, see --svg-budget), or all. A comma list, e.g. audio,vector. Off by default; an unknown name is an error",
+  ],
   resourceTime: ["--resource-time <s>", "time limit of the heavy resource work (3D, fonts, SVG, audio, lottie re-encodes), in seconds, 0 to 3600 (default 60); items over it are reported as not measured"],
   gpuEncode: [
     "--gpu-encode",
@@ -32,6 +41,10 @@ const OPTION_HELP = {
   root: [
     "--root <dir>",
     "folder project source files are read from (default: the nearest folder above the cwd that holds the file, else the nearest with a package.json or .git)",
+  ],
+  scanRoot: [
+    "--root <dir>",
+    "the project folder, for naming JS modules from its .next build (a build with .next/BUILD_ID); source files are read from it too",
   ],
   aggressive: ["--aggressive", "also report a delta 4 column (never used for the claim)"],
   viewports: ["--viewports <names>", "comma-separated viewport names to measure (default: all six)"],
@@ -72,7 +85,7 @@ const OPTION_HELP = {
   ],
   svgBudget: [
     "--svg-budget <N>",
-    "trace at most N flat images (logos, icons, flat illustrations) to SVG and check them, heaviest first, 0 to 1000 (default 50; 0 traces none)",
+    "with --checks vector: trace at most N flat images (logos, icons, flat illustrations) to SVG and check them, heaviest first, 0 to 1000 (default 50; 0 traces none)",
   ],
   mediaTime: ["--media-time <s>", "time limit of the media encodes, in seconds, 1 to 3600 (default 600)"],
   videoBar: ["--video-bar <n>", "minimum VMAF of a video or animated encode, 0 to 100 (default 93)"],
@@ -163,9 +176,10 @@ const SCAN_HELP = commandHelp(
   ],
   [
     "out",
-    "root",
+    "scanRoot",
     "noCache",
     "noResources",
+    "checks",
     "resourceTime",
     "gpuEncode",
     "aggressive",
@@ -232,14 +246,26 @@ Options:
   --gpu-encode                    EXPERIMENTAL: encode the deep pages' videos and animated images on the GPU (see scan --help)
   --page-concurrency <N>          pages at once in the deep phase (default 1)
   --idle-timeout <ms>             cap on the network-idle wait in the deep phase (default 10000)
-  --svg-budget <N>                trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
+  --checks <list>                 opt-in checks: audio, vector, or all (comma list; off by default)
+  --svg-budget <N>                with --checks vector: trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
   --block-third-party             abort the requests to other sites (off by default; can drop images a page loads from its API)
   --allow-host <h1,h2>            with --block-third-party: keep the requests to these hosts
   --no-cache                      do not read or write the result cache
-  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
+  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
+  --since <ref>                   diff check (beta): scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
+  --changed-files <file|->        diff check (beta): the change as a unified diff or a path list, from a file or "-" (instead of --since)
+  --base-scan <dir>               diff check (beta): an earlier check or audit folder, the base of the comparison
+  --index <file|auto>             diff check (beta): the dev-server index the pick reads (default auto: the base commit's, or its nearest ancestor's); a bare --index on a full run writes .imgtune/index/<commit>.json
+  --base-url <url>                diff check: scan the same pages on this base origin, for the base
+  --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
+  --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
+  --fail-over <pct>               exit 3 when a deep page's exact + est. share is above this percentage (default: never)
+  --markdown <file>               write the PR-comment Markdown summary of the run (the diff's, or the report's)
+  --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
+  --keep-drift                    diff check: count the drift-prone resource changes (dev-server, third-party, font, group) too
   -h, --help                      show this help
 `;
 
@@ -272,14 +298,62 @@ Options:
   --gpu-encode                    EXPERIMENTAL: encode the deep pages' videos and animated images on the GPU (see scan --help)
   --page-concurrency <N>          pages at once in the deep phase (default 1)
   --idle-timeout <ms>             cap on the network-idle wait in the deep phase (default 10000)
-  --svg-budget <N>                trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
+  --checks <list>                 opt-in checks: audio, vector, or all (comma list; off by default)
+  --svg-budget <N>                with --checks vector: trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
   --block-third-party             abort the requests to other sites (off by default; can drop images a page loads from its API)
   --allow-host <h1,h2>            with --block-third-party: keep the requests to these hosts
   --no-cache                      do not read or write the result cache
-  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
+  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
+  --since <ref>                   diff check (beta): scan only the pages a change since <ref> can affect (the working tree's edits too, unless CI=true)
+  --changed-files <file|->        diff check (beta): the change as a unified diff or a path list, from a file or "-" (instead of --since)
+  --base-scan <dir>               diff check (beta): an earlier check or audit folder, the base of the comparison
+  --index <file|auto>             diff check (beta): the dev-server index the pick reads (default auto: the base commit's, or its nearest ancestor's); a bare --index on a full run writes .imgtune/index/<commit>.json
+  --base-url <url>                diff check: scan the same pages on this base origin, for the base
+  --max-pages <N>                 diff check: the most pages picked (1 to 500, default 30)
+  --fail-on-added <KB>            diff check: exit 3 when the added and grew KB per view, summed over the pages, are over this
+  --fail-over <pct>               exit 3 when a deep page's exact + est. share is above this percentage (default: never)
+  --markdown <file>               write the PR-comment Markdown summary of the run (the diff's, or the report's)
+  --diff-ignore <glob,...>        diff check: more paths to ignore, on top of the defaults (tests, stories, docs, CI, lockfiles)
+  --keep-drift                    diff check: count the drift-prone resource changes (dev-server, third-party, font, group) too
+  -h, --help                      show this help
+`;
+
+const INDEX_HELP = `${INDEX_USAGE}
+
+Scans the pages on a dev server (next dev, astro dev, vite) with all six viewports and no quality search, and writes
+.imgtune/index/<commit>.json (HEAD of the repository) with each page's owner files, chunk files and asset files, and the
+inverted map of files to pages. A production build has no owner source: its index has the chunk and asset files only.
+The index's own files stay out of the app: the result cache and the asset digests go to cache/ in the index folder (the folder
+of --out-index, else .imgtune/index/ under the working directory).
+
+Options:
+  --out-index <file>              where the index is written (default .imgtune/index/<commit>.json)
+  --max-pages <N>                 the most pages scanned (default ${DEFAULT_INDEX_MAX_PAGES}), one per route type first
+  --route-map <file>              route rules for the route types (see the docs)
+  --out <dir>                     the per-page scan files (default .imgtune/index/scan/<timestamp>)
+  --storage-state <file>          a logged-in session for every page (never commit it)
+  --ignore-robots                 scan a page even when robots.txt disallows it
+  --no-cache                      do not read the result cache
+  -h, --help                      show this help
+`;
+
+const PAGES_HELP = `Usage: imgtune pages <origin | sitemap-url | page-url> | --urls-from <file|sitemap-url> (--since <ref> | --changed-files <file|->) [options]
+
+The pages a change can affect, printed with the reason of each: the pages the change reaches through the imports, the
+routes it maps to, the public/ assets it loads. Also printed: the site-wide files (with a base, their pages are a sample of the list),
+the changed files that map to no page, and the pages over --max-pages. Nothing is scanned. Exit 0.
+
+Options:
+  --since <ref>                   the change since <ref> (the working tree's edits too, unless CI=true)
+  --changed-files <file|->        the change as a unified diff or a path list, from a file or "-"
+  --urls-from <file|sitemap-url>  the URL list (a list line may carry "url  # why": the reason is "agent: why")
+  --base-scan <dir>               an earlier check or audit folder: its assets name the pages that load them
+  --max-pages <N>                 the most pages picked (1 to 500, default 30)
+  --diff-ignore <glob,...>        more paths to ignore, on top of the defaults
+  --format text|json              text (default), or the JSON object pages, siteWide, unmapped, capped
   -h, --help                      show this help
 `;
 
@@ -307,11 +381,15 @@ Options:
   --gpu-encode                    EXPERIMENTAL: encode the deep pages' videos and animated images on the GPU (see scan --help)
   --page-concurrency <N>          pages at once in the survey (default 4) and in the deep phase (default 1)
   --idle-timeout <ms>             cap on the network-idle wait (default 3000 in the survey, 10000 in the deep phase)
-  --svg-budget <N>                trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
+  --checks <list>                 opt-in checks: audio, vector, or all (comma list; off by default)
+  --svg-budget <N>                with --checks vector: trace at most N flat images of the deep pages to SVG (default 50; 0 traces none)
   --no-cache                      do not read or write the result cache
-  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D and audio findings; no capture of the other responses)
+  --no-resources                  skip the resource phase (compression, favicons, fonts, SVG, Lottie, 3D, audio, loading, JavaScript and CSS findings; no capture of the other responses)
   --resource-time <s>             time limit of the heavy resource work (3D, fonts, SVG, audio, Lottie re-encodes), in seconds, 0 to 3600 (default 60)
-  --root <dir>                    the source folder for --dev (a monorepo sub-folder)
+  --resource-sample <N>           survey pages per route type that capture resources (JavaScript, CSS, fonts, favicons...), spread over the
+                                  type, 0 to 1000 (default ${DEFAULT_RESOURCE_SAMPLE}); the deep pages always capture them. Unsampled survey pages say so
+  --no-recheck                    do not measure the outlier pages a second time; a page whose image weight changes between two loads is then not marked
+  --root <dir>                    the source folder for --dev (a monorepo sub-folder); with --dev or --root, the JS modules are named from its .next build
   --storage-state <file>          a logged-in session (holds cookies: never commit it)
   --ignore-robots                 scan pages robots.txt disallows (owned or authorised sites only)
   -h, --help                      show this help
@@ -329,6 +407,10 @@ Options:
 `;
 
 const HINTS_HELP = `Usage: imgtune hints <scan.json> [<scan.json> ...] [options]
+       imgtune hints --diff <check or audit run dir>
+
+With --diff: the added, grew and touched hints of a diff check (written by check or audit with --since or --changed-files), for an
+agent to apply. The other findings and the untouched count are in the run's run.json.
 
 Prints a compact batch of the per-image fix hints of one or more scanned pages, sorted by the bytes a fix saves. Each hint
 names the image, its component and file:line when they resolved, the sizes and quality to use, and the two byte numbers.
@@ -412,7 +494,7 @@ Options:
 
 const USAGE = `Usage: imgtune <command> [options]
 
-imgtune measures page weight on live pages (images, video, hidden downloads, fonts, compression, 3D, audio, Lottie, SVG) and prints the fix for each.
+imgtune measures page weight on live pages (images, video, hidden downloads, fonts, compression, loading, JavaScript and CSS, 3D, audio, Lottie, SVG) and prints the fix for each. The diff check (check or audit with --since or --changed-files, and pages) reports what a pull request adds.
 
 Commands:
   scan      measure live pages by URL, with no source, config or dev server (writes JSON to --out)
@@ -420,12 +502,14 @@ Commands:
   image     measure image files or URLs without a page (--width, --dpr, --formats, --write)
   compare   the per-image before and after of two scans of one page (saved and sharpness bytes)
   report    a Markdown run report from the ledger (and the compare JSON)
+  index     (beta) the dev-server index of a site: each page's owner files, chunk files and assets, for the diff check (--index)
+  pages     (beta) the pages a change can affect (--since or --changed-files), with the reason of each; nothing is scanned
   check     the production check: survey, heaviest page per route type, deep scan, a Markdown report (browser only)
   audit     the deep mode for a Next.js app: check, plus the route files, the qualities and --dev locate of the sources
   run       the whole flow: survey, heaviest pages, deep scan, locate (--dev), hints, one run directory and summary
   summary   the one-screen summary of a run directory or of scan files
 
-Run "imgtune audit --help", "imgtune check --help", "imgtune run --help", "imgtune summary --help", "imgtune scan --help", "imgtune hints --help", "imgtune image --help", "imgtune compare --help" or "imgtune report --help" for the options of each command.
+Run "imgtune audit --help", "imgtune check --help", "imgtune run --help", "imgtune summary --help", "imgtune scan --help", "imgtune hints --help", "imgtune image --help", "imgtune compare --help", "imgtune report --help", "imgtune index --help" or "imgtune pages --help" for the options of each command.
 
 Options:
   --version           print the version
@@ -469,12 +553,16 @@ async function main(): Promise<void> {
     else if (argv[0] === "run") process.stdout.write(RUN_HELP);
     else if (argv[0] === "check") process.stdout.write(CHECK_HELP);
     else if (argv[0] === "audit") process.stdout.write(AUDIT_HELP);
+    else if (argv[0] === "pages") process.stdout.write(PAGES_HELP);
+    else if (argv[0] === "index") process.stdout.write(INDEX_HELP);
     else if (argv[0] === "summary") process.stdout.write(SUMMARY_HELP);
     else process.stdout.write(argv.includes("scan") ? SCAN_HELP : USAGE);
     return;
   }
 
   if (argv.includes("--allow-third-party")) progress(ALLOW_THIRD_PARTY_NOTE);
+  const svgBudgetNote = svgBudgetNoteOf(argv);
+  if (svgBudgetNote !== undefined) progress(svgBudgetNote);
 
   if (argv[0] === "check") {
     const outcome = await checkCommand(argv.slice(1), process.cwd(), progress);
@@ -485,6 +573,27 @@ async function main(): Promise<void> {
 
   if (argv[0] === "audit") {
     const outcome = await auditCommand(argv.slice(1), process.cwd(), progress);
+    process.stdout.write(outcome.output);
+    process.exitCode = outcome.exitCode;
+    return;
+  }
+
+  if (argv[0] === "hints" && argv.includes("--diff")) {
+    const outcome = await hintsDiffCommand(argv.slice(1).filter((a) => a !== "--diff"), process.cwd());
+    process.stdout.write(outcome.output);
+    process.exitCode = outcome.exitCode;
+    return;
+  }
+
+  if (argv[0] === "index") {
+    const outcome = await indexCommand(argv.slice(1), process.cwd(), progress);
+    process.stdout.write(outcome.output);
+    process.exitCode = outcome.exitCode;
+    return;
+  }
+
+  if (argv[0] === "pages") {
+    const outcome = await pagesCommand(argv.slice(1), process.cwd(), progress);
     process.stdout.write(outcome.output);
     process.exitCode = outcome.exitCode;
     return;
@@ -554,7 +663,7 @@ async function main(): Promise<void> {
   }
 
   if (argv[0] !== "scan") {
-    console.error(`imgtune: Unknown command "${argv[0]}": expected scan, check, audit, run, summary, hints, image, compare or report`);
+    console.error(`imgtune: Unknown command "${argv[0]}": expected scan, check, audit, pages, index, run, summary, hints, image, compare or report`);
     process.exitCode = 2;
     return;
   }
@@ -566,6 +675,11 @@ async function main(): Promise<void> {
 main().catch((err: unknown) => {
   if (err instanceof ChromiumMissingError) {
     console.error(err.message);
+    process.exitCode = 2;
+    return;
+  }
+  if (err instanceof UsageError) {
+    console.error(`imgtune: ${err.message}`);
     process.exitCode = 2;
     return;
   }

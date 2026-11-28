@@ -292,7 +292,11 @@ describe("analysePage with animated and static GIFs (fake fetcher, no network)",
     const { value: page } = await withEstimates((store) => analysePage({ ...contextOf(), store }, [obs], pageBase()), 2);
 
     const poster = page.images?.find((r) => r.evidence.notes.some((n) => n.startsWith("poster of")));
-    expect(poster?.perViewport[0].neededPx).toBe(1170);
+    // The video box wants 1170 device px (wantedPx, whole). The poster file is an original of 640 px, so the source is 640 and the
+    // estimate uses 640 (neededPx). The file is undersized against the whole need.
+    expect(poster?.perViewport[0].neededPx).toBe(640);
+    expect(poster?.perViewport[0].wantedPx).toBe(1170);
+    expect(poster?.perViewport[0].undersized).toBe(true);
     expect(page.videos).toHaveLength(1);
     expect(page.videos?.[0].levers.posterMissing).toBeUndefined();
   }, 120_000);

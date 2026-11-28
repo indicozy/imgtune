@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { evalSizesSlot, sizesPxAt, srcsetWidthsOf, undersizedProposal, type ProposalPoint } from "../src/candidates.js";
+import { belowNeedOf, evalSizesSlot, isDerivativeUrl, origWidthOf, plainGrowthOf, plainVariantNeed, rightCandidate, sizesPxAt, srcsetWidthsOf, undersizedProposal, upscaledBytesOf, type ProposalPoint, urlCarriedParts } from "../src/candidates.js";
 import { isPlainNoSrcset } from "../src/images.js";
 import { parseSrcset } from "../src/srcset-parse.js";
 
@@ -95,5 +95,108 @@ describe("isPlainNoSrcset (the gate of the no-srcset advice)", () => {
     expect(isPlainNoSrcset("plain", "", "cloudinary", false)).toBe(false);
     expect(isPlainNoSrcset("srcset", "", "plain-img", false)).toBe(false);
     expect(isPlainNoSrcset("plain", "", "plain-img", true)).toBe(false);
+  });
+});
+
+describe("plainVariantNeed: the variant a plain image's need is served from", () => {
+  it("rounds the need up to a whole step, and caps it at the known SOURCE width, never at a served derivative", () => {
+    expect(plainVariantNeed(64, 96)).toBe(70);
+    expect(plainVariantNeed(12, 96)).toBe(20);
+    expect(plainVariantNeed(112, 96)).toBe(96);
+    expect(plainVariantNeed(168, 96)).toBe(96);
+    // A 400 px source is no cap at 168 (the 96 px served file is not the source).
+    expect(plainVariantNeed(168, 400)).toBe(170);
+    // No known source: nothing is capped.
+    expect(plainVariantNeed(168)).toBe(170);
+  });
+
+  it("derivatives are the URLs that carry a transform mark; an unmarked URL is an original", () => {
+    const page = "https://site.example/";
+    expect(isDerivativeUrl("https://site.example/img/a.jpg", page, false)).toBe(false);
+    expect(isDerivativeUrl("https://site.example/img/a.jpg?w=96&f=webp", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/_image/?href=%2Fsrc%2Fa.jpg&w=96", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/_next/image?url=x&w=96", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/cdn-cgi/image/width=96/a.jpg", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/_astro/RmeetsH.MA7hy-4v_EpbEK.webp", page, false)).toBe(true);
+    expect(isDerivativeUrl("https://site.example/_astro/hero.abcdef12.webp", page, false)).toBe(false);
+    expect(isDerivativeUrl("https://cdn.example/a.jpg", page, true)).toBe(true);
+  });
+
+  it("reads origWidth from an Astro dev href as the source width", () => {
+    expect(origWidthOf("http://127.0.0.1:4104/_image/?href=%2Fsrc%2Fa.jpg&origWidth=400&w=96", "http://127.0.0.1:4104/")).toBe(400);
+    expect(origWidthOf("https://site.example/a.jpg", "https://site.example/")).toBeUndefined();
+  });
+
+  it("is the width the browser gets from the variants srcsetWidthsOf proposes", () => {
+    const widths = srcsetWidthsOf([64, 112, 168], 96);
+    expect(widths).toEqual([70, 96]);
+    const candidates = widths.map((width) => ({ url: `v${width}.jpg`, width }));
+    expect(rightCandidate(candidates, plainVariantNeed(64, 96)).width).toBe(70);
+    expect(rightCandidate(candidates, plainVariantNeed(168, 96)).width).toBe(96);
+  });
+});
+
+describe("belowNeedOf: the largest file below the uncapped need (val4 react-dev 2)", () => {
+  it("is set when the largest file is under 90% of the need, and says both sizes", () => {
+    expect(belowNeedOf(56, 96)).toEqual({ largestPx: 56, wantedPx: 96 });
+    expect(belowNeedOf(56, 64)).toEqual({ largestPx: 56, wantedPx: 64 });
+  });
+
+  it("is absent when the largest file covers the need, and not a srcset's undersized pick", () => {
+    expect(belowNeedOf(96, 96)).toBeUndefined();
+    expect(belowNeedOf(90, 96)).toBeUndefined();
+    expect(belowNeedOf(0, 96)).toBeUndefined();
+  });
+});
+
+describe("plainGrowthOf (bug 1: a wider proposed variant adds bytes)", () => {
+  it("is zero when the picked variant is not wider than the file served", () => {
+    expect(plainGrowthOf(2904, 96, 64, [70, 150, 170])).toBe(0);
+    expect(plainGrowthOf(2904, 96, 60, [70])).toBe(0);
+  });
+
+  it("books the estimated bytes of the variant the browser picks, from the proposed widths", () => {
+    // Need 112 px: the proposal's 150 px file is picked, so the growth is 150 px over the 96 px served.
+    expect(plainGrowthOf(2904, 96, 112, [70, 150, 170])).toBe(upscaledBytesOf(2904, 96, 150) - 2904);
+    // Need 168 px: the 170 px file.
+    expect(plainGrowthOf(2904, 96, 168, [70, 150, 170])).toBe(upscaledBytesOf(2904, 96, 170) - 2904);
+  });
+
+  it("takes the largest proposed width when none reaches the need", () => {
+    expect(plainGrowthOf(2904, 96, 400, [70, 150, 170])).toBe(upscaledBytesOf(2904, 96, 170) - 2904);
+  });
+
+  it("is zero with no proposed widths", () => {
+    expect(plainGrowthOf(2904, 96, 168, [])).toBe(0);
+  });
+});
+
+// radix-website-rc8 1 and Fable review 3: a URL carries the resize part (its w is the largest need) and the format part (its fm is the best
+// format) separately. The saving of a part the URL does not carry stays.
+describe("urlCarriedParts: the resize and format parts are carried separately (radix-website-rc8 1, Fable review 3)", () => {
+  const SRC = "https://images.unsplash.com/photo-1541823709867-1b206113eafd?&w=75&h=75&q=70&crop=focalpoint&fp-x=0.5&fp-y=0.3&fp-z=1.5&fit=crop&fm=avif";
+  const LOADER = "cdn:images.unsplash.com";
+  it("carries both parts when w is the largest need and fm is the best format (the radix case)", () => {
+    expect(urlCarriedParts(SRC, LOADER, 75, "avif")).toEqual({ resize: true, format: true });
+    expect(urlCarriedParts(SRC, LOADER, 74.6, "avif")).toEqual({ resize: true, format: true });
+  });
+  it("format not yet applied: the resize part is carried, the format part is not (its saving stays)", () => {
+    expect(urlCarriedParts(SRC.replace("fm=avif", "fm=jpg"), LOADER, 75, "avif")).toEqual({ resize: true, format: false });
+    expect(urlCarriedParts(SRC.replace("&fm=avif", ""), LOADER, 75, "avif")).toEqual({ resize: true, format: false });
+  });
+  it("a single w that over-fetches on mobile is the largest need at desktop: its resize part is carried, the mobile need is not", () => {
+    // w=1200 is the largest need (desktop); the mobile viewport needs 390 px. The helper carries the resize part only at the largest need.
+    const desk = "https://images.unsplash.com/photo-1?w=1200&q=70&fm=avif";
+    expect(urlCarriedParts(desk, LOADER, 1200, "avif")).toEqual({ resize: true, format: true });
+    // Its mobile over-fetch is not a carried part of a smaller width (a single w cannot serve 390 px): a width of 390 is not the largest need.
+    expect(urlCarriedParts(desk, LOADER, 390, "avif").resize).toBe(false);
+  });
+  it("a w below the largest need is not carried (it is undersized, a larger file is the fix)", () => {
+    expect(urlCarriedParts(SRC, LOADER, 120, "avif").resize).toBe(false);
+    expect(urlCarriedParts(SRC, LOADER, 50, "avif").resize).toBe(false);
+  });
+  it("carries nothing for a plain file (no width parameter to carry), nor without a need", () => {
+    expect(urlCarriedParts("https://example.test/a.avif", "plain-img", 75, "avif")).toEqual({ resize: false, format: false });
+    expect(urlCarriedParts(SRC, LOADER, undefined, "avif").resize).toBe(false);
   });
 });

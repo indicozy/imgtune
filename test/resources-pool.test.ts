@@ -1,54 +1,70 @@
 // The resource pool (src/resources/pool.ts): bounded admission, ordering of results, failure isolation.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ResourcePool } from "../src/resources/pool.js";
 
 const tick = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 describe("ResourcePool", () => {
+  // The clock is fake: the jobs end at fixed virtual times, so the order does not depend on how loaded the machine is.
   it("never has more jobs pending than its limit, and admits the next one only when a slot frees", async () => {
-    const pool = new ResourcePool(2);
-    const log: string[] = [];
-    const job = (name: string, ms: number) => async () => {
-      log.push(`start ${name}`);
-      await tick(ms);
-      log.push(`end ${name}`);
-      return name;
-    };
-    await pool.admit();
-    const a = pool.start(job("a", 30));
-    await pool.admit();
-    const b = pool.start(job("b", 5));
-    expect(pool.size).toBe(2);
-    let admittedThird = false;
-    const third = pool.admit().then(() => {
-      admittedThird = true;
-    });
-    await tick(1);
-    expect(admittedThird).toBe(false);
-    await third.then(() => undefined);
-    expect(admittedThird).toBe(true);
-    expect(pool.size).toBeLessThanOrEqual(2);
-    pool.start(job("c", 1));
-    expect(await b).toBe("b");
-    expect(await a).toBe("a");
-    await pool.drain();
-    expect(pool.size).toBe(0);
-    // c was admitted only after b ended (the first slot to free).
-    expect(log.indexOf("start c")).toBeGreaterThan(log.indexOf("end b"));
+    vi.useFakeTimers();
+    try {
+      const pool = new ResourcePool(2);
+      const log: string[] = [];
+      const job = (name: string, ms: number) => async () => {
+        log.push(`start ${name}`);
+        await tick(ms);
+        log.push(`end ${name}`);
+        return name;
+      };
+      await pool.admit();
+      const a = pool.start(job("a", 30));
+      await pool.admit();
+      const b = pool.start(job("b", 5));
+      expect(pool.size).toBe(2);
+      let admittedThird = false;
+      const third = pool.admit().then(() => {
+        admittedThird = true;
+      });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(admittedThird).toBe(false);
+      // b ends at 5 ms: its slot frees, and the third admission goes through.
+      await vi.advanceTimersByTimeAsync(4);
+      await third;
+      expect(admittedThird).toBe(true);
+      expect(pool.size).toBeLessThanOrEqual(2);
+      pool.start(job("c", 1));
+      await vi.runAllTimersAsync();
+      expect(await b).toBe("b");
+      expect(await a).toBe("a");
+      await pool.drain();
+      expect(pool.size).toBe(0);
+      // c was admitted only after b ended (the first slot to free).
+      expect(log.indexOf("start c")).toBeGreaterThan(log.indexOf("end b"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("gives each job its own result, in whatever order they finish", async () => {
-    const pool = new ResourcePool(3);
-    const results = await Promise.all(
-      [40, 5, 20].map(async (ms, i) => {
-        await pool.admit();
-        return pool.start(async () => {
-          await tick(ms);
-          return `page ${i}`;
-        });
-      }),
-    );
-    expect(results).toEqual(["page 0", "page 1", "page 2"]);
+    vi.useFakeTimers();
+    try {
+      const pool = new ResourcePool(3);
+      const all = Promise.all(
+        [40, 5, 20].map(async (ms, i) => {
+          await pool.admit();
+          return pool.start(async () => {
+            await tick(ms);
+            return `page ${i}`;
+          });
+        }),
+      );
+      // Advance the virtual clock past the slowest job (40 ms) in steps, so every admission gets its turn.
+      for (let step = 0; step < 10; step++) await vi.advanceTimersByTimeAsync(10);
+      expect(await all).toEqual(["page 0", "page 1", "page 2"]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("isolates a failing job: it gives undefined, reports the error, and the others still run", async () => {

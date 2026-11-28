@@ -27,6 +27,8 @@ import {
 
 /** The note printed once when the vectorizer is missing: what installing it adds. */
 export const VECTOR_NOTE = "install @neplex/vectorizer to check vector art";
+/** The note printed when --checks vector runs with --no-quality: the trace is scored by the quality measurement, so it does not run. */
+export const VECTOR_QUALITY_NOTE = "--checks vector needs quality scoring; drop --no-quality to trace flat images";
 /** Images traced at once. */
 export const VECTOR_CONCURRENCY = 4;
 /** The folder of the traced SVGs, under the scan's folder. */
@@ -52,6 +54,8 @@ export interface VectorRun {
 }
 
 export interface VectorPhaseOptions {
+  /** --checks vector: the flat images are traced only when it is on. Off: nothing is traced, and no note is printed. */
+  enabled: boolean;
   /** --svg-budget: the most URLs traced. 0 traces none. */
   budget: number;
   /** A --survey scan: nothing is traced. */
@@ -138,10 +142,10 @@ export async function runVectorPhase(pages: PageResult[], opts: VectorPhaseOptio
   const byUrl = new Map<string, VectorOutcome>();
   const candidates = candidatesOf(pages);
   if (candidates.length === 0) return { byUrl };
-  const skip = opts.survey ? "survey" : !opts.quality ? "quality off" : opts.budget === 0 ? "svg-budget 0" : undefined;
+  const skip = !opts.enabled ? "vector check off" : opts.survey ? "survey" : !opts.quality ? "quality off" : opts.budget === 0 ? "svg-budget 0" : undefined;
   if (skip !== undefined) {
     for (const c of candidates) byUrl.set(c.url, { notChecked: skip });
-    return { byUrl };
+    return skip === "quality off" ? { byUrl, note: VECTOR_QUALITY_NOTE } : { byUrl };
   }
   if ((await loadVectorizer()) === undefined) {
     for (const c of candidates) byUrl.set(c.url, { notChecked: "vectorizer not installed" });
@@ -173,7 +177,7 @@ async function traceOne(url: string, id: string, opts: VectorPhaseOptions, deps:
       VECTOR_CAP_MS,
       controller,
     );
-    if (traced === TIMED_OUT) return { notChecked: "timeout" };
+    if (traced === TIMED_OUT) return { notChecked: "time limit" };
     if (traced === undefined) return { notChecked: "trace failed" };
     numbers = traced.numbers;
     svg = traced.svg;
@@ -182,7 +186,7 @@ async function traceOne(url: string, id: string, opts: VectorPhaseOptions, deps:
     // The numbers say it passes, but its file is written from a trace: a trace is cheap, the score is not repeated.
     const controller = new AbortController();
     const traced = await within(traceSvg(buffer, controller.signal), VECTOR_CAP_MS, controller);
-    if (traced === TIMED_OUT) return { notChecked: "timeout" };
+    if (traced === TIMED_OUT) return { notChecked: "time limit" };
     if (traced === undefined) return { notChecked: "trace failed" };
     svg = traced;
   }
@@ -272,4 +276,29 @@ export function applyVector(page: PageResult, run: VectorRun): PageResult {
   });
   const hasNote = images.some((record) => record.fix.vector !== undefined);
   return { ...page, images, ...(run.note !== undefined && hasNote ? { vectorNote: run.note } : {}) };
+}
+
+/**
+ * The vector check over the pages: the flat images, the ones traced to an SVG that passes, and the SVG's saving per view
+ * (the bytes the passing SVGs save over their served files). Undefined when no image is flat.
+ */
+export function vectorLine(pages: PageResult[]): string | undefined {
+  let flat = 0;
+  let passed = 0;
+  let savedPerView = 0;
+  let timedOut = 0;
+  for (const page of pages) {
+    for (const image of page.images ?? []) {
+      if (image.fix.vector === undefined) continue;
+      flat++;
+      if (image.fix.vector.notChecked === "time limit") timedOut++;
+      if (image.fix.vector.passed === true) {
+        passed++;
+        savedPerView += image.fix.vector.savedPerView ?? 0;
+      }
+    }
+  }
+  if (flat === 0) return undefined;
+  const notTraced = timedOut > 0 ? `; ${timedOut} not traced: time limit` : "";
+  return `vector art: ${flat} image(s) look like vector art, ${passed} traced to a smaller SVG, ${(savedPerView / 1024).toFixed(1)} KB/view${notTraced}`;
 }

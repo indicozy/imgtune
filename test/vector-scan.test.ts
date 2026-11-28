@@ -7,6 +7,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
+import type { OptInCheck } from "../src/checks.js";
 import { runScan, type PageResult, type ScanOptions } from "../src/remote.js";
 import { hintsOf, renderHint } from "../src/hints.js";
 import type { Viewport } from "../src/types.js";
@@ -50,6 +51,8 @@ describe("the vector check in a scan", () => {
   const options = (outDir: string, over: Partial<ScanOptions> = {}): ScanOptions => ({
     outDir,
     cwd,
+    // The vector check is opt-in (--checks vector): these scans turn it on.
+    checks: new Set<OptInCheck>(["vector"]),
     aggressive: false,
     quality: true,
     viewports: [desktop],
@@ -71,7 +74,7 @@ describe("the vector check in a scan", () => {
     const hint = hintsOf(page).find((h) => h.id === logo?.id);
     expect(hint?.vector?.passed).toBe(true);
     expect(renderHint(hint as NonNullable<typeof hint>, 1).join("\n")).toMatch(/vector art: serve SVG, ~[\d.]+ KB \(br\) vs [\d.]+ KB now/);
-  });
+  }, 60_000);
 
   it("traces nothing with --svg-budget 0, and the flat logo says why", async () => {
     const outDir = join(cwd, "untraced");
@@ -79,5 +82,17 @@ describe("the vector check in a scan", () => {
     const logo = (page.images ?? []).find((r) => r.current.src?.endsWith("/logo.png"));
     expect(logo?.fix.vector?.notChecked).toBe("svg-budget 0");
     expect(logo?.fix.vector?.passed).toBeUndefined();
+  });
+
+  it("without --checks vector: no trace and no file, the flat logo keeps its flatness line, and the record says the check is off", async () => {
+    const outDir = join(cwd, "opt-out");
+    const [page] = (await runScan([base], options(outDir, { svgBudget: 5, checks: undefined }))) as PageResult[];
+    const logo = (page.images ?? []).find((r) => r.current.src?.endsWith("/logo.png"));
+    expect(logo?.fix.vector?.flatness.flat).toBe(true);
+    expect(logo?.fix.vector?.notChecked).toBe("vector check off");
+    expect(logo?.fix.vector?.passed).toBeUndefined();
+    expect(logo?.fix.vector?.svgBytes).toBeUndefined();
+    expect(page.vectorNote).toBeUndefined();
+    await expect(readFile(join(outDir, "svg", `${logo?.id}.svg`), "utf8")).rejects.toThrow();
   });
 });

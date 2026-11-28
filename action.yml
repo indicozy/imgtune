@@ -1,19 +1,56 @@
 name: "imgtune scan"
-description: "Scan live pages and comment their wasted bytes (images, video, fonts and more) on the pull request"
+description: "Scan live pages and comment their wasted bytes (images, video, fonts and more) on the pull request. Diff mode checks only the pages a pull request's change can affect"
 inputs:
   urls:
-    description: "Page URLs to scan, separated by newlines or spaces"
-    required: true
+    description: "Page URLs to scan, separated by newlines or spaces. In diff mode: one origin, sitemap or page URL (the change's pages are picked from it). Not needed with dev-command"
+    required: false
+    default: ""
+  mode:
+    description: "full: scan the URLs as they are (the default). diff (beta): on a pull request, check only the pages the change can affect, against the base's scan; on a push to the default branch, store the base scan as an artifact (see docs/ci.md)"
+    required: false
+    default: "full"
+  base:
+    description: "Diff mode: the branch the pull request merges into (default: the pull request's base branch)"
+    required: false
+    default: ""
+  base-scan:
+    description: "Diff mode: the name prefix of the base-scan artifact; the artifact of a commit is <base-scan>-<sha> (default imgtune-base)"
+    required: false
+    default: "imgtune-base"
+  max-pages:
+    description: "Diff mode: the most pages picked (1 to 500)"
+    required: false
+    default: "30"
+  fail-on-added:
+    description: "Diff mode: exit 3 when the added and grew KB per view, summed over the pages, are over this value (default: never)"
+    required: false
+    default: ""
+  pages-file:
+    description: "Diff mode: a URL list the agent or a previous step wrote (url  # why per line). It is passed as --urls-from, and its URLs are scanned with the reason agent or agent: why"
+    required: false
+    default: ""
+  dev-command:
+    description: "A command that starts a dev server for the pull request's code, run in the background before the scan (for example npm run dev). Its origin is the scan's target. Default: none"
+    required: false
+    default: ""
+  dev-origin:
+    description: "The origin the dev-command serves (the scan's target when dev-command is given)"
+    required: false
+    default: "http://localhost:3000"
   fail-over:
     description: "Exit 3 when a page's exact + est. share is above this percentage (default: never fail)"
     required: false
     default: ""
   comment:
-    description: "Post or update the pull request comment. On pull_request events the event's pull request is used; on other events (such as deployment_status) the open pull request of the commit is used"
+    description: "Post or update the pull request comment. On pull_request events the event's pull request is used; on other events (such as deployment_status) the open pull request of the commit is used. Never on a push"
     required: false
     default: "true"
   viewports:
     description: "Comma-separated viewport names (default: all six)"
+    required: false
+    default: ""
+  checks:
+    description: "Opt-in checks to turn on, comma-separated: audio, vector or all (default: none; see scan --checks)"
     required: false
     default: ""
   github-token:
@@ -46,13 +83,42 @@ runs:
       working-directory: ${{ github.action_path }}
       run: pnpm exec playwright install --with-deps chromium
 
-    - name: Scan
-      id: scan
+    # Starts the dev server in the background and waits for its origin, which is then the scan's target.
+    # TODO(E1-index): the index step (the dev server's chunk and source index, see 6.3) runs after this one and reads the server;
+    # this step only starts the server and passes its origin through.
+    - name: Start the dev server
+      id: dev
+      if: inputs.dev-command != ''
       shell: bash
       env:
-        IMGTUNE_URLS: ${{ inputs.urls }}
+        IMGTUNE_DEV_COMMAND: ${{ inputs.dev-command }}
+        IMGTUNE_DEV_ORIGIN: ${{ inputs.dev-origin }}
+        IMGTUNE_RESULTS: ${{ runner.temp }}/imgtune
+      run: |
+        mkdir -p "$IMGTUNE_RESULTS"
+        (cd "$GITHUB_WORKSPACE" && nohup bash -c "$IMGTUNE_DEV_COMMAND" > "$IMGTUNE_RESULTS/dev.log" 2>&1 & echo $! > "$IMGTUNE_RESULTS/dev.pid")
+        origin="${IMGTUNE_DEV_ORIGIN%/}"
+        for _ in $(seq 1 90); do
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "$origin/" || true)
+          if [ -n "$code" ] && [ "$code" != "000" ]; then
+            echo "the dev server answered at $origin ($code)"
+            echo "origin=$origin" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sleep 2
+        done
+        echo "::error::the dev server did not answer at $origin within 3 minutes (see $IMGTUNE_RESULTS/dev.log)"
+        exit 1
+
+    - name: Scan
+      id: scan
+      if: inputs.mode != 'diff'
+      shell: bash
+      env:
+        IMGTUNE_URLS: ${{ steps.dev.outputs.origin || inputs.urls }}
         IMGTUNE_FAIL_OVER: ${{ inputs.fail-over }}
         IMGTUNE_VIEWPORTS: ${{ inputs.viewports }}
+        IMGTUNE_CHECKS: ${{ inputs.checks }}
         IMGTUNE_ACTION_PATH: ${{ github.action_path }}
         IMGTUNE_RESULTS: ${{ runner.temp }}/imgtune
       run: |
@@ -61,8 +127,10 @@ runs:
         set -f
         for url in $IMGTUNE_URLS; do args+=("$url"); done
         set +f
+        if [ "${#args[@]}" -eq 0 ]; then echo "::error::urls (or dev-command) is needed in full mode"; exit 2; fi
         if [ -n "$IMGTUNE_FAIL_OVER" ]; then args+=(--fail-over "$IMGTUNE_FAIL_OVER"); fi
         if [ -n "$IMGTUNE_VIEWPORTS" ]; then args+=(--viewports "$IMGTUNE_VIEWPORTS"); fi
+        if [ -n "$IMGTUNE_CHECKS" ]; then args+=(--checks "$IMGTUNE_CHECKS"); fi
         # Under bash -e a failing scan would end the step before its code is kept, so the code is read in the || branch.
         code=0
         node "$IMGTUNE_ACTION_PATH/dist/cli.js" scan "${args[@]}" \
@@ -73,8 +141,145 @@ runs:
         # The job's result is decided by the last step, after the comment is posted.
         exit 0
 
+    # Diff mode, pull request: the merge base with the base branch, and the nearest ancestor's base artifact (at most 50
+    # commits back). Without one the diff runs with no base: touched and untouched findings only.
+    - name: Find the base scan (pull request)
+      id: base
+      if: inputs.mode == 'diff' && (github.event_name == 'pull_request' || github.event_name == 'deployment_status')
+      shell: bash
+      env:
+        IMGTUNE_BASE_REF: ${{ inputs.base || github.base_ref }}
+        IMGTUNE_BASE_SCAN: ${{ inputs.base-scan }}
+        IMGTUNE_ACTION_PATH: ${{ github.action_path }}
+        IMGTUNE_RESULTS: ${{ runner.temp }}/imgtune
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        mkdir -p "$IMGTUNE_RESULTS"
+        if [ -z "$IMGTUNE_BASE_REF" ]; then echo "::error::set base: this event has no base branch (a deployment_status event needs it)"; exit 2; fi
+        git fetch --no-tags --quiet origin "$IMGTUNE_BASE_REF"
+        merge_base=$(git merge-base FETCH_HEAD HEAD || true)
+        if [ -z "$merge_base" ]; then echo "::error::no merge base with $IMGTUNE_BASE_REF: set actions/checkout fetch-depth: 0"; exit 2; fi
+        echo "merge-base=$merge_base" >> "$GITHUB_OUTPUT"
+        code=0
+        bash "$IMGTUNE_ACTION_PATH/scripts/base-artifact.sh" "$GITHUB_WORKSPACE" "$IMGTUNE_BASE_SCAN" "$merge_base" "$IMGTUNE_RESULTS/base" || code=$?
+        case "$code" in
+          0) echo "found=true" >> "$GITHUB_OUTPUT"; echo "dir=$IMGTUNE_RESULTS/base" >> "$GITHUB_OUTPUT" ;;
+          1) echo "::warning::no $IMGTUNE_BASE_SCAN-<sha> artifact in the 50 commits before $merge_base: the diff has no base (touched and untouched only)"
+             echo "found=false" >> "$GITHUB_OUTPUT" ;;
+          *) echo "::error::the base artifact walk failed (exit $code)"; exit 2 ;;
+        esac
+
+    - name: Diff scan (pull request)
+      id: diff-scan
+      if: inputs.mode == 'diff' && (github.event_name == 'pull_request' || github.event_name == 'deployment_status')
+      shell: bash
+      env:
+        IMGTUNE_TARGET: ${{ steps.dev.outputs.origin || inputs.urls }}
+        IMGTUNE_PAGES_FILE: ${{ inputs.pages-file }}
+        IMGTUNE_MERGE_BASE: ${{ steps.base.outputs.merge-base }}
+        IMGTUNE_BASE_FOUND: ${{ steps.base.outputs.found }}
+        IMGTUNE_BASE_DIR: ${{ steps.base.outputs.dir }}
+        IMGTUNE_MAX_PAGES: ${{ inputs.max-pages }}
+        IMGTUNE_FAIL_ON_ADDED: ${{ inputs.fail-on-added }}
+        IMGTUNE_ACTION_PATH: ${{ github.action_path }}
+        IMGTUNE_RESULTS: ${{ runner.temp }}/imgtune
+      run: |
+        mkdir -p "$IMGTUNE_RESULTS"
+        args=()
+        if [ -n "$IMGTUNE_PAGES_FILE" ]; then
+          args+=(--urls-from "$IMGTUNE_PAGES_FILE")
+        else
+          if [ -z "$IMGTUNE_TARGET" ] || [ "$(echo "$IMGTUNE_TARGET" | wc -w)" -ne 1 ]; then
+            echo "::error::diff mode needs one origin, sitemap or page URL in urls (or a pages-file)"; exit 2
+          fi
+          args+=("$IMGTUNE_TARGET")
+        fi
+        args+=(--since "$IMGTUNE_MERGE_BASE" --max-pages "$IMGTUNE_MAX_PAGES")
+        if [ "$IMGTUNE_BASE_FOUND" = "true" ]; then args+=(--base-scan "$IMGTUNE_BASE_DIR"); fi
+        if [ -n "$IMGTUNE_FAIL_ON_ADDED" ]; then args+=(--fail-on-added "$IMGTUNE_FAIL_ON_ADDED"); fi
+        # CI is set on runners, so the working tree's uncommitted edits are left out of the change.
+        code=0
+        node "$IMGTUNE_ACTION_PATH/dist/cli.js" check "${args[@]}" \
+          --out "$IMGTUNE_RESULTS/check" \
+          --markdown "$IMGTUNE_RESULTS/comment.md" || code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    # Diff mode, push to the default branch: the change since the previous head, against that head's base artifact (its
+    # result goes to the job summary); then a full check, stored as the base artifact of this commit.
+    - name: Previous base (push)
+      id: prev
+      if: inputs.mode == 'diff' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      shell: bash
+      env:
+        IMGTUNE_BEFORE: ${{ github.event.before }}
+        IMGTUNE_BASE_SCAN: ${{ inputs.base-scan }}
+        IMGTUNE_ACTION_PATH: ${{ github.action_path }}
+        IMGTUNE_RESULTS: ${{ runner.temp }}/imgtune
+        GH_TOKEN: ${{ inputs.github-token }}
+      run: |
+        mkdir -p "$IMGTUNE_RESULTS"
+        if [ -z "$IMGTUNE_BEFORE" ] || [ "$IMGTUNE_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+          echo "found=false" >> "$GITHUB_OUTPUT"; echo "no previous head (a new branch): no diff for this push"; exit 0
+        fi
+        code=0
+        bash "$IMGTUNE_ACTION_PATH/scripts/base-artifact.sh" "$GITHUB_WORKSPACE" "$IMGTUNE_BASE_SCAN" "$IMGTUNE_BEFORE" "$IMGTUNE_RESULTS/prev-base" || code=$?
+        case "$code" in
+          0) echo "found=true" >> "$GITHUB_OUTPUT"; echo "dir=$IMGTUNE_RESULTS/prev-base" >> "$GITHUB_OUTPUT" ;;
+          1) echo "found=false" >> "$GITHUB_OUTPUT"; echo "no base artifact for the previous head: no diff for this push" ;;
+          *) echo "::error::the base artifact walk failed (exit $code)"; exit 2 ;;
+        esac
+
+    - name: Diff since the previous head (push)
+      id: push-diff
+      if: steps.prev.outputs.found == 'true'
+      shell: bash
+      env:
+        IMGTUNE_TARGET: ${{ steps.dev.outputs.origin || inputs.urls }}
+        IMGTUNE_PAGES_FILE: ${{ inputs.pages-file }}
+        IMGTUNE_BEFORE: ${{ github.event.before }}
+        IMGTUNE_BASE_DIR: ${{ steps.prev.outputs.dir }}
+        IMGTUNE_MAX_PAGES: ${{ inputs.max-pages }}
+        IMGTUNE_ACTION_PATH: ${{ github.action_path }}
+        IMGTUNE_RESULTS: ${{ runner.temp }}/imgtune
+      run: |
+        args=()
+        if [ -n "$IMGTUNE_PAGES_FILE" ]; then args+=(--urls-from "$IMGTUNE_PAGES_FILE"); else args+=("$IMGTUNE_TARGET"); fi
+        args+=(--since "$IMGTUNE_BEFORE" --base-scan "$IMGTUNE_BASE_DIR" --max-pages "$IMGTUNE_MAX_PAGES")
+        code=0
+        node "$IMGTUNE_ACTION_PATH/dist/cli.js" check "${args[@]}" --out "$IMGTUNE_RESULTS/push-check" \
+          --markdown "$IMGTUNE_RESULTS/push-summary.md" || code=$?
+        { echo "## imgtune: the change since the previous head"; echo; cat "$IMGTUNE_RESULTS/push-summary.md" 2>/dev/null || true; } >> "$GITHUB_STEP_SUMMARY"
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    - name: Full check (push)
+      id: push-full
+      if: inputs.mode == 'diff' && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      shell: bash
+      env:
+        IMGTUNE_TARGET: ${{ steps.dev.outputs.origin || inputs.urls }}
+        IMGTUNE_ACTION_PATH: ${{ github.action_path }}
+        IMGTUNE_RESULTS: ${{ runner.temp }}/imgtune
+      run: |
+        if [ -z "$IMGTUNE_TARGET" ] || [ "$(echo "$IMGTUNE_TARGET" | wc -w)" -ne 1 ]; then
+          echo "::error::diff mode needs one origin, sitemap or page URL in urls"; exit 2
+        fi
+        code=0
+        node "$IMGTUNE_ACTION_PATH/dist/cli.js" check "$IMGTUNE_TARGET" --out "$IMGTUNE_RESULTS/check" || code=$?
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        exit 0
+
+    - name: Upload the base scan (push)
+      if: steps.push-full.conclusion == 'success'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.base-scan }}-${{ github.sha }}
+        path: ${{ runner.temp }}/imgtune/check
+        if-no-files-found: error
+
     - name: Comment on the pull request
-      if: always() && inputs.comment == 'true'
+      if: always() && inputs.comment == 'true' && github.event_name != 'push'
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
@@ -112,5 +317,5 @@ runs:
       if: always()
       shell: bash
       env:
-        IMGTUNE_EXIT: ${{ steps.scan.outputs.exit-code }}
+        IMGTUNE_EXIT: ${{ steps.scan.outputs.exit-code || steps.diff-scan.outputs.exit-code || steps.push-full.outputs.exit-code }}
       run: exit "${IMGTUNE_EXIT:-1}"

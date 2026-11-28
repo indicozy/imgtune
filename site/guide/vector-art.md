@@ -16,8 +16,11 @@ reports a saving.
 
 ## The trace and the check
 
-Flat images are traced within a budget: `--svg-budget <N>` (default 50, 0 to 1000; 0 traces none), heaviest first. Each
-trace is capped at 2 seconds.
+The trace is opt-in: pass `--checks vector` (or `--checks all`). Without it, a flat image keeps its "looks like vector art"
+line, with no trace and no byte claim.
+
+With the check, flat images are traced within a budget: `--svg-budget <N>` (default 50, 0 to 1000; 0 traces none), heaviest
+first. Each trace is capped at 2 seconds.
 
 1. The served image is traced to SVG with vtracer (the Poster preset), through `@neplex/vectorizer`. The trace input is downscaled to at most
    1 megapixel, with a long side of 1024 px.

@@ -173,6 +173,21 @@ describe("runMediaPhase budget, limits and dedupe", () => {
     expect(b.byKey.get(key)?.candidates).toEqual(a.byKey.get(key)?.candidates);
   });
 
+  it("does not cache a search the time limit cut short: a later run searches again and reports time-limit", async () => {
+    const dir = await mkdtemp(join(scratch, "cache-time-limit-"));
+    const cache = new ResultCache(dir);
+    const url = "http://127.0.0.1:1/cut-short.mp4";
+    const cutShort = fakeSteps();
+    cutShort.deps.search = async (): Promise<SearchOutcome> => ({ ok: false, reason: "time-limit" });
+    const a = await runMediaPhase([video(url, 100)], options({ cache }), cutShort.deps);
+    const key = mediaKeyOf("video", "video", url, [640]);
+    expect(a.byKey.get(key)?.notEncoded).toBe("time-limit");
+    const later = fakeSteps();
+    const b = await runMediaPhase([video(url, 100)], options({ cache }), later.deps);
+    expect(later.searches.length).toBeGreaterThan(0);
+    expect(b.byKey.get(key)?.candidates.length).toBeGreaterThan(0);
+  });
+
   it("marks survey assets 'survey' and encodes nothing", async () => {
     const steps = fakeSteps();
     const results = await runMediaPhase([video("http://127.0.0.1:1/s.mp4", 100)], options({ survey: true }), steps.deps);

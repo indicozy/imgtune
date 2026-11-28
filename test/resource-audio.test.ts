@@ -1,6 +1,11 @@
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
 import { parseAudioProbeJson, probeFfmpeg, resetFfmpegProbe, runFfmpeg } from "../src/ffmpeg.js";
-import { analyzer } from "../src/resources/audio.js";
+import { analyzer, offAnalyzer } from "../src/resources/audio.js";
+import { analyzersFor } from "../src/resources/index.js";
+import { runPhaseWith } from "../src/resources/phase.js";
+import { anyAnalyzerWants, readResourceBody } from "../src/resources/capture.js";
+import type { Response } from "playwright";
+import type { Fetcher } from "../src/fetch.js";
 import type { PageContext, ResourceRecord } from "../src/resources/types.js";
 
 // Synthetic audio only: WAV and MP3 files are generated here with the system ffmpeg, so no site content is committed.
@@ -154,10 +159,12 @@ describe("audio analyzer", () => {
     expect(f.fix.join("\n")).toContain("-ac 1 -c:a aac -b:a 64k");
   });
 
-  it("leaves a 128 kbps stereo MP3 alone", async () => {
+  it("leaves a 128 kbps stereo MP3 alone, with one informational line that it has no saving", async () => {
     if (!hasFfmpeg) return;
     const out = await analyzer.analyze([record("https://cdn.test/track.mp3", mp3At128, "audio/mpeg")], ctx());
-    expect(out).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0].savedBytes).toBe(0);
+    expect(out[0].title).toMatch(/^audio track\.mp3: \d+ KB, no saving \(bitrate and channels within the target\)$/);
   });
 
   it("re-encodes a 320 kbps stereo MP3", async () => {
@@ -183,7 +190,9 @@ describe("audio analyzer", () => {
     if (!hasFfmpeg) return;
     const audio = [{ src: "https://cdn.test/track.mp3", autoplay: false, loop: false, preload: "none", muted: false, selector: "audio" }];
     const out = await analyzer.analyze([record("https://cdn.test/track.mp3", mp3At128, "audio/mpeg")], ctx(audio));
-    expect(out).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0].savedBytes).toBe(0);
+    expect(out[0].title).toContain("no saving");
   });
 
   it("never throws on a body that is not audio", async () => {
@@ -208,5 +217,88 @@ describe("audio analyzer", () => {
       else process.env.IMGTUNE_FFMPEG = saved;
       resetFfmpegProbe();
     }
+  });
+});
+
+describe("the audio check (--checks audio)", () => {
+  const VIEW = { name: "desktop", width: 1440, height: 900, dpr: 1, mobile: false };
+  // No body and no fetch: the phase's fetcher is never asked for anything an audio analyzer needs.
+  const fetcher = { get: async () => undefined } as unknown as Fetcher;
+  const phase = (checks: Set<"audio" | "vector"> | undefined, resources: ResourceRecord[]) =>
+    runPhaseWith(analyzersFor(checks), [{ viewport: VIEW, resources }], PAGE, { fetcher, allowPrivate: true });
+
+  it("is off without --checks audio: the analyzer list has the informational one, and it reads no body", () => {
+    expect(analyzersFor(undefined).at(-1)).toBe(offAnalyzer);
+    expect(analyzersFor(new Set(["vector"])).at(-1)).toBe(offAnalyzer);
+    expect(offAnalyzer.needsBody).toBe(false);
+    expect(analyzersFor(new Set(["audio"])).at(-1)).toBe(analyzer);
+  });
+
+  it("with the check off, a page that loaded an audio file gets one informational line, with no claim", async () => {
+    const findings = await phase(undefined, [record("https://example.test/tone.mp3", undefined, "audio/mpeg", 20 * 1024)]);
+    const audio = findings.filter((f) => f.kind === "audio");
+    expect(audio).toHaveLength(1);
+    expect(audio[0]).toMatchObject({ kind: "audio", savedBytes: 0, estimate: false, bytes: 20 * 1024 });
+    expect(audio[0].title).toBe("audio tone.mp3: 20 KB loaded on page load (audio checks are off; --checks audio measures it)");
+    expect(audio[0].fix.join(" ")).not.toMatch(/saves|expected|~/);
+    expect(audio[0].fix[0]).toContain("--checks audio");
+  });
+
+  it("with the check off, the informational line is kept even when a body was captured (none is read for it)", async () => {
+    const wav = wavBytes(1);
+    const findings = await phase(undefined, [record("https://example.test/tone.wav", wav, "audio/wav")]);
+    const audio = findings.filter((f) => f.kind === "audio");
+    expect(audio).toHaveLength(1);
+    expect(audio[0].savedBytes).toBe(0);
+    expect(audio[0].title).toContain("audio checks are off");
+  });
+
+  it("with the check on, the measuring analyzer runs (here: no body, so it says why it did not probe)", async () => {
+    const findings = await phase(new Set(["audio"]), [record("https://example.test/tone.mp3", undefined, "audio/mpeg", 20 * 1024)]);
+    const audio = findings.filter((f) => f.kind === "audio");
+    expect(audio).toHaveLength(1);
+    expect(audio[0].title).toContain("no body in the scan");
+    expect(audio[0].title).not.toContain("checks are off");
+  });
+
+  it("a third-party audio file gets the vendor label, as any third-party finding does", async () => {
+    const findings = await phase(undefined, [record("https://cdn.vendor.test/voice.mp3", undefined, "audio/mpeg", 8 * 1024)]);
+    const audio = findings.find((f) => f.kind === "audio");
+    expect(audio?.title).toBe("third-party (ask the vendor): audio voice.mp3: 8 KB loaded on page load (audio checks are off; --checks audio measures it)");
+  });
+});
+
+describe("body capture follows the enabled analyzers (--checks audio)", () => {
+  /** A response whose body the test can see being read. */
+  function responseOf(bodyReads: { count: number }): Response {
+    return {
+      finished: async () => null,
+      request: () => ({ sizes: async () => ({ responseBodySize: 20 * 1024 }) }),
+      headers: () => ({}),
+      body: async () => {
+        bodyReads.count++;
+        return Buffer.alloc(20 * 1024);
+      },
+    } as unknown as Response;
+  }
+
+  it("with the audio check off, no analyzer that is on wants the audio file's body", () => {
+    const mp3 = record("https://example.test/tone.mp3", undefined, "audio/mpeg", 20 * 1024);
+    expect(anyAnalyzerWants(mp3, analyzersFor(undefined))).toBe(false);
+    expect(anyAnalyzerWants(mp3, analyzersFor(new Set(["audio"])))).toBe(true);
+  });
+
+  it("with the audio check off, readResourceBody reads no body; with it on, it reads one", async () => {
+    const off = { count: 0 };
+    const offRecord = record("https://example.test/tone.mp3", undefined, "audio/mpeg", 0);
+    await readResourceBody(offRecord, responseOf(off), analyzersFor(undefined));
+    expect(off.count).toBe(0);
+    expect(offRecord.body).toBeUndefined();
+
+    const on = { count: 0 };
+    const onRecord = record("https://example.test/tone.mp3", undefined, "audio/mpeg", 0);
+    await readResourceBody(onRecord, responseOf(on), analyzersFor(new Set(["audio"])));
+    expect(on.count).toBe(1);
+    expect(onRecord.body).toBeDefined();
   });
 });
