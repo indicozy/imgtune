@@ -18,9 +18,11 @@ An `<img>` (or a `<video>`, see below) the browser loaded is "not shown" at a vi
 - **`zero-size`**: a box with no width or no height.
 - **`clipped`**: a box outside its `overflow: hidden` (or `clip`) ancestor, such as an offscreen slide of a carousel track.
 
-An opacity, clipped or zero-size copy is first brought to the centre of the window, waited on for 400 ms, and read again: if
-it is shown after the scroll (a fade-in, a box a scroll brings in) it is not a finding. This is done for the first 60 such
-candidates per viewport; the rest keep the snapshot reason and the page says so (`revealCapped` in the JSON).
+A copy counts as hidden only when every read agrees. The scan reads each hidden copy at the snapshot, again 1 second later
+with no scroll, then after it scrolls the window to bring the copy to the centre, and a last time 800 ms after that scroll
+pass. If any read shows the copy, or its reason changes between reads, it is not a finding. This covers a carousel slide
+that advances, a crossfade and a fade-in that a scroll starts. The scan does this for the first 60 hidden copies per
+viewport. The rest keep the snapshot reason, and the page says so (`revealCapped` in the JSON).
 
 Images with a visible box are never called hidden. An image under 16 px that is shown is still skipped as before.
 

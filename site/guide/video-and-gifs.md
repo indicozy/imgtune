@@ -29,9 +29,10 @@ ffmpeg, so the hints that carry a size do too.
 
 ## The hints
 
-- **A large animated GIF** gets `<video autoplay muted loop playsinline>`, with AV1 first and an H.264 fallback. The
-  animated-image alternative is shown beside it, with its size.
-- **A small `<img>` GIF, or a CSS background** gets an animated AVIF or WebP. For an `<img>`, only its `src` changes.
+- **An animated GIF in an `<img>`** gets an animated AVIF or WebP, and only its `src` changes.
+  `<video autoplay muted loop playsinline>` is listed as an alternative.
+- **An animated GIF in a CSS background** gets an animated AVIF or WebP only. A background cannot become a `<video>`
+  without new markup.
 - **A `<video>`** gets a hint that names each lever: the width per breakpoint (`<source media>`), the CRF, the codec, the audio
   track of a muted video, and `preload`. A poster is audited as an image.
 

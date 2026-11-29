@@ -133,8 +133,8 @@ desktop at 1x), scrolls it to the end, and records every image.
   two numbers: bytes saved, and bytes added for sharpness. The two are never netted.
 - Pages are scanned after their `robots.txt` is checked for the `*` user agent. A disallowed page is skipped and
   recorded as `robots`. Pages that return a challenge or bot wall are recorded as `blocked` and not retried. The
-  scanner identifies itself with the default Chromium user agent, uses no stealth plugins, and fetches each image URL
-  at most once per scan.
+  scanner uses no stealth plugins. The four phone viewports send an iPhone or a Pixel user agent, and the two desktop
+  viewports send Chromium's own user agent. The scanner fetches each image URL at most once per scan.
 - Besides the page itself, scan fetches the page's own srcset candidates and, for quality estimates, the original of a
   sampled image (derived from the loader URL), each at most once per scan. It never requests new transformations from
   the CDN.
@@ -193,10 +193,12 @@ the browser resolved, not from a guess.
 
 ## Lottie and SVG
 
-`scan` also reads the Lottie animations and the SVG files a page loads. A Lottie report gives the size, layers, frame rate and
-duration, and its savings: embedded rasters re-encoded to WebP at the display size, a `.lottie` repack (an estimate), and
-numbers rounded to three decimals. An SVG is optimised with SVGO and reported when the brotli size drops by 20% or more and
-the render still scores 70 or more on SSIMULACRA2 at half size. Guides: [Lottie](https://indicozy.github.io/imgtune/guide/lottie) and [SVG](https://indicozy.github.io/imgtune/guide/svg).
+`scan` also reads the Lottie animations and the SVG files a page loads. A Lottie report gives the size, layers, frame rate
+and duration, and its savings: embedded rasters re-encoded to WebP at the display size, a `.lottie` repack (an estimate), and
+numbers rounded to three decimals (an estimate at brotli quality 5). An SVG is optimised with SVGO and reported when the
+bytes the server sends drop by 20% or more (the brotli size for a compressed response, the raw size for an uncompressed one)
+and the render still scores 70 or more on SSIMULACRA2 at half size. Guides:
+[Lottie](https://indicozy.github.io/imgtune/guide/lottie) and [SVG](https://indicozy.github.io/imgtune/guide/svg).
 
 ## 3D models and audio
 
@@ -241,8 +243,8 @@ self-hosted `<video>` elements with a plain file source. Static GIFs get the nor
   slower than the CPU (per-process CUDA start-up); see the report before using it. `--gpu` and `--gpu-device` only pick the
   SSIMULACRA2 GPU scorer (the first device) unless `--gpu-encode` is given. The hint's recipe is the CPU one (`libsvtav1` / `libx264`), and an NVENC
   quality is marked `approx.` (CRF = cq).
-- **Hints.** A large animated GIF gets `<video autoplay muted loop playsinline>` with AV1 first and an H.264 fallback, and
-  the animated-image alternative with its size. A small `<img>` GIF or a CSS background gets an animated AVIF or WebP. A
+- **Hints.** An animated GIF in an `<img>` gets an animated AVIF or WebP, with `<video autoplay muted loop playsinline>`
+  listed as an alternative. A GIF in a CSS background gets an animated AVIF or WebP only. A
   `<video>` hint names each lever: the width per breakpoint (`<source media>`), the CRF, the codec, the audio track of a
   muted video, and `preload`. A poster is audited as an image. Duration and frame rate are informational only.
 - **Bytes: per view and per play.** Per view is counted at each viewport and averaged over the viewports, as for images. An

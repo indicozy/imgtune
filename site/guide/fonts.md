@@ -6,7 +6,7 @@ description: "Check web font files for WOFF2 re-encoding, subsetting to the page
 
 `scan` also measures the web fonts a page downloads. For each font file it reports the bytes per view, what the page's text
 needs from the file, and what the file could save. Fonts are checked against the text the page renders, after the page
-has been scrolled, at the desktop viewport.
+has been scrolled, at every viewport. A face is called unused only when it is unused at every viewport that loads it.
 
 ## What is checked
 
@@ -53,7 +53,8 @@ before removing it: a face used after a click, or on another route, is not seen 
 
 ## Limits
 
-- One desktop view per page in a scan. Faces used only at other viewports, or after an interaction, can look unused.
+- Faces used only after an interaction, or only on another route, can look unused: the scan does not click, and it sees one
+  page at a time.
 - The unused check needs the face's URL, which the browser gives for each `@font-face` rule. Without it, the check is off
   and nothing is called unused.
 - Only the fonts the page loads are read. A font that is never requested (a face a stylesheet declares but a page never

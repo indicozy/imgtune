@@ -143,7 +143,8 @@ prints its contents.
 - **Bot walls.** A page that returns a challenge or bot wall is recorded as `blocked` and is not retried.
 - **Redirects.** A page that ends on another site, or on a URL that robots.txt disallows, is recorded as `redirected`, and
   nothing is measured for it. The `finalUrl` field says where it went.
-- **Stealth.** The scanner identifies itself with the default Chromium user agent and uses no stealth plugins.
+- **Stealth.** The scanner uses no stealth plugins. The four phone viewports send an iPhone or a Pixel user agent, so the
+  site serves its mobile page. The two desktop viewports send Chromium's own user agent.
 - **New requests to the CDN.** Besides the page, a scan fetches the page's own `srcset` candidates and, for a quality estimate,
   the original of a sampled image. Each URL is fetched at most once per scan. It never asks the CDN for new transformations.
 - **Hidden images.** An image that is not shown at any of the six viewports is not measured, and neither is one behind a click.
