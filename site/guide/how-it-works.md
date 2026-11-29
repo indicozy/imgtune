@@ -13,6 +13,10 @@ make the change.
 
 ## The path in one picture
 
+<PipelineDiagram />
+
+::: details Text version
+
 ```text
 imgtune scan <url>                          src/cli.ts, src/remote.ts
   |
@@ -48,6 +52,8 @@ one JSON file per page                      .imgtune/scan/
 After all pages: the vector, JavaScript and CSS, and media phases.
 Later, on a dev server: file:line for each image (src/locate-only.ts).
 ```
+
+:::
 
 ## The command and the browser
 
