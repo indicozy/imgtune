@@ -31,6 +31,17 @@ headless Chromium, six viewports            src/browser.ts, src/config.ts
   +-- challenge page ----------------------> status "blocked" (no retry)
   +-- ends on another site ----------------> status "redirected"
   |
+  +-- the same recorded load also feeds the other checks:
+  |     loaded but not shown                src/remote.ts, src/theme-pair.ts
+  |       four reads: 1 s apart, after a scroll, and one in the dark scheme
+  |     loading                             src/loading.ts
+  |       LCP image lazy or found late, video and unused preloads, embeds
+  |     resource analyzers                  src/resources/
+  |       compression, fonts, SVG, Lottie, 3D models, audio, favicons
+  |       heavy work: 60 s per run
+  |     JavaScript and CSS coverage         src/js/
+  |       unused bytes per file and module, duplicates, polyfills, unminified
+  |
   v
 image inventory                             src/remote.ts, src/candidates.ts
   rendered width x DPR = needed pixels
@@ -48,8 +59,18 @@ savings, groups, records, hints             src/images.ts, src/hints.ts
   |
   v
 one JSON file per page                      .imgtune/scan/
+  |
+  v
+After all pages, once per run. The results go back into the JSON file of each page.
+  1. media phase                            src/media-phase.ts
+       2 s clips of video and GIFs, ffmpeg (AV1, H.264, WebP)
+       VMAF + SSIMULACRA2 guard
+  2. vector phase                           src/vector-phase.ts
+       flat images traced to SVG, SSIMULACRA2 at half size
+       opt-in: --checks vector
+  3. JavaScript and CSS                     src/js/run-level.ts
+       compares the pages: code that did not run, code loaded everywhere
 
-After all pages: the vector, JavaScript and CSS, and media phases.
 Later, on a dev server: file:line for each image (src/locate-only.ts).
 ```
 
@@ -298,23 +319,475 @@ of the image. Source maps are untrusted input, so the scan reads them with caps:
 The report lists an image that does not join, with the reason. ImgTune guesses no location. A hint with no file keeps its
 search clues: the `alt` text, the test id and the loader URL.
 
-## The other checks on the same load
+## The other checks
 
-The other checks add no page loads. They read what the six loads already recorded.
+Images are one part of a page's weight. The same loads feed twelve more checks. None of them adds a page load. They read
+what the six loads already recorded: the responses, the DOM, the page's timing and Chromium's code coverage. Their findings
+go into their own sections of the report and never change the image numbers.
 
-- **Loaded but not shown.** A hidden candidate is read twice, 1 second apart, and again after a scroll, so a carousel or a
-  fade does not count. The page is also read in the dark colour scheme to find theme copies. See [Loaded but not
-  shown](./hidden-images).
-- **Resources.** The resource records feed the analyzers in `src/resources/`: compression, favicons, fonts, SVG, Lottie, 3D
-  models and audio. The loading checks read the same records. The audio encodes are opt-in (`--checks audio`). See
-  [Resources](./resources).
-- **JavaScript and CSS.** The scan collects Chromium's coverage during the load. It builds the findings once over all pages,
-  because some of them compare pages.
-- **Video and animated images.** The media phase (`src/media-phase.ts`) runs after all pages. It encodes 2-second sample
-  clips with the ffmpeg on your `PATH` and checks them with VMAF and a still-frame SSIMULACRA2 guard. See [Video and animated
-  images](./video-and-gifs).
-- **Vector art.** A flat still image can be traced to SVG. The trace is opt-in (`--checks vector`) and runs once per run, in
-  `src/vector-phase.ts`. See [Vector art](./vector-art).
+The checks run at three moments:
+
+- **During each load**: the hidden-copy reads and the coverage capture.
+- **When a page is analysed**: the loading checks and the seven resource analyzers in `src/resources/` (compression, favicons,
+  fonts, Lottie, SVG, 3D models and audio).
+- **After all pages**: the media phase, then the vector phase, then the JavaScript and CSS pass that compares pages.
+
+### What the resource checks share
+
+`src/resources/capture.ts` turns each non-image response into a resource record. The record holds the URL, the status, the
+content type, the `Content-Encoding` and the size the browser counted on the wire. Each analyzer has a cheap filter (`wants`). The scan keeps a
+response body only when one analyzer wants it, and never a body over 20 MB. If the wire size is under half of the decoded
+body, the scan treats the response as compressed, because Playwright does not always report the `Content-Encoding` header.
+
+After the scroll, one `page.evaluate` reads the page context (`readPageContext`):
+
+- the rendered text and the fonts it uses
+- the `@font-face` rules and the icon links
+- the audio, Lottie and 3D elements with their boxes
+- the preload links
+- the resource timing and the load event time
+
+`src/resources/phase.ts` runs the analyzers once per viewport of a page and merges the findings by id. Two rules keep the
+numbers honest:
+
+- **One saving per file.** An SVG can have an SVGO finding and also sit in a compression group. The phase then takes the
+  file's share out of the group, so the bytes count once (`oneSavingPerFile`).
+- **Labels.** A file on another registrable domain is `third-party (ask the vendor)`. An SVG, Lottie or favicon saving under
+  5 KB is a `lead`, and it sorts after the larger savings.
+
+Some steps are heavy:
+
+- the brotli-11 sizes
+- the SVGO run and its render
+- the WOFF2 and subset encodes
+- the Lottie and texture re-encodes
+- the meshopt pass
+- the audio sample encodes
+- the minify check
+
+Each heavy step asks `heavyValue` in `src/resources/cache.ts` for its value. The key holds a digest of the content. So the
+run computes a file once, even when six viewports and fifty pages load it. The result cache keeps the value for the next run.
+
+The same function holds the time budget: `--resource-time` (default 60 seconds per run). When the budget is spent, the run
+does not compute a value that it does not know yet. The file keeps its cheap finding, marked as an estimate or as not
+measured.
+
+`--no-resources` turns off the capture, these analyzers, the loading checks and the JavaScript and CSS checks.
+[Resources](./resources) has the flags and the labels.
+
+### Loaded but not shown
+
+Source: `readView` and `markThemeAtStep` in `src/remote.ts`, `src/measure.ts`, `src/theme-pair.ts`.
+
+**What it reads.** For each `<img>`, `<video>` and CSS background that the browser loaded, `readView` checks if the
+element is shown at this viewport. The reasons for "not shown" are these:
+
+- `display`: `display: none` on the element or an ancestor
+- `visibility`: `visibility: hidden`
+- `opacity`: `opacity: 0` on the element or an ancestor
+- `zero-size`: a box with no width or no height
+- `clipped`: a box outside its `overflow: hidden` ancestor
+
+**How it decides.** One read cannot tell a hidden copy from a carousel slide that waits for its turn. So a copy is hidden
+only when four reads agree:
+
+1. The snapshot, after the scan's scroll. An element that the scroll pass saw visible at any step is shown, and the check
+   stops there.
+2. A second read 1 second later, with no scroll. During that second a `MutationObserver` watches the `style`, `class`,
+   `hidden`, `open` and `aria-hidden` attributes. A change means a toggle, and the copy counts as shown. The change can be
+   on the element, on its descendants or on one of its three nearest ancestors.
+3. A read after a scroll to the element. The scan brings each candidate to the centre of the window and reads it after two
+   animation frames. It scrolls the window only, so a carousel track does not move.
+4. A last read 800 ms after the scroll pass, so a fade that the scroll started has finished.
+
+If one read shows the element, or the reason changes between reads, the copy is shown. This covers an auto-advancing
+carousel, a crossfade and a fade-in on scroll.
+
+The scan then looks for colour-scheme copies. When a viewport has a hidden image, the scan emulates the dark colour scheme on
+the same open page and reads the DOM again. An image that the dark read shows, and that a second light read hides again, is
+a theme copy. An image hidden by opacity is never a theme copy. A pair that a class switches (`dark:` and `light:` variants)
+is found from its class names in `src/theme-pair.ts`, because an emulated media query cannot flip a class.
+
+**The number.** The bytes are the bytes the browser fetched for the hidden copy, per view. They are reported apart from
+the savings. A hidden file is not a saving of the image itself. A class-switched theme copy is
+informational and stays out of the totals.
+
+**Limits.** The stability pass covers images and videos: the first 60 candidates per viewport, videos first. A candidate past the cap keeps its
+snapshot reason, and the JSON counts it in `revealCapped`. A video that is hidden at a viewport gets no encode and no width
+for that viewport. See [Loaded but not shown](./hidden-images) for the fix of each case.
+
+### Loading
+
+Source: `src/loading.ts`, `src/lcp.ts`, `src/embeds.ts`.
+
+These checks ask when a file loads. `loadingFindingsOf` is a pure function. Its inputs are the LCP of each fresh load, the
+observed elements, the page context, the resource timing and the served HTML of the document with its `Link` header. It
+runs these checks in this order:
+
+- **The LCP image is lazy.** The LCP element is an `<img>` with `loading="lazy"`. The fix removes the attribute and adds
+  `fetchpriority="high"`. If the element is one of a repeated list, the finding counts how many items of the list are in the
+  first viewport.
+- **The LCP image has no priority and is found late.** The image has no `fetchpriority="high"` and no preload. The check
+  reads the preloads from the served HTML and the `Link` header too, because the DOM after the scroll may not hold them.
+  The image is "found late" in three cases:
+  - It is a CSS background.
+  - A script inserts it. The check says so when the response HTML holds neither its path, nor its decoded path, nor its file
+    name.
+  - Its request starts after the first two stylesheets and scripts finished, by the page's own resource timing.
+
+  An `<img>` gets `fetchpriority="high"`. A background or a script-inserted image gets a preload tag.
+- **A video preload.** A `<video>` whose `preload` is `auto`, `metadata` or absent, and that fetched 500 KB or more at a
+  viewport, or that has no poster. Autoplay videos are left out, because their file is already in the video claim. If the
+  read spans the whole file, the browser may have cut an open-ended range short. The check then claims no bytes.
+- **An unused preload.** A `<link rel="preload">` for a font, image, script or stylesheet that nothing uses at a viewport
+  that fetched it. "Used" depends on the kind:
+  - A font is used when a face mapped to the file loaded, or when rendered text uses one of its weights.
+  - An image is used when an image or a background paints it.
+  - A script or stylesheet is used when the markup or the page requests it.
+
+  A preload that only some viewports use gets a `media` condition. The check reads `min-width` and `max-width` in px and
+  takes every other condition as a match. It does not judge a `modulepreload`, or a preload that a script added at runtime.
+  A preload that answers 4xx or 5xx is a dead link, with its own finding.
+- **An embed script with no embed.** The loader of X/Twitter, Instagram, TikTok or Facebook on a page with none of the
+  vendor's embed markup and no visible iframe from its hosts.
+
+**The numbers.** The two LCP findings save no bytes and sort first. A video preload saves the bytes it fetched on load,
+averaged over the measured viewports. An unused preload saves its bytes averaged per view: a font that 2 of 6 viewports use
+saves 4/6 of its bytes. An embed finding counts the loader's wire bytes plus the bytes of its iframes. When another finding
+already claims the same file (the font's own finding, or the hidden-copy check), the preload finding stays with a saving of
+0. See [Loading](./loading).
+
+### Compression
+
+Source: `src/resources/compression.ts`.
+
+**What it reads.** Every response with a 2xx status, no `Content-Encoding` and at least 1 KB, when its content type is
+text-like: `text/*`, JavaScript, JSON, XML, SVG, WASM, and TTF or OTF fonts.
+
+**How it measures.** The analyzer compresses the body with Node's own brotli at quality 11. The saving is the body length
+minus the brotli length, so it is a real encode. There are three shortcuts, and each one labels the number as an estimate:
+
+- A body over 1 MB is encoded on its first 1 MB only, and the ratio is applied to the rest.
+- When the resource budget is spent, a quick brotli at quality 4 takes the place of quality 11.
+- When the scan kept no body, the analyzer assumes that brotli leaves 0.3 of the size.
+
+**How it reports.** One server setting covers many files. So first-party findings are grouped per host and content type,
+and third-party files are grouped per vendor. The fix line depends on the URL. A static file gets the nginx `brotli` or
+`gzip` setting. A URL that looks like a server response (an HTML or JSON URL with no file extension, or a `_*.json` payload)
+gets a second line about the response middleware, because a static-file setting does not reach it.
+
+A page served by a dev server keeps no compression finding, because a dev server never compresses. See
+[Compression](./compression).
+
+### Fonts
+
+Source: `src/resources/font.ts`, `src/resources/sfnt.ts`.
+
+**What it reads.** The body of each font file. The page context adds the rendered text, the families, weights and styles
+that the text uses, and the `document.fonts` faces with their status. The `@font-face` rules map each face to its file URL
+and its `unicode-range`. `sfnt.ts` parses the font tables for the format, the code points and the variation axes. A WOFF or
+WOFF2 body is unpacked to its sfnt form first.
+
+**Three checks.**
+
+1. **Not WOFF2.** The analyzer encodes the font to WOFF2 with `wawoff2` (brotli, in WebAssembly). It measures a font of up
+   to 256 KB. A larger one gets 0.45 of its sfnt size, labelled as an estimate. A font over 12 MB gets no number.
+2. **Subsetting.** The analyzer finds the Unicode blocks that the page's text uses. It always keeps Basic Latin, Latin-1
+   Supplement, General Punctuation and Currency Symbols. If the font holds more code points than those blocks, `subset-font`
+   (harfbuzz) cuts a subset and `wawoff2` encodes it. The cut is real for a font of up to 1 MB.
+
+   For a larger font, the analyzer scales the WOFF2 size by the share of code points kept, as an estimate. The subset is by
+   block and not by the exact text, because text changes.
+3. **Unused faces.** A file is unused when every face mapped to it is unused. A face with the status `loaded` is used, even
+   as a fallback. Any other face is unused when no rendered text uses its family, or its weight and style. A finding says
+   "not used" only when the face is unused at every viewport that loads it.
+
+**What it skips.** A font with more than half of its code points in the private-use area is an icon font. It gets the
+WOFF2 check only. A file that the site already split with `unicode-range` is not subset again. A page with under 20
+characters of text says too little about its scripts, so the subset and unused checks do not run.
+
+**The number.** The bytes are the wire bytes of this page load. A cached copy that transferred nothing claims nothing. The
+saving is the fetched size minus the better of the WOFF2 and subset sizes, and it must be at least 1 KB and 10% of the
+file. Several static faces of one family give an informational line about a variable font, with no saving. See
+[Fonts](./fonts).
+
+### SVG files
+
+Source: `src/resources/svg.ts`, `src/resources/brotli.ts`.
+
+**What it reads.** Each SVG response from 2 KB to 5 MB. Inline `<svg>` elements are not responses, so they are not read.
+
+**How it measures.**
+
+1. SVGO optimises the text with its default preset in one pass, at `floatPrecision: 2`. Above 256 KB the `mergePaths` plugin
+   is off, because it takes seconds there and gains about 1%.
+2. Brotli sizes both versions: quality 11 up to 512 KB, and quality 9 above that, labelled as an estimate.
+3. If the saving could reach 20%, sharp renders both versions at 512 px on the longer side. The two renders are scaled to
+   256 px, and SSIMULACRA2 compares them. The optimised file must score 70 or more.
+
+**The number.** The basis is what the server sends. For a compressed response, the saving is the difference of the two
+brotli sizes. For an uncompressed response, it is the difference in raw bytes, and the compression finding keeps only the
+rest of that file. A finding needs a saving of at least 20%.
+
+An SVG that holds PNG, JPEG or WebP images as `data:` URIs gets a second line with their decoded size and a saving of 0.
+The fix is to move each image into its own file. See [SVG files](./svg).
+
+### Lottie animations
+
+Source: `src/resources/lottie.ts`, `src/resources/zip.ts`.
+
+**What it reads.** A JSON response that parses as a Lottie animation (it has `v` and a `layers` array), or a `.lottie`
+archive, which `zip.ts` reads. The page context gives the display box of a `<lottie-player>`, a
+`<dotlottie-player>` or an element with `data-animation-path`.
+
+**Four measurements.**
+
+- **Embedded rasters.** The analyzer decodes the `data:` images of the animation, the 8 largest only. sharp re-encodes each
+  one to WebP at quality 80. The target width is the composition size times the display scale, never above the source width.
+  A line is reported when the re-encode shrinks the image and also downscales it, or saves at least 1 KB and 10%. A WebP
+  or AVIF source that keeps its size is not reported. Animated sources are skipped.
+- **Precision.** Every number is rounded to three decimals and the JSON is minified. Both sizes are taken with brotli at
+  quality 5, so the figure is an estimate. A quality-11 pass over a multi-megabyte JSON would cost seconds. The line needs
+  1 KB and 5% of the body.
+- **A `.lottie` repack.** An estimate of the same animation as a deflate zip with each raster as its own file, at 80 bytes
+  of overhead per entry. It is reported only when it beats the brotli size of the JSON by 1 KB and 10%.
+- **Stored entries.** In a `.lottie` file, a JSON entry kept without deflate is reported. The images inside the archive get
+  the same re-encode as the embedded ones.
+
+All of these are `lead` findings when they are small. See [Lottie animations](./lottie).
+
+### 3D models
+
+Source: `src/resources/model.ts`.
+
+**What it reads.** glTF and GLB files. The analyzer parses them itself: the JSON chunk, the BIN chunk, the buffer views
+that the meshes read, the images of the textures and the extensions. USDZ, KTX2, Draco, OBJ, FBX, splat and PLY files are listed
+with their bytes and no claim.
+
+**How it measures.**
+
+- **Geometry.** gltf-transform reads the file and writes it back as a GLB, which gives the repack size. It then runs its
+  `meshopt` transform with the meshoptimizer encoder at level `medium` and writes the file again. Both sizes are real output
+  sizes. Geometry over 12 MB is not run. A file that already uses `KHR_draco_mesh_compression` or `EXT_meshopt_compression`
+  is reported and not measured again.
+- **Base64 buffers.** A glTF with `data:` buffers carries the base64 overhead. The repack size shows how much a GLB removes.
+- **Textures.** sharp re-encodes each PNG or JPEG texture to WebP at quality 80. A texture over 4 megapixels is encoded at
+  2048 px on the long side and scaled up, as an estimate. The texture work stops after 4 seconds per page view. When the
+  box of a `<model-viewer>` is known, a texture much larger than the box gets a resize line.
+- **External buffers.** `.bin` files that the glTF names by URL are not in the file, so its geometry is not measured.
+
+A saving is reported from 5 KB and 5% of the bytes per view. The four packages (`@gltf-transform/core`, `extensions`,
+`functions` and `meshoptimizer`) are optional dependencies. Without them, the model is listed with its bytes and one note.
+See [3D models](./3d-models).
+
+### Audio
+
+Source: `src/resources/audio.ts`, `src/ffmpeg.ts`.
+
+The audio check is opt-in: `--checks audio`. Without it, each audio file gets one line with its size, and the scan reads no
+body.
+
+**What it reads.** `audio/*` responses and files with an audio extension (`mp3`, `wav`, `ogg`, `oga`, `m4a`, `aac`, `flac`,
+`opus`). HLS and DASH segments are left out. The system `ffprobe` gives the codec, the bitrate, the channels and the length.
+
+**How it decides.** A file gets a re-encode in three cases:
+
+- It is lossless (WAV, FLAC or a lossless codec).
+- It is lossy above 128 kbps in stereo or 64 kbps in mono.
+- It is stereo and its two channels carry the same signal. The analyzer decodes the first 10 seconds at 16 kHz and compares the side
+  signal with the mid signal. Under a ratio of 1e-4 (40 dB down), the file counts as mono.
+
+**How it measures.** ffmpeg encodes the first 10 seconds with `libopus` at 96 kbps stereo or 64 kbps mono. It also encodes
+them with AAC at 128 or 64 kbps, the fallback for older Safari. The sample's bytes are extrapolated to the whole length, so the saving is
+an estimate. It is reported from 5 KB and 10% of the bytes per view. A probe may take 10 seconds and an encode 30 seconds.
+
+A file that the page downloads on load (`autoplay` or `preload="auto"`) also gets the lazy-loading fix, and that saving is
+the whole file. Without ffmpeg, the analyzer lists the bytes and claims nothing. See [Audio](./audio).
+
+### Favicons
+
+Source: `src/resources/favicon.ts`.
+
+**What it reads.** The icons that the page declares with `<link rel="icon">` and `apple-touch-icon`. `/favicon.ico` is
+checked only when the page links no favicon. A `mask-icon` is not measured. The browser may not load an icon during the
+scan. The resource phase then fetches it, once per run, under the third-party policy and up to 1 MB.
+
+**How it decides.** A favicon over 10 KB or an apple-touch-icon over 30 KB is flagged.
+
+**How it measures.** sharp resizes the icon to the size the browser uses (32 px for a favicon, 180 px for an
+apple-touch-icon) and writes a PNG at compression level 9. The saving is the size of that file against the served one. The
+fix prints the same settings as a pinned `sharp-cli` command, so the printed size is the size you get.
+
+- **ICO.** sharp cannot read an ICO, so the analyzer reads the directory itself. It takes the largest frame it can decode: a
+  PNG frame, or an uncompressed BMP frame of 8, 24 or 32 bits. On equal area, the higher bit depth wins. A compressed or
+  4-bit frame is reported as not measured.
+- **SVG.** A vector favicon gets an SVGO run. An SVG that only wraps one bitmap, with no drawing element, is re-encoded as
+  that bitmap.
+
+A favicon is fetched once per site, so every number is "per first visit" and not per view. This check is cheap and does not
+count against `--resource-time`. See [Favicons](./favicons).
+
+### JavaScript and CSS
+
+Source: `src/js/` (`capture.ts`, `coverage.ts`, `page-input.ts`, `attribute.ts`, `findings.ts`, `run-level.ts`).
+
+**What it reads.** Before a page loads, `src/js/capture.ts` starts Chromium's JavaScript and CSS coverage. It reads the
+coverage after the scroll pass of the last viewport. Coverage says which character ranges of each script and stylesheet ran
+or matched. The scan keeps a file of 5 KB or more, and any polyfill or third-party script. On another browser the start
+fails, and the check is skipped without an error.
+
+**The per-page part** (`page-input.ts`) runs inside the resource budget:
+
+1. **Merge.** `coverage.ts` merges the ranges over the viewports. A byte is used if any viewport used it.
+2. **Size.** The unused share is applied to the file's transfer bytes: the largest wire size over the viewports. A file
+   served uncompressed is sized at its gzip size. The compression finding already claims the rest, so the two lines never
+   add up to more than the bytes served. An inline script or style takes its share of the document's transfer bytes.
+3. **Attribution.** For a first-party file with a source map, `attribute.ts` maps the unused ranges to source modules: a
+   project file, or a package with its version. A package name or version that does not look like a plain npm one is not
+   trusted. A third-party script gets no source map, and its findings are per vendor.
+4. **Minify.** `minify.ts` first applies a cheap filter: an average line under 100 characters, over 20% whitespace, or over
+   2% block comments. It then removes comments and whitespace and measures the share that goes. This is the strip share. A
+   file of at least 5 KB with a strip share of at least 20% is reported.
+
+   For JavaScript the saved share is
+   `min(0.60, 1.31 x strip share)`. The multiplier was fitted on 23 files minified with esbuild. CSS keeps the strip share.
+   Both numbers are labelled `(est.)`.
+
+**The findings** (`findings.ts`):
+
+- **Unused code per file**: 30% or more of the file is unused. The saving is that share of the transfer bytes. A CSS or
+  minify saving under 1 KB or under 5% of the file is dropped.
+- **Framework runtime**: when the unused bytes are all framework code (React, Next.js, Astro, Svelte, Vue, Nuxt or a bundler
+  runtime), the file is labelled and saves nothing.
+- **Duplicates** (`duplicates.ts`): a package at two versions on one page, or one module in two chunks. The saving is every
+  copy but the largest.
+- **Polyfills** (`polyfills.ts`): known polyfill modules in a source map, and whole polyfill files. The scan's own browser
+  runs every feature they fill.
+- **Prefetched route code**: a JavaScript file that the served HTML does not name, that ran at most 2% on every view, and
+  that was requested after the load event. It is listed apart and has no saving. The same file requested before the load
+  event is a waste finding with its saving.
+- **Vendors** (`vendors.ts`): third-party scripts grouped by registrable domain, with the bytes per view and the used share.
+
+**The run-level part** (`run-level.ts`) runs once after all pages, because it compares them:
+
+- **Did not run during load.** `src/routes.ts` groups the pages into route types. A module is flagged when every page of its
+  route type loads it and at most 1% of its bytes run on each of them. The rule needs at least 2 pages of the type and
+  coverage that includes the scroll pass.
+- **Loaded everywhere, used on almost none.** A file or vendor that every scanned page loads, with under 5% used on each.
+  It needs at least 2 pages.
+- **Mixed chunks.** With a local Next.js build, `next-modules.ts` reads the client manifests in `.next/server/app` as text.
+  The check looks at a chunk that at least 3 scanned pages load, and at least 80% of them. It flags the chunk when the
+  chunk holds two kinds of module: one that 80% or more of the routes list, and one that 20% or fewer list.
+
+A JavaScript or CSS line never claims bytes that a loading finding already holds, such as an embed loader or an unused
+preload. On a dev server page the minify lines are dropped, and build code such as an HMR client is not judged. In `audit`
+and `check` with a project root, `locate-imports.ts` adds the `file:line` of the first static import of a module that did
+not run. See [JavaScript and CSS](./javascript-and-css).
+
+### Video and animated images
+
+Source: `src/animated.ts`, `src/video-analysis.ts`, `src/media-model.ts`, `src/media-phase.ts`, `src/media-encode.ts`,
+`src/ffmpeg.ts`.
+
+**Detection.** `src/animated.ts` reads the container structure of the image bytes the scan already has: the GIF blocks, the
+WebP chunks and the APNG chunks. It decodes no pixel. So the scan can tell an animated file from a still one with no
+decoder. A single-frame GIF stays in the image pipeline.
+
+**The cheap levers** (`video-analysis.ts`, no ffmpeg). Each self-hosted `<video>` gets a record with these parts:
+
+- **Bytes per view**, by the rules in `media-model.ts`. An autoplay video counts its full file. `preload="auto"` and the
+  default count the bytes the scan saw, labelled browser-dependent. `metadata` and `none` count 0. A video that is not
+  visible counts 0. The figure is taken at each viewport and averaged.
+- **Bytes per play**: the full file. A Range probe (a `HEAD` and a `bytes=0-0` request) gives the length, 8 URLs at a time.
+- **Widths.** Each viewport needs `ceil(box width x DPR)` pixels, snapped up to one of twelve buckets from 320 to 3840 and
+  never above the source width. `clusterVideoWidths` then keeps at most `--max-video-widths` widths (default 2). A browser
+  picks a `<source>` by CSS viewport width, so the function sorts the viewports by CSS width and tries every way to cut
+  them into ranges. Each range gets its largest need. The cut with the smallest sum of widths wins.
+- **The audio track of a muted video**, the `preload` value and the poster. A fetched poster joins the page's images and
+  goes through the image pipeline.
+
+**The media phase** (`media-phase.ts`) runs once, after every page is measured. It ranks the animated images and videos of
+all pages by their per-view bytes, heaviest first, and encodes up to `--media-budget` of them (default 20). The rest keep
+their cheap hints and are marked `over --media-budget`. A video that no viewport shows on load is not encoded.
+
+For each asset the phase does these steps:
+
+1. **Read.** A video on a server with Range support is sampled through the proxy by seeking. A server without Range gets
+   one full download, up to 50 MB. A larger file is not read. An animated image is written to a work folder. ffmpeg cannot
+   read an animated WebP, so `src/webp-animation.ts` decodes its frames in process. A frame over 40 megapixels is refused.
+2. **Sample.** `sampleOffsets` picks 2-second clips. A file of up to 6 seconds gets one clip in the centre. A longer file
+   gets three, around 1/6, 1/2 and 5/6 of its length. ffmpeg cuts each clip as lossless FFV1, so every candidate has the
+   same reference.
+3. **Jobs.** A video gets AV1 at each kept width, and H.264 at each width unless the served file is already H.264 at that
+   width. An animated image gets animated AVIF and animated WebP, and AV1 too when it is an `<img>`.
+4. **Search.** `media-encode.ts` bisects the quality of each job. AV1 and animated AVIF search CRF 20 to 55 in at most 5
+   encodes, and start at CRF 40. H.264 searches CRF 18 to 35 in 4 encodes. Animated WebP searches quality 40 to 90 in 4
+   encodes. The search keeps the lowest-bytes quality that passes both bars.
+
+   The encoders are SVT-AV1 (`libsvtav1`, preset 10), or `libaom-av1` when the ffmpeg build has no SVT-AV1, then `libx264`
+   at `veryfast` and `libwebp_anim`.
+5. **Score.** `libvmaf` compares each encoded clip with the lossless clip at the display size and scores every second frame.
+   The candidate needs VMAF 93 (`--video-bar`). The still-frame guard takes the two stillest frames of each clip and scores
+   them with SSIMULACRA2. Their 10th percentile, which is the lowest score for up to ten frames, must reach the still bar.
+6. **The still bar.** The requested bar is `--video-still-bar` (default 65). A codec cannot score above what it reaches at
+   its best quality on this content. So the bar is lowered to that ceiling minus 10 when the ceiling is low, and never below
+   20. For a GIF source, the guard frames of the reference and of the candidate get a light blur first (sigma 1). An encoder smooths the dither of a GIF, and
+   that is not a loss the encode adds.
+7. **Extrapolate.** The bytes of the passing clips are scaled to the full duration. No full-length encode confirms them,
+   so every media figure is an estimate.
+
+**The saving.** For a video, `attributeLevers` splits the saving into steps that sum exactly: the audio track first (its
+bitrate times the length), then the resolution (the bytes scaled by the pixel ratio), then the re-encode. For an animated
+image, the hint lists each candidate that passed with its bytes. A CSS background gets animated AVIF or WebP only.
+
+**Limits.** ffmpeg runs at most 4 processes with 2 threads each. One asset may take 180 seconds, and the whole phase
+`--media-time` (default 600 seconds). A failure never throws. It becomes the asset's `notEncoded` reason, such as
+`time-limit` or `no-encoder`.
+
+Each job is stored in the result cache. The key holds the asset's identity, the codec, the width, the bars, the scorer
+and the versions. Without ffmpeg, every asset keeps its cheap part and the scan prints one note. `--survey`
+and `--no-quality` encode nothing.
+
+`--gpu-encode` is experimental and off by default. It encodes with NVENC and divides the bytes by 1.4 to match a CPU encode.
+See [Video and animated images](./video-and-gifs).
+
+### Vector art
+
+Source: `src/vector-art.ts`, `src/vector-phase.ts`.
+
+**The cheap check** runs for every still raster of at least 2 KB (PNG, WebP, JPEG, AVIF and static GIF). `flatnessOf`
+decodes the image to 256 x 256 px with the nearest kernel and quantises each channel to 5 bits. The image is **flat** when
+all four hold:
+
+- The 16 most common colours cover at least 97% of the pixels.
+- It has at most 300 colours.
+- At most 12% of the neighbouring pixel pairs differ by a small step (1 to 8 levels). Soft shading is made of small steps.
+- The image has at most 5 megapixels.
+
+A flat file of 10 KB or more that is not traced gets a line with no byte claim: "looks like vector art".
+
+**The trace** is opt-in: `--checks vector`. The vector phase runs once after all pages. It ranks the flat images of all
+pages by bytes per view and traces up to `--svg-budget` of them (default 50), 4 at a time, each URL once:
+
+1. The served bytes become a PNG of at most 1 megapixel, with a long side of at most 1024 px.
+2. vtracer traces the PNG with the Poster preset, through `@neplex/vectorizer`. The trace runs in a worker thread, so the
+   scan can stop it.
+3. A light cleanup removes the whitespace between tags and rounds the path numbers to one decimal.
+4. sharp renders the SVG back at the served size. Both images are halved with lanczos3, at most 1 megapixel, and compared
+   with SSIMULACRA2 on white. The score is taken at half size because the antialiased edges of a raster are not ground
+   truth.
+5. The SVG is compressed with brotli at quality 11.
+
+The SVG passes when the score is at least 70 and the brotli size is at least 30% under the served bytes. One image has
+2 seconds for the trace and the check. A late result is dropped.
+
+**The number.** The saving is the served bytes per view minus the SVG bytes, averaged over the viewports. An SVG weighs the
+same at every pixel density. The record claims the larger of the SVG saving and the raster fix, and the raster fix stays in
+the hint as the fallback. A passing SVG is written to `svg/` in the scan folder. The result cache keeps the numbers by
+content hash, and not the SVG.
+
+Without `@neplex/vectorizer` the scan prints one note. `--survey` and `--no-quality` trace nothing, because the trace needs
+the scorer. See [Vector art](./vector-art).
 
 ## What is sampled or capped
 
@@ -327,8 +800,18 @@ ImgTune puts speed before accuracy. A number that comes from a sample is labelle
 | large files | over 2 megapixels, the resize match is approximate (`≈`) |
 | hidden candidates | the first 60 per viewport are read again after a scroll |
 | video and animated encodes | the 20 heaviest per run (`--media-budget`), on 2-second clips |
-| vector traces | the 50 heaviest flat images (`--svg-budget`) |
+| media time | 180 seconds per asset, 600 seconds per run (`--media-time`) |
+| a video on a server with no Range support | read whole up to 50 MB, and not read above that |
+| vector traces | the 50 heaviest flat images (`--svg-budget`), 2 seconds each, on an input of at most 1 megapixel |
 | heavy resource work | 60 seconds per run (`--resource-time`) |
+| resource bodies | a body over 20 MB is not kept |
+| compression | a body over 1 MB is encoded on its first 1 MB |
+| fonts | WOFF2 is measured up to 256 KB and a subset up to 1 MB. Larger fonts get an estimate |
+| SVG | files from 2 KB to 5 MB. Brotli runs at quality 9 above 512 KB |
+| Lottie | the 8 largest embedded rasters per animation |
+| 3D models | geometry up to 12 MB. A texture over 4 megapixels is estimated from a 2048 px copy |
+| audio | a 10-second sample per file |
+| JavaScript and CSS coverage | files of 5 KB or more, plus polyfills and third-party scripts |
 | a survey (`--survey`) | two viewports and no re-encodes |
 
 ## Output and caches
@@ -367,5 +850,9 @@ A measured page is also staged on disk (`.staged` in the out folder) until it is
 - [Scanning any site](./scanning-any-site): the flags, the site-wide commands and the security rules.
 - [Image loaders and CDNs](./loaders-and-cdns): which loaders give an original and a quality.
 - [Fix it with your agent](./fix-with-your-agent): the loop that applies the hints and checks them.
-- [Loaded but not shown](./hidden-images) and [Video and animated images](./video-and-gifs).
+- [Loaded but not shown](./hidden-images), [Loading](./loading) and [Video and animated images](./video-and-gifs).
+- [Resources](./resources): the labels and the budget. Each check has its page: [Compression](./compression),
+  [Fonts](./fonts), [SVG files](./svg), [Lottie animations](./lottie), [3D models](./3d-models), [Audio](./audio) and
+  [Favicons](./favicons).
+- [JavaScript and CSS](./javascript-and-css) and [Vector art](./vector-art).
 - [Limitations and FAQ](./limitations-and-faq).

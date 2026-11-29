@@ -3,7 +3,7 @@
   <div class="pd-wrap">
     <svg
       class="pd-svg"
-      viewBox="0 0 710 936"
+      viewBox="0 0 710 1128"
       role="img"
       aria-labelledby="pd-title pd-desc"
       xmlns="http://www.w3.org/2000/svg"
@@ -12,11 +12,16 @@
       <desc id="pd-desc">
         The command imgtune scan starts the flow. A robots.txt check comes first. A disallowed page gets the status
         robots. A headless Chromium then loads the page at six viewports and records every response. A challenge page
-        gets the status blocked, with no retry. A page that ends on another site gets the status redirected. The next
-        steps are the image inventory, the loader and the original, and the re-encodes with the quality search, gated
-        by SSIMULACRA2. Then come the savings, groups, records and hints. The output is one JSON file per page in
-        .imgtune/scan. The vector, JavaScript and CSS, and media phases run after all pages. Later, on a dev server, a
-        separate step finds the file and line of each image.
+        gets the status blocked, with no retry. A page that ends on another site gets the status redirected. The
+        recorded load feeds two columns. The left column is the image pipeline: the image inventory, the loader and
+        the original, and the re-encodes with the quality search, gated by SSIMULACRA2. Then come the savings, groups,
+        records and hints. The right column holds the other checks on the same load: the loaded but not shown check,
+        the loading checks, the resource analyzers (compression, fonts, SVG, Lottie, 3D models, audio and favicons) and
+        the JavaScript and CSS coverage. Both columns end in one JSON file per page in .imgtune/scan. After all pages,
+        three phases run once per run. The media phase encodes 2-second clips with ffmpeg and checks them with VMAF
+        and a SSIMULACRA2 guard. The vector phase traces flat images to SVG, and it is opt-in. The JavaScript and CSS
+        pass compares the pages. Their results go back into the JSON file of each page.
+        Later, on a dev server, a separate step finds the file and line of each image.
       </desc>
 
       <defs>
@@ -37,7 +42,15 @@
         <line x1="189" y1="488" x2="189" y2="517" />
         <line x1="189" y1="637" x2="189" y2="666" />
         <line x1="189" y1="726" x2="189" y2="755" />
+        <line x1="189" y1="815" x2="189" y2="859" />
+        <!-- The recorded load also feeds the other checks (right column, centre 539) -->
+        <path d="M354 264 H539 V301" />
+        <line x1="539" y1="399" x2="539" y2="428" />
+        <line x1="539" y1="526" x2="539" y2="555" />
+        <line x1="539" y1="672" x2="539" y2="701" />
+        <line x1="392" y1="786" x2="355" y2="786" />
       </g>
+      <text class="pd-edge" x="446" y="280" text-anchor="middle">the same recorded load</text>
 
       <!-- Exits to a page status -->
       <g class="pd-exit">
@@ -105,15 +118,64 @@
       <text class="pd-title" x="42" y="782">One JSON file per page</text>
       <text class="pd-file" x="42" y="801">.imgtune/scan/</text>
 
-      <!-- Outside the per-page flow -->
-      <rect class="pd-aside" x="24" y="845" width="662" height="75" rx="8" />
-      <line class="pd-aside-rule" x1="355" y1="857" x2="355" y2="908" />
-      <text class="pd-cap" x="42" y="868">After all pages</text>
-      <text class="pd-detail" x="42" y="888">The vector, JavaScript and CSS,</text>
-      <text class="pd-detail" x="42" y="906">and media phases</text>
-      <text class="pd-cap" x="373" y="868">Later, on a dev server</text>
-      <text class="pd-detail" x="373" y="888"><tspan class="pd-mono">file:line</tspan> for each image</text>
-      <text class="pd-file" x="373" y="906">src/locate-only.ts</text>
+      <!-- The other checks: boxes x 392..686 -->
+      <rect class="pd-box" x="392" y="302" width="294" height="97" rx="8" />
+      <text class="pd-title" x="408" y="328">Loaded but not shown</text>
+      <text class="pd-detail" x="408" y="347">Four reads: 1 s apart, after a scroll</text>
+      <text class="pd-detail" x="408" y="366">One more read in the dark scheme</text>
+      <text class="pd-file" x="408" y="385">src/remote.ts, src/theme-pair.ts</text>
+
+      <rect class="pd-box" x="392" y="429" width="294" height="97" rx="8" />
+      <text class="pd-title" x="408" y="455">Loading</text>
+      <text class="pd-detail" x="408" y="474">LCP image lazy or found late</text>
+      <text class="pd-detail" x="408" y="493">Video and unused preloads, embeds</text>
+      <text class="pd-file" x="408" y="512">src/loading.ts</text>
+
+      <rect class="pd-box" x="392" y="556" width="294" height="116" rx="8" />
+      <text class="pd-title" x="408" y="582">Resource analyzers</text>
+      <text class="pd-detail" x="408" y="601">Compression, fonts, SVG, Lottie,</text>
+      <text class="pd-detail" x="408" y="620">3D models, audio, favicons</text>
+      <text class="pd-detail" x="408" y="639">Heavy work: 60 s per run</text>
+      <text class="pd-file" x="408" y="658">src/resources/</text>
+
+      <rect class="pd-box" x="392" y="702" width="294" height="97" rx="8" />
+      <text class="pd-title" x="408" y="728">JavaScript and CSS coverage</text>
+      <text class="pd-detail" x="408" y="747">Unused bytes per file and module</text>
+      <text class="pd-detail" x="408" y="766">Duplicates, polyfills, unminified</text>
+      <text class="pd-file" x="408" y="785">src/js/</text>
+
+      <!-- After all pages: three phases, once per run -->
+      <rect class="pd-aside" x="24" y="860" width="662" height="176" rx="8" />
+      <text class="pd-cap" x="42" y="883">After all pages, once per run</text>
+
+      <rect class="pd-box" x="36" y="894" width="206" height="108" rx="8" />
+      <text class="pd-sub" x="48" y="916">1. Media phase</text>
+      <text class="pd-edge" x="48" y="935">2 s clips of video and GIFs</text>
+      <text class="pd-edge" x="48" y="952">ffmpeg: AV1, H.264, WebP</text>
+      <text class="pd-edge" x="48" y="969">VMAF + SSIMULACRA2 guard</text>
+      <text class="pd-file" x="48" y="988">src/media-phase.ts</text>
+
+      <rect class="pd-box" x="252" y="894" width="206" height="108" rx="8" />
+      <text class="pd-sub" x="264" y="916">2. Vector phase</text>
+      <text class="pd-edge" x="264" y="935">Flat images traced to SVG</text>
+      <text class="pd-edge" x="264" y="952">SSIMULACRA2 at half size</text>
+      <text class="pd-edge" x="264" y="969">Opt-in: <tspan class="pd-mono">--checks vector</tspan></text>
+      <text class="pd-file" x="264" y="988">src/vector-phase.ts</text>
+
+      <rect class="pd-box" x="468" y="894" width="206" height="108" rx="8" />
+      <text class="pd-sub" x="480" y="916">3. JavaScript and CSS</text>
+      <text class="pd-edge" x="480" y="935">Compares the pages:</text>
+      <text class="pd-edge" x="480" y="952">code that did not run,</text>
+      <text class="pd-edge" x="480" y="969">code loaded everywhere</text>
+      <text class="pd-file" x="480" y="988">src/js/run-level.ts</text>
+
+      <text class="pd-detail" x="42" y="1022">The results go back into the JSON file of each page</text>
+
+      <!-- Outside the scan -->
+      <rect class="pd-aside" x="24" y="1052" width="662" height="60" rx="8" />
+      <text class="pd-cap" x="42" y="1075">Later, on a dev server</text>
+      <text class="pd-detail" x="42" y="1096"><tspan class="pd-mono">file:line</tspan> for each image</text>
+      <text class="pd-file" x="373" y="1096">src/locate-only.ts</text>
     </svg>
   </div>
 </template>
@@ -157,12 +219,9 @@
   stroke-dasharray: 5 4;
 }
 
-.pd-aside-rule {
-  stroke: var(--vp-c-divider);
-  stroke-width: 1;
-}
-
-.pd-flow line {
+.pd-flow line,
+.pd-flow path {
+  fill: none;
   stroke: var(--vp-c-text-2);
   stroke-width: 1.5;
   marker-end: url(#pd-arrow);
@@ -198,6 +257,12 @@
 .pd-title {
   fill: var(--vp-c-text-1);
   font-size: 15px;
+  font-weight: 600;
+}
+
+.pd-sub {
+  fill: var(--vp-c-text-1);
+  font-size: 13.5px;
   font-weight: 600;
 }
 
