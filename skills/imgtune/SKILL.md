@@ -1,18 +1,15 @@
 ---
 name: imgtune
-description: Cut page weight and fix slow pages in any web framework. Use when asked to optimise or optimize images or video, cut page weight, improve LCP, fix image sizes or next/image sizes, shrink fonts or subset them, find files served without compression, lazy-load hidden images or videos, or shrink 3D models, audio, Lottie or SVG. imgtune measures the live page at six viewports and gives per-item fix hints with the expected bytes and the component and line that renders each one, which you apply in the source.
+description: Audit page weight and fix slow pages in any web framework. Use when asked to cut page weight, find unused JavaScript or CSS, improve LCP, optimise or optimize images or video, fix image sizes or next/image sizes, shrink fonts or subset them, find files served without compression, lazy-load hidden images or videos, or shrink 3D models, audio, Lottie or SVG. imgtune measures the live page at six viewports and gives per-file fix hints with the expected bytes and the component and line that renders each one, which you apply in the source.
 ---
 
 # imgtune
 
-imgtune measures live pages in headless Chromium, per view and viewport, and gives each image a fix hint (`sizes`, quality,
-format) with two byte numbers. Run `npx imgtune --help`, or `<command> --help` for each command's flags.
+imgtune measures live pages in headless Chromium, per view and viewport, and finds the bytes each page downloads but does not need. Each finding (image, video, script, style sheet, font or other file) comes with a fix hint and its bytes. Image hints give `sizes`, quality and format with two byte numbers. Run `npx imgtune --help`, or `<command> --help` for each command's flags.
 
 ## When to use
 
-The user asks to cut image weight or improve LCP; Lighthouse flags images as oversized, badly encoded or old-format; or
-pages are heavy and the images are most of the bytes. It also covers video, hidden downloads, fonts, compression, 3D, audio, Lottie, SVG and favicons (below). It also reports JavaScript and CSS weight (unused code, duplicates, polyfills, vendors), with a fix line for each. Do not use it on sites the user
-does not own or run, unless they say they are authorised.
+The user asks to cut page weight or improve LCP, or Lighthouse flags heavy, unused or badly encoded files. imgtune covers JavaScript and CSS (unused code, duplicates, polyfills, vendors), images (oversized, badly encoded or old-format), video, hidden downloads, fonts, compression, 3D, audio, Lottie, SVG and favicons, each with a fix line. Do not use it on sites the user does not own or run, unless they say they are authorised.
 
 ## Other page weight
 

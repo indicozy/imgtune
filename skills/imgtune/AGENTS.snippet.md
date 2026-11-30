@@ -1,6 +1,6 @@
-## Image optimisation with imgtune
+## Page weight audit with imgtune
 
-Use this when asked to optimise images, cut page weight, or improve LCP. The full guide is the `imgtune` skill (SKILL.md
+Use this when asked to cut page weight or improve LCP. imgtune measures everything the page downloads and does not need; images are one check among many. The full guide is the `imgtune` skill (SKILL.md
 and reference.md); this is the short form. Commands and flags: `npx imgtune --help`, `npx imgtune scan --help`,
 `npx imgtune hints --help`, `npx imgtune image --help`. Docs: https://indicozy.github.io/imgtune/
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.2 (2026-11-30)
+
+- The README, the agent skill and the package keywords describe imgtune as a page weight audit. Images are one check among many. No code changes.
+
 ## 0.4.1 (2026-11-29)
 
 - The diff check no longer counts drift-prone resource changes (third-party, dev-server, font and JS/CSS group findings) as added, grew or fixed unless the PR touches their file. It reports how many it ignored. `--keep-drift` turns this off.
