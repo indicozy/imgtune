@@ -294,6 +294,14 @@ the device pixels it needs) against the file served now, with the candidate's by
   proposals and does not list them. Do not add a dropped value by hand.
 - A proposal the scan cannot judge (a candidate that cannot be read, or no decoded size) keeps the measured numbers.
 
+## Re-encodes that gain little
+
+A hint's `served ... -> ... (-N%)` line shows the bytes per view the file serves now and the bytes after the fix. `est.` marks an estimated quality part.
+
+- A quality re-encode that gains under 5% of the served bytes per view, or under 2 KB per view, is not claimed. Its quality part is dropped, and a format change chosen for it goes back to the current format.
+- A JPEG or PNG whose measured AVIF gain is under 5% keeps its format. The AVIF advice is dropped.
+- Both cases print `keep as is: already well compressed`. Their sizes and resize savings stay. The page summary counts them: `N image(s) already well compressed, kept as is`.
+
 ## Recheck output
 
 Full and `--sizes-only` rechecks print one line per image: `<id>  PASS|FAIL|GONE|LAYOUT  <where>  predicted saves|adds X KB/view,

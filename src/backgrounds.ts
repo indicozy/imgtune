@@ -7,7 +7,7 @@
 // built in buildBackgroundRecords below.
 
 import { sha1 } from "./atomic.js";
-import { hiddenFixCore, losslessServed, rungOfPage, searchHintsOf, type HiddenEntry, type ImageLocator, type ImageRecord, type ImagePerViewport, type ResolvedSource } from "./images.js";
+import { hiddenFixCore, keepIfWellCompressed, losslessServed, rungOfPage, searchHintsOf, type HiddenEntry, type ImageLocator, type ImageRecord, type ImagePerViewport, type ResolvedSource } from "./images.js";
 import type { HiddenReason } from "./remote.js";
 import type { AnimationInfo } from "./animated.js";
 import type { Flatness } from "./vector-art.js";
@@ -481,7 +481,7 @@ export function buildBackgroundRecords(input: {
       fix: {
         width: widest !== undefined ? widest.needed : undefined,
         // A layer's saving is a resize to its needed width (est.), not a re-encode: booked as resize.
-        bytes: { saved, addedForSharpness: 0, sizes: 0, resize: saved, quality: 0 },
+        bytes: { saved, addedForSharpness: 0, sizes: 0, resize: saved, quality: 0, served: perViewport.reduce((sum, p) => sum + p.servedBytes, 0) / viewportCount },
       },
       evidence: { rung: rungOfPage(pageUrl, input.harness), notes },
     };
@@ -504,6 +504,7 @@ export function buildBackgroundRecords(input: {
   }
   // A layer with no file loaded at any viewport (its URL is empty: skipped as tiny, hidden, data: or vector), no hidden copy and
   // no saving is no image finding: the images list and the located index keep the layers that have a file or a saving.
+  for (const record of records) keepIfWellCompressed(record);
   return records.filter((r) => r.perViewport.some((p) => p.loaded) || r.hidden !== undefined || r.fix.bytes.saved > 0);
 }
 

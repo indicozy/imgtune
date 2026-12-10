@@ -3,6 +3,7 @@
 // Built from the instances the page analysis already measured: no measurement happens here.
 
 import { sha1 } from "./atomic.js";
+import { ESTIMATE_MIN_SAVING_BYTES } from "./estimate-jobs.js";
 import {
   deriveSizesFromLayout,
   sameStructure,
@@ -19,6 +20,7 @@ import { sizesBranchAt, sizesSlotAt } from "./sizes.js";
 import { parseSrcset } from "./srcset-parse.js";
 import { isFirstParty } from "./third-party.js";
 import type { HiddenReason, Instance, ObservedImage, ViewportObservation } from "./remote.js";
+import { SCAN_DELTA } from "./remote.js";
 import { animatedTarget } from "./media-model.js";
 import type { AnimatedFix } from "./video-analysis.js";
 import type { VectorFix } from "./vector-art.js";
@@ -208,7 +210,25 @@ export interface ImageFix {
    * smaller file at the same format for a plain image with no srcset (est.), and `quality` the estimated quality and
    * format saving on top of it (est.). sizes + resize + quality = saved; resize is absent except for those plain images.
    */
-  bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number };
+  bytes: {
+    saved: number;
+    addedForSharpness: number;
+    sizes?: number;
+    quality?: number;
+    resize?: number;
+    /** The bytes served per page view of the element's file, before the fix (mean over the viewports that show it). */
+    served?: number;
+  };
+  /**
+   * Set when the re-encode gains too little to claim (see keepIfWellCompressed): the file is already well compressed, and its
+   * sizes and resize savings stay. The format is the current one; no quality or format change is proposed.
+   */
+  keep?: "well-compressed";
+  /**
+   * The measured AVIF ratio of a lossless served file (JPEG/PNG, static GIF): the median of the members' qualityRatio at SCAN_DELTA
+   * (remote.ts). 1 minus it is the AVIF gain. Set only when the AVIF advice was scored (see keepIfWellCompressed).
+   */
+  avifRatio?: number;
   /**
    * Below need with no wider real file: the bytes a larger variant would add per view, as an estimate. Shown in the hint, never counted
    * in addedForSharpness (the fix is a new file the page does not serve).
@@ -914,6 +934,8 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       if (overFetch && !hasSrcset) notes.push("the URL's w is the largest need: smaller files for the smaller viewports need a srcset, and are not counted");
       if (!carried.format && lossless && best !== served) fix.formatPending = true;
     }
+    // The served bytes per view of the scoped copies: the base of the keep-as-is gate (keepIfWellCompressed).
+    fix.bytes.served = scoped.reduce((sum, m) => sum + m.bytes, 0) / viewportCount;
     if (sharpnessApprox && addedForSharpness > 0) fix.sharpnessApprox = true;
     if (resizeSplit > 0) fix.resizeEst = true;
     if (belowNeedAdds > 0) fix.belowNeedAdds = Math.round(belowNeedAdds);
@@ -921,6 +943,13 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     if (member.sourcePx !== undefined) fix.sourcePx = member.sourcePx;
     if (member.cdnQuality !== undefined) fix.cdnQuality = { ...member.cdnQuality };
     if (member.formatAuto === true && lossless) fix.formatHandled = true;
+    // The AVIF ratio measured on the lossless members (remote.ts estimateQualities): the keep-as-is gate reads it, not the quality target.
+    const avifRatios = members.flatMap((m) => (lossless && m.qualityRatio?.[SCAN_DELTA] !== undefined ? [m.qualityRatio[SCAN_DELTA]] : []));
+    if (avifRatios.length > 0) {
+      const sorted = [...avifRatios].sort((a, b) => a - b);
+      const mid = sorted.length >> 1;
+      fix.avifRatio = sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+    }
     if (animatedMember?.animated !== undefined && hiddenFix?.shownIn.length !== 0) {
       fix.animated = {
         info: animatedMember.animated,
@@ -1088,5 +1117,45 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     if (record.fix.bytes.saved <= 0 && record.fix.format !== undefined && record.current.format !== undefined && record.fix.formatPending !== true) record.fix.format = record.current.format;
     record.evidence.notes.push("quality: no scored target for this image's group, so its quality saving is not claimed");
   }
+  // The keep-as-is gate runs after the withdrawal above: what it leaves is a quality part that has a target and gains enough.
+  for (const record of records) keepIfWellCompressed(record);
   return records;
+}
+
+/** The re-encode gains below this share of the served bytes (per view) are not claimed (see keepIfWellCompressed). */
+export const KEEP_MIN_QUALITY_SHARE = 0.05;
+
+/**
+ * The keep-as-is gate, for images and CSS backgrounds. Two cases, both leave the file as it is:
+ * (1) A re-encode whose quality gain is under 5% of the served bytes per view, or under ESTIMATE_MIN_SAVING_BYTES (2 KB) per view,
+ *     is not a saving. Its quality part is withdrawn, and a format change chosen for it goes back to the current format.
+ * (2) A lossless served image (JPEG/PNG) whose measured AVIF gain (1 - fix.avifRatio) is under 5%: its AVIF format advice is withdrawn
+ *     and the file is kept. Without a measured ratio the AVIF advice stays (it was never scored).
+ * The sizes and resize savings are not touched, so `saved` stays as it is. A format still pending in the URL (formatPending) keeps its
+ * format. Returns whether the record was kept.
+ */
+export function keepIfWellCompressed(record: ImageRecord): boolean {
+  const quality = record.fix.bytes.quality ?? 0;
+  const served = record.fix.bytes.served ?? 0;
+  const formatChanged = record.fix.format !== undefined && record.current.format !== undefined && record.fix.format !== record.current.format;
+  if (quality > 0) {
+    if (quality >= Math.max(ESTIMATE_MIN_SAVING_BYTES, KEEP_MIN_QUALITY_SHARE * served)) return false;
+    record.fix.bytes.saved = Math.max(0, record.fix.bytes.saved - quality);
+    record.fix.bytes.quality = 0;
+    // The fields that name the saving follow it: the vendor line's saved bytes, and a format that was chosen for the re-encode.
+    if (record.fix.vendor !== undefined) record.fix.vendor.saved = record.fix.bytes.saved;
+    if (record.fix.formatPending !== true && formatChanged) record.fix.format = record.current.format;
+    record.fix.keep = "well-compressed";
+    record.evidence.notes.push("quality: re-encode gains under 5% / 2 KB per view, kept as is");
+    return true;
+  }
+  const avifRatio = record.fix.avifRatio;
+  const avifNoGain =
+    losslessServed(record.current.format, false) && avifRatio !== undefined && avifRatio > 1 - KEEP_MIN_QUALITY_SHARE && formatChanged &&
+    record.kind !== "css-background" && !((record.fix.bytes.resize ?? 0) > 0) && record.fix.formatPending !== true;
+  if (!avifNoGain) return false;
+  record.fix.format = record.current.format;
+  record.fix.keep = "well-compressed";
+  record.evidence.notes.push("format: AVIF re-encode gains nothing at the scored quality, kept as is");
+  return true;
 }

@@ -5760,6 +5760,9 @@ export function renderPage(result: PageResult, aggressive: boolean, hintsFile?: 
     `  saving exact           ${pct(n.exactPct)}`,
     `  saving exact + est.    ${pct(n.exactEstPct)}${n.estApprox === true ? APPROX_MARK : ""}`,
     `  of fixable images      ${pct(n.fixablePct)}`,
+    ...((result.images ?? []).filter((r) => r.fix.keep !== undefined).length > 0
+      ? [`  ${(result.images ?? []).filter((r) => r.fix.keep !== undefined).length} image(s) already well compressed, kept as is`]
+      : []),
     `  sharpness (separate)   +${n.sharpnessKB.toFixed(1)} KB${n.sharpnessApprox === true ? " est." : ""}`,
   ];
   if (aggressive) lines.push(`  exact + est. at delta ${SCAN_AGGRESSIVE_DELTA}  ${pct(n.aggressiveExactEstPct ?? 0)}`);

@@ -1856,3 +1856,59 @@ describe("Astro densities: the base is the width attribute, so the advice says w
     expect(morePixelsAdvice("astro")).toBe('Astro <Image>/<Picture>: add densities={[1, 2, 3]} (or widths with sizes) and keep width, which sets the rendered size in layout="fixed" and "constrained"');
   });
 });
+
+describe("renderHint: the served line and the keep line", () => {
+  const base: Hint = {
+    id: "k1",
+    page: "https://shop.example/bags",
+    component: ["Card"],
+    file: "components/Card.tsx",
+    line: 12,
+    selector: "li > img",
+    sizes: { current: "33vw", proposed: "33vw", basis: "layout-formula" },
+    format: { current: "jpeg", best: "avif" },
+    bytes: { saved: 0, addedForSharpness: 0 },
+    rung: "measured-page",
+    notes: [],
+  };
+  const servedLine = (lines: string[]) => lines.find((l) => l.includes("KB/view ->"));
+
+  it("prints the served line with no est. when the saving is exact (sizes only)", () => {
+    const hint: Hint = { ...base, bytes: { saved: 50 * 1024, addedForSharpness: 0, sizes: 50 * 1024, quality: 0, served: 100 * 1024 } };
+    expect(servedLine(renderHint(hint, 1))).toBe("   served 100 KB/view -> 50 KB/view (-50%)");
+  });
+
+  it("adds est. to the served line when the saving has a quality part", () => {
+    const hint: Hint = { ...base, bytes: { saved: 50 * 1024, addedForSharpness: 0, sizes: 40 * 1024, quality: 10 * 1024, served: 100 * 1024 } };
+    expect(servedLine(renderHint(hint, 1))).toBe("   served 100 KB/view -> 50 KB/view (-50%) est.");
+  });
+
+  it("prints no served line when nothing is saved", () => {
+    const hint: Hint = { ...base, bytes: { saved: 0, addedForSharpness: 0, served: 100 * 1024 } };
+    expect(servedLine(renderHint(hint, 1))).toBeUndefined();
+  });
+
+  it("prints the keep line for a kept image", () => {
+    const hint: Hint = { ...base, keep: "well-compressed", format: { current: "jpeg", best: undefined }, bytes: { saved: 0, addedForSharpness: 0 } };
+    expect(renderHint(hint, 1)).toContain("   keep as is: already well compressed");
+  });
+
+  it("prints no keep line for an ordinary hint", () => {
+    expect(renderHint(base, 1).join("\n")).not.toMatch(/keep as is/);
+  });
+});
+
+describe("renderPage: the well-compressed count", () => {
+  const stats = { meanImageBytes: 1, exactPct: 0, exactEstPct: 0, fixablePct: 0, sharpnessKB: 0 };
+
+  it("prints the count of kept images", () => {
+    const kept = { ...record("a", { saved: 0 }), fix: { ...record("a").fix, keep: "well-compressed" as const } } as ImageRecord;
+    const lines = renderPage({ ...page([kept, record("b", { saved: 5000 })]), status: "ok", page: stats }, false, "x.json");
+    expect(lines).toContain("  1 image(s) already well compressed, kept as is");
+  });
+
+  it("prints no kept line when no image is kept", () => {
+    const lines = renderPage({ ...page([record("b", { saved: 5000 })]), status: "ok", page: stats }, false, "x.json");
+    expect(lines.some((l) => l.includes("already well compressed"))).toBe(false);
+  });
+});

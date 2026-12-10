@@ -126,7 +126,9 @@ export interface Hint {
   format?: { current?: string; best?: string };
   /** `saved` = sizes + resize + quality (see ImageFix.bytes). `resize` is set only for a plain image with no srcset. */
   /** `notShown`: the bytes a loaded-but-not-shown element spends per view. Not a saving (the lazy or removal fix is not measured). */
-  bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number };
+  bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number; served?: number };
+  /** Set when the file is already well compressed and kept as is (ImageFix.keep): no format or quality change is proposed. */
+  keep?: "well-compressed";
   /** The largest device px any viewport needs, for a URL whose width parameter is the target (see makeFileLine). */
   urlWidthPx?: number;
   /** A larger variant's bytes per view, an estimate, for a below-need image with no wider real file: shown, never counted. */
@@ -375,6 +377,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
     }
     if (record.fix.format !== undefined || served !== undefined) hint.format = { current: served, best: record.fix.format };
     if (record.fix.vector !== undefined) hint.vector = { ...record.fix.vector, servedPerView: Math.round(perViewBytesOf(record)) };
+    if (record.fix.keep !== undefined) hint.keep = record.fix.keep;
     if (record.fix.resizeEst === true) hint.resizeEst = true;
     if (record.hidden !== undefined) {
       hint.hidden = record.hidden;
@@ -810,6 +813,14 @@ export function renderHint(hint: Hint, rank: number): string[] {
       `   ${savesText(hint)}${animated ? " est." : ""}, +${hint.bytes.addedForSharpness > 0 ? saveKb(hint.bytes.addedForSharpness) : kb(hint.bytes.addedForSharpness)} sharpness${hint.sharpnessApprox === true ? " est." : ""} (separate)  rung ${animated ? "estimate" : hint.rung}`,
     );
   }
+  // The served bytes per view and what the file would weigh after the saving (the saving is estimated, when a quality part is in it).
+  if (hint.bytes.served !== undefined && hint.bytes.saved > 0) {
+    const served = hint.bytes.served;
+    const after = Math.max(0, served - hint.bytes.saved);
+    const pct = served > 0 ? Math.round((hint.bytes.saved / served) * 100) : 0;
+    lines.push(`   served ${kb(served)}/view -> ${kb(after)}/view (-${pct}%)${(hint.bytes.quality ?? 0) > 0 ? " est." : ""}`);
+  }
+  if (hint.keep === "well-compressed") lines.push("   keep as is: already well compressed");
   const make = makeFileLine(hint);
   if (make !== undefined) lines.push(`   ${make}`);
   if (hint.vector !== undefined && hint.vector.wins !== true) lines.push(...vector);

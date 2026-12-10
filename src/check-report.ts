@@ -166,7 +166,8 @@ export function fixGroupsOf(deep: PageResult[], qualities?: number[]): FixGroup[
     const sharp = group.hints.reduce((sum, h) => sum + h.bytes.addedForSharpness, 0) / 1024;
     const targets = group.hints.map((h) => h.quality?.target).filter((t): t is number => t !== undefined);
     const quality = group.hints.find((h) => h.quality !== undefined)?.quality;
-    const best = group.hints.map((h) => h.format?.best).find((f) => f !== undefined);
+    // A kept image (keep) has no format advice: its current format is not a recommendation, so it does not name the group's format.
+    const best = group.hints.filter((h) => h.keep === undefined).map((h) => h.format?.best).find((f) => f !== undefined);
     const current = group.hints.map((h) => h.sizes.current).find((s) => s !== undefined) ?? "none";
     const proposed = group.hints.map((h) => h.sizes.proposed).find((s) => s !== undefined) ?? "-";
     const perPage = (value: number) => value / pages.length;

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A quality re-encode that gains under 5% of the served bytes per view, or under 2 KB per view, is no longer claimed. The file is marked `keep as is: already well compressed`, and its sizes and resize savings stay.
+- A JPEG or PNG whose measured AVIF gain is under 5% keeps its format and gets the same keep line. The AVIF advice is dropped.
+- The page summary counts the kept images: `N image(s) already well compressed, kept as is`.
+
 ## 0.4.2 (2026-11-30)
 
 - The README, the agent skill and the package keywords describe imgtune as a page weight audit. Images are one check among many. No code changes.
