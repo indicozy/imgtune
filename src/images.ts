@@ -197,6 +197,12 @@ export interface ImageFix {
     current: number;
     qualityAssumed: boolean;
   };
+  /**
+   * The lossless AVIF target (JPEG/PNG only, format "avif"): the lowest AVIF quality that meets the bar, the max over the group's
+   * scored images, with the group and the sample count. It is not a quality of the served format, so it never enters
+   * `quality.perFormat` and is not snapped or capped by --qualities.
+   */
+  avif?: { quality: number; group: string; samples: number };
   format?: string;
   /**
    * An image on another site whose URL has no width parameter (`tunable.width` false, see vendorHostOf): the host serves its
@@ -778,6 +784,8 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
   const records: ImageRecord[] = [];
   // Quality targets per element (per served format, the max over its viewports), kept for the group rule.
   const targets = new Map<ImageRecord, Map<string, number>>();
+  // The AVIF target of a lossless record (JPEG/PNG), the max over its viewports (see fix.avif).
+  const avifTargets = new Map<ImageRecord, number>();
   for (const [key, members] of byKey) {
     // The record's reference copy is a measured one (not a skipped duplicate, a hidden copy or a copy with no file), so its width,
     // format and kind are the file's (val4 review 1): the reference viewport first, then any measured copy.
@@ -1072,6 +1080,10 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       if (saved > 0) record.evidence.notes.push(`third-party image on ${vendorHost} with no width parameter: the host serves the variants (saving counted, fix at the host)`);
     }
     targets.set(record, own);
+    if (lossless) {
+      const ownAvif = members.flatMap((m) => (m.qualityInfo?.avifTarget !== undefined ? [m.qualityInfo.avifTarget] : []));
+      if (ownAvif.length > 0) avifTargets.set(record, Math.max(...ownAvif));
+    }
     records.push(record);
   }
 
@@ -1105,11 +1117,25 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
       record.evidence.notes.push(`quality: max of ${entry.samples} scored image(s) in ${group}`);
     }
   }
+  // The lossless AVIF target: the max over the group's scored JPEG/PNG images, given to the lossless records of the group whose
+  // format advice is AVIF. It is a separate field, so the quality group rule above never sees it.
+  for (const [group, entry] of groups) {
+    const scored = entry.records.filter((r) => avifTargets.has(r));
+    if (scored.length === 0) continue;
+    const quality = Math.max(...scored.map((r) => avifTargets.get(r) ?? -Infinity));
+    for (const record of entry.records) {
+      if (record.fix.format !== "avif" || !losslessServed(record.current.format, false)) continue;
+      if (record.hidden?.shownIn.length === 0 || record.fix.vendor !== undefined) continue;
+      record.fix.avif = { quality, group, samples: scored.length };
+      record.evidence.notes.push(`quality: AVIF at quality ${quality}: max of ${scored.length} scored image(s) in ${group}`);
+    }
+  }
   // A quality saving needs a quality target: an image whose group has none keeps only its sizes saving (val4 react-dev 4). Its
-  // other bytes are not claimed as a re-encode the hint does not name.
+  // other bytes are not claimed as a re-encode the hint does not name. An AVIF target (fix.avif) is a target too.
   for (const record of records) {
     const quality = record.fix.bytes.quality ?? 0;
-    if (quality <= 0 || record.fix.quality !== undefined || record.kind === "css-background") continue;
+    const avifTarget = record.fix.avif !== undefined && record.fix.format === "avif";
+    if (quality <= 0 || record.fix.quality !== undefined || avifTarget || record.kind === "css-background") continue;
     record.fix.bytes.saved = Math.max(0, record.fix.bytes.saved - quality);
     record.fix.bytes.quality = 0;
     // The fields that name the saving follow it: the vendor line's saved bytes, and an AVIF format that was chosen for the saving.
@@ -1144,6 +1170,7 @@ export function keepIfWellCompressed(record: ImageRecord): boolean {
     record.fix.bytes.quality = 0;
     // No quality target is left for any consumer to print or count (hints.ts, qualities-cap.ts, check-report.ts).
     delete record.fix.quality;
+    delete record.fix.avif;
     // The fields that name the saving follow it: the vendor line's saved bytes, and a format that was chosen for the re-encode.
     if (record.fix.vendor !== undefined) record.fix.vendor.saved = record.fix.bytes.saved;
     if (record.fix.formatPending !== true && formatChanged) record.fix.format = record.current.format;

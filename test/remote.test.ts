@@ -710,6 +710,7 @@ describe("estimateQuality", () => {
     );
     expect(estimate?.format).toBe("avif");
     expect(estimate?.ratio[2]).toBe(1);
+    expect(estimate?.avifTarget).toBeUndefined();
   });
 
   it("takes the AVIF ratio from the first quality above the start that reaches the bar when the start does not", async () => {
@@ -723,6 +724,8 @@ describe("estimateQuality", () => {
     );
     // AVIF at 96 is 96 x 5 = 480 bytes against 1000 served: the start (90, 450 bytes) failed the bar, so it is not used.
     expect(estimate?.ratio[2]).toBeCloseTo(0.48, 10);
+    // The AVIF target is the quality the ratio was taken at (96), not the start quality that failed.
+    expect(estimate?.avifTarget).toBe(96);
   });
 
   it("keeps the ratio of 1 for WebP when the local encode at the current quality misses the bar", async () => {

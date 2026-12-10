@@ -128,6 +128,8 @@ export interface FixGroup {
   /** The resize part (a plain image with no srcset, est.): zero for any other fix. */
   resizeKBPerPage: number;
   qualityKBPerPage: number;
+  /** The lossless AVIF quality the format change is scored at (ImageFix.avif): the max over the group's hints. */
+  avif?: { quality: number };
   /** Sharpness bytes the fix adds per view (separate: never netted). */
   sharpnessKBPerPage: number;
   /** Some of the group's sharpness bytes are an upscale estimate. */
@@ -168,6 +170,7 @@ export function fixGroupsOf(deep: PageResult[], qualities?: number[]): FixGroup[
     const quality = group.hints.find((h) => h.quality !== undefined)?.quality;
     // A kept image (keep) has no format advice: its current format is not a recommendation, so it does not name the group's format.
     const best = group.hints.filter((h) => h.keep === undefined).map((h) => h.format?.best).find((f) => f !== undefined);
+    const avifQualities = group.hints.flatMap((h) => (h.avif !== undefined && h.keep === undefined && h.format?.best === "avif" ? [h.avif.quality] : []));
     const current = group.hints.map((h) => h.sizes.current).find((s) => s !== undefined) ?? "none";
     const proposed = group.hints.map((h) => h.sizes.proposed).find((s) => s !== undefined) ?? "-";
     const perPage = (value: number) => value / pages.length;
@@ -182,6 +185,7 @@ export function fixGroupsOf(deep: PageResult[], qualities?: number[]): FixGroup[
       basis: first.sizes.basis,
       srcset: groupSrcsetOf(group),
       format: best !== undefined && best !== first.format?.current ? best : undefined,
+      ...(avifQualities.length > 0 ? { avif: { quality: Math.max(...avifQualities) } } : {}),
       ...(quality !== undefined
         ? {
             quality: {
@@ -230,7 +234,7 @@ function fixLines(fix: FixGroup, rank: number): string[] {
   const where2 = `${fix.pages.length} page(s), ${fix.images} image(s), loader ${mdText(fix.loader)}${source}`;
   return [
     `${rank}. ${where}`,
-    `   ${sizes}; ${quality}${fix.format ? `; format -> ${mdText(fix.format)}` : ""}`,
+    `   ${sizes}; ${quality}${fix.format ? `; format -> ${mdText(fix.format)}${fix.avif !== undefined ? ` at quality ${fix.avif.quality}` : ""}` : ""}`,
     `   ${saving}; sharpness +${kb(fix.sharpnessKBPerPage)} KB${fix.sharpnessApprox === true ? " est." : ""} (separate)`,
     `   ${where2}: ${fix.pages.slice(0, 3).map((u) => mdCode(pathOf(u))).join(", ")}${fix.pages.length > 3 ? ` and ${fix.pages.length - 3} more` : ""}`,
   ];

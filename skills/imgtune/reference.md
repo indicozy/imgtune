@@ -300,6 +300,7 @@ A hint's `served ... -> ... (-N%)` line shows the bytes per view the file serves
 
 - A quality re-encode that gains under 5% of the served bytes per view, or under 2 KB per view, is not claimed. Its quality part is dropped, and a format change chosen for it goes back to the current format.
 - A JPEG or PNG whose measured AVIF gain is under 5% keeps its format. The AVIF advice is dropped.
+- A JPEG or PNG with a measured AVIF gain of 5% or more gets the format advice and a quality target: `format jpeg -> avif at quality N (max of S, group)`. N is the lowest AVIF quality that meets the bar. For a group, it is the highest such quality among the group's scored images. The make-it line names the same quality. AVIF has its own quality scale, so `--qualities` and `images.qualities` do not snap or cap it. Estimates cached before this version have no AVIF target. They get one only when measured again.
 - Both cases print `keep as is: already well compressed`. Their sizes and resize savings stay. The page summary counts them: `N image(s) already well compressed, kept as is`.
 
 ## Recheck output

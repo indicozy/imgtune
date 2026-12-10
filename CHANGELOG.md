@@ -5,6 +5,7 @@
 - A quality re-encode that gains under 5% of the served bytes per view, or under 2 KB per view, is no longer claimed. The file is marked `keep as is: already well compressed`, and its sizes and resize savings stay.
 - A JPEG or PNG whose measured AVIF gain is under 5% keeps its format and gets the same keep line. The AVIF advice is dropped.
 - The page summary counts the kept images: `N image(s) already well compressed, kept as is`.
+- A JPEG or PNG hint with an AVIF target names the AVIF quality on the format line and on the make-it line, as in `format jpeg -> avif at quality N`. Estimates cached before this version are measured again once. Their hints get the target then.
 
 ## 0.4.2 (2026-11-30)
 

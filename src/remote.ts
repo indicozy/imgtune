@@ -144,6 +144,8 @@ export interface QualityInfo {
   qualityAssumed: boolean;
   target?: number;
   format?: string;
+  /** JPEG/PNG only: the lowest AVIF quality that meets the bar (see QualityEstimate.avifTarget). */
+  avifTarget?: number;
   sampled: boolean;
   sweep?: "skipped-small";
 }
@@ -1027,6 +1029,8 @@ export interface QualityEstimate {
   target?: number;
   /** Set when the file is JPEG or PNG: the AVIF the ratio is for. */
   format?: "avif";
+  /** Set when the file is JPEG or PNG and an AVIF meets the bar: the lowest AVIF quality that does (AVIF's own scale). */
+  avifTarget?: number;
 }
 
 const clampQuality = (q: number): number => Math.min(100, Math.max(1, Math.round(q)));
@@ -1101,19 +1105,24 @@ function memoized<T>(fn: (q: number) => Promise<T>): (q: number) => Promise<T> {
   };
 }
 
-/** The bytes of the AVIF that meets `bar`, or undefined when none from FORMAT_START_QUALITY up to 100 does. */
-async function avifBytesAtBar(reference: RawImage, bar: number, enc: typeof encode, score: Scorer): Promise<number | undefined> {
+/** The bytes and the AVIF quality of the AVIF that meets `bar`, or undefined when none from FORMAT_START_QUALITY up to 100 does. */
+async function avifBytesAtBar(
+  reference: RawImage,
+  bar: number,
+  enc: typeof encode,
+  score: Scorer,
+): Promise<{ bytes: number; quality: number } | undefined> {
   const passing = async (q: number) => {
     const out = await enc(reference, "avif", q, "cdn");
-    return (await score(reference, out.decoded)) >= bar ? out.bytes : undefined;
+    return (await score(reference, out.decoded)) >= bar ? { bytes: out.bytes, quality: q } : undefined;
   };
   // The bisection returns its start when the start fails, so the result is checked before it is taken.
   const best = await minPassingQuality(reference, "avif", FORMAT_START_QUALITY, "cdn", bar, SCAN_TOLERANCE, { encode: enc, score });
   const atBest = await passing(best);
   if (atBest !== undefined) return atBest;
   for (let q = FORMAT_START_QUALITY + 2; q <= 100; q += 2) {
-    const bytes = await passing(q);
-    if (bytes !== undefined) return bytes;
+    const found = await passing(q);
+    if (found !== undefined) return found;
   }
   return undefined;
 }
@@ -1196,12 +1205,14 @@ export async function estimateQuality(input: QualityInput, deltas: number[], dep
   if (lossless === "jpeg" || lossless === "png") {
     const servedRaw = await measure("decode: served", () => decodeRaw(input.served, { width: reference.width, height: reference.height }));
     const ownScore = await score(reference, servedRaw);
+    let avifTarget: number | undefined;
     for (const delta of deltas) {
       const bar = Math.max(SCAN_THRESHOLD, ownScore - delta);
-      const avifBytes = await measure("avif bar search", () => avifBytesAtBar(reference, bar, enc, score));
-      ratio[delta] = avifBytes !== undefined && input.bytes > 0 ? Math.min(1, avifBytes / input.bytes) : 1;
+      const avif = await measure("avif bar search", () => avifBytesAtBar(reference, bar, enc, score));
+      ratio[delta] = avif !== undefined && input.bytes > 0 ? Math.min(1, avif.bytes / input.bytes) : 1;
+      if (delta === deltas[0] && avif) avifTarget = avif.quality;
     }
-    return { ratio, format: "avif" };
+    return { ratio, format: "avif", avifTarget };
   }
 
   return undefined;
@@ -3779,6 +3790,9 @@ async function estimateQualities(ctx: AnalysisContext, all: Instance[], refName:
     // (val4 review 1): without it the group estimate's saving is booked as a quality saving with no quality to name.
     const targets = samples.map((m) => outcomeOf.get(m)?.info?.target).filter((t): t is number => t !== undefined);
     const groupTarget = targets.length > 0 ? Math.max(...targets) : undefined;
+    // The group's AVIF target, the same way: the highest AVIF quality its samples needed to meet the bar.
+    const avifTargets = samples.map((m) => outcomeOf.get(m)?.info?.avifTarget).filter((t): t is number => t !== undefined);
+    const groupAvif = avifTargets.length > 0 ? Math.max(...avifTargets) : undefined;
     for (const member of members) {
       if (member.qualityRatio || !referenceUrl(member.url, ctx.pageUrl)) continue;
       const mark = sweepMark(member);
@@ -3788,7 +3802,14 @@ async function estimateQualities(ctx: AnalysisContext, all: Instance[], refName:
       if (group2 !== undefined) {
         member.qualityRatio = ctx.aggressive && group4 !== undefined ? { [SCAN_DELTA]: group2, [SCAN_AGGRESSIVE_DELTA]: group4 } : { [SCAN_DELTA]: group2 };
       }
-      member.qualityInfo = { current: current.quality, qualityAssumed: current.assumed, sampled: false, ...mark, ...(group2 !== undefined && groupTarget !== undefined ? { target: groupTarget } : {}) };
+      member.qualityInfo = {
+        current: current.quality,
+        qualityAssumed: current.assumed,
+        sampled: false,
+        ...mark,
+        ...(group2 !== undefined && groupTarget !== undefined ? { target: groupTarget } : {}),
+        ...(group2 !== undefined && groupAvif !== undefined ? { avifTarget: groupAvif } : {}),
+      };
     }
   }
 }
@@ -3798,6 +3819,9 @@ async function estimateQualities(ctx: AnalysisContext, all: Instance[], refName:
  * its content), the width, the scorer and the encoder, the current quality and the deltas, with the tool version.
  */
 export function qualityJobKey(original: string, right: NonNullable<Instance["right"]>, scorerId: string, current: number, deltas: number[]): string {
+  // A JPEG or PNG estimate also carries the AVIF target (QualityEstimate.avifTarget), which estimates cached before it lack. The tag
+  // makes only those entries miss; the cache version stays, so WebP and AVIF estimates keep their keys.
+  const lossless = right.format === "jpeg" || right.format === "png";
   return [
     "quality",
     original,
@@ -3809,6 +3833,7 @@ export function qualityJobKey(original: string, right: NonNullable<Instance["rig
     `bytes ${right.bytes}`,
     `q${current}`,
     `deltas ${deltas.join(",")}`,
+    ...(lossless ? ["avif-target-1"] : []),
     `imgtune ${IMGTUNE_VERSION}`,
     `cache ${CACHE_VERSION}`,
   ].join("|");
@@ -3845,7 +3870,14 @@ async function sampleQuality(ctx: AnalysisContext, member: Instance): Promise<{ 
   if (!estimate) return undefined;
   return {
     ratio: { ...estimate.ratio },
-    info: { current: current.quality, qualityAssumed: current.assumed, target: estimate.target, format: estimate.format, sampled: true },
+    info: {
+      current: current.quality,
+      qualityAssumed: current.assumed,
+      target: estimate.target,
+      format: estimate.format,
+      avifTarget: estimate.avifTarget,
+      sampled: true,
+    },
   };
 }
 

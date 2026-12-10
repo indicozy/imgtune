@@ -207,6 +207,14 @@ describe("renderHint and renderHints", () => {
     expect(lines[4]).toBe("   make it (sharp): npx sharp-cli -i <source file> -o <name>.avif");
   });
 
+  it("names the AVIF target quality on the format line of a JPEG, and adds no quality part for it", () => {
+    const withTarget: Hint = { ...hint, quality: undefined, avif: { quality: 62, group: "ProductCard", samples: 2 } };
+    const lines = renderHint(withTarget, 1);
+    expect(lines[1]).toBe("   sizes 33vw -> calc((100vw - 24px - 8px) / 2) (layout-formula)");
+    expect(lines[2]).toBe("   format jpeg -> avif at quality 62 (max of 2, ProductCard)");
+    expect(lines.join("\n")).not.toMatch(/quality \d+ ->/);
+  });
+
   it("prints a format only when it changes: an image already in the best format has no format part", () => {
     const already: Hint = { ...hint, format: { current: "avif", best: "avif" } };
     expect(renderHint(already, 1).join("\n")).not.toMatch(/format avif/);
@@ -1606,6 +1614,19 @@ describe("makeFileLine: how the agent makes a new file (val3 bug 4)", () => {
     expect(makeFileLine({ ...base, format: { current: "avif", best: "avif" } })).toBeUndefined();
     expect(makeFileLine({ ...base, format: { current: "jpeg", best: "avif" }, formatNote: "format handled by next/image (f_auto)" })).toBeUndefined();
     expect(makeFileLine({ ...base, vendor: { host: "cdn.vendor.example", saved: 1 }, format: { current: "jpeg", best: "avif" } })).toBeUndefined();
+  });
+
+  it("names the AVIF quality when the hint has an AVIF target, beside the format", () => {
+    const avif = { quality: 62, group: "hero", samples: 2 };
+    const line = makeFileLine({ ...base, srcset: { widths: [640], largest: 640 }, format: { current: "jpeg", best: "avif" }, avif });
+    expect(line).toBe(
+      "make it (sharp, one file per width): npx sharp-cli -i <the file the page serves> -o <name>-640w.avif --quality 62 resize 640",
+    );
+    expect(makeFileLine({ ...base, format: { current: "jpeg", best: "avif" }, avif })).toBe(
+      "make it (sharp): npx sharp-cli -i <the file the page serves> -o <name>.avif --quality 62",
+    );
+    // No new AVIF file, no quality to name.
+    expect(makeFileLine({ ...base, format: { current: "avif", best: "avif" }, avif })).toBeUndefined();
   });
 });
 

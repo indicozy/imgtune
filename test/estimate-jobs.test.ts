@@ -49,6 +49,19 @@ describe("qualityJobKey (the key of a quality sample)", () => {
     expect(key({ deltas: [2, 4] })).not.toBe(base);
     expect(key({ scorer: "gpu:RTX" })).not.toBe(base);
   });
+
+  it("adds the AVIF target tag only for a JPEG or PNG served file, so older WebP and AVIF estimates keep their keys", () => {
+    // The 12 segments the key had before the tag: quality, original, width, scorer, encoder, served, format, bytes, quality, deltas, tool, cache.
+    const jpeg = key({ format: "jpeg" });
+    expect(jpeg).toContain("|avif-target-1|");
+    expect(jpeg.split("|")).toHaveLength(13);
+    expect(jpeg.replace("|avif-target-1", "")).not.toBe(jpeg);
+    expect(key({ format: "png" })).toContain("|avif-target-1|");
+    for (const format of ["webp", "avif"]) {
+      expect(key({ format })).not.toContain("avif-target");
+      expect(key({ format }).split("|")).toHaveLength(12);
+    }
+  });
 });
 
 describe("EstimateRegistry", () => {

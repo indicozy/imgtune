@@ -44,6 +44,13 @@ describe("keepIfWellCompressed, case 1: a small quality gain", () => {
     expect(r.fix.format).toBe("jpeg");
   });
 
+  it("drops the AVIF target with the quality part it was scored for", () => {
+    const r = record({ sizes: 10_000, quality: 4_999, format: "avif", fixQuality: true });
+    r.fix.avif = { quality: 62, group: "g", samples: 1 };
+    expect(keepIfWellCompressed(r)).toBe(true);
+    expect(r.fix.avif).toBeUndefined();
+  });
+
   it("does not keep the file just over the threshold (5 000 B of quality)", () => {
     const r = record({ sizes: 10_000, quality: 5_000, format: "avif", fixQuality: true });
     expect(keepIfWellCompressed(r)).toBe(false);

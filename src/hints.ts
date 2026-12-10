@@ -124,6 +124,11 @@ export interface Hint {
     void?: boolean;
   };
   format?: { current?: string; best?: string };
+  /**
+   * The lossless AVIF target (ImageFix.avif): the AVIF quality the format change is scored at. It is not a quality of the served
+   * format, so it is never snapped to --qualities nor capped by images.qualities, and it is not in the quality target.
+   */
+  avif?: { quality: number; group: string; samples: number };
   /** `saved` = sizes + resize + quality (see ImageFix.bytes). `resize` is set only for a plain image with no srcset. */
   /** `notShown`: the bytes a loaded-but-not-shown element spends per view. Not a saving (the lazy or removal fix is not measured). */
   bytes: { saved: number; addedForSharpness: number; sizes?: number; quality?: number; resize?: number; notShown?: number; served?: number };
@@ -376,6 +381,7 @@ export function hintsOf(result: PageResult, qualities?: number[], plan?: Quality
       hint.quality = quality;
     }
     if (record.fix.format !== undefined || served !== undefined) hint.format = { current: served, best: record.fix.format };
+    if (record.fix.avif !== undefined && record.fix.format === "avif") hint.avif = { ...record.fix.avif };
     if (record.fix.vector !== undefined) hint.vector = { ...record.fix.vector, servedPerView: Math.round(perViewBytesOf(record)) };
     if (record.fix.keep !== undefined) hint.keep = record.fix.keep;
     if (record.fix.resizeEst === true) hint.resizeEst = true;
@@ -796,7 +802,9 @@ export function renderHint(hint: Hint, rank: number): string[] {
   // The format only when it changes: a format that already is the best one is no recommendation, so it is not printed.
   if (hint.format) {
     const changed = Boolean(hint.format.best) && hint.format.best !== hint.format.current;
-    if (changed) parts.push(`format ${hint.format.current ?? "?"} -> ${hint.format.best}${hint.formatNote !== undefined ? ` (${safeText(hint.formatNote)})` : ""}`);
+    const avif = changed && hint.avif !== undefined && hint.format.best === "avif" ? hint.avif : undefined;
+    const avifPart = avif !== undefined ? ` at quality ${avif.quality} (max of ${avif.samples}, ${safeText(avif.group)})` : "";
+    if (changed) parts.push(`format ${hint.format.current ?? "?"} -> ${hint.format.best}${avifPart}${hint.formatNote !== undefined ? ` (${safeText(hint.formatNote)})` : ""}`);
     else if (hint.formatNote !== undefined) parts.push(`(${safeText(hint.formatNote)})`);
   }
   if (parts.length > 0) lines.push(`   ${parts.join("  ")}`);
@@ -868,6 +876,16 @@ export function morePixelsAdvice(framework: Hint["framework"], base?: { width: n
  * when the hint asks for no new file (a vendor image, or a format already in use with no variants).
  */
 export function makeFileLine(hint: Hint): string | undefined {
+  // The AVIF quality is a setting of the new file: a sharp command gets `--quality N` (sharp-cli), any other make-it line names it
+  // beside the format, as the format line does.
+  const avifQuality = hint.avif !== undefined && hint.format?.best === "avif" && hint.format.best !== hint.format.current ? hint.avif.quality : undefined;
+  const line = makeFileLineOf(hint, avifQuality);
+  if (line === undefined || avifQuality === undefined || line.includes("npx sharp-cli")) return line;
+  return `${line}; AVIF quality ${avifQuality}`;
+}
+
+function makeFileLineOf(hint: Hint, avifQuality: number | undefined): string | undefined {
+  const qualityFlag = avifQuality !== undefined ? ` --quality ${avifQuality}` : "";
   if (hint.vendor !== undefined) return undefined;
   const widths = hint.srcset?.widths ?? [];
   const best = hint.format?.best !== undefined && hint.format.best !== hint.format.current && hint.formatNote === undefined ? hint.format.best : undefined;
@@ -906,10 +924,10 @@ export function makeFileLine(hint: Hint): string | undefined {
   }
   const input = hint.src !== undefined ? "<the file the page serves>" : "<source file>";
   if (widths.length > 0) {
-    const steps = widths.map((w) => `npx sharp-cli -i ${input} -o <name>-${w}w.${ext} resize ${w}`).join("; ");
+    const steps = widths.map((w) => `npx sharp-cli -i ${input} -o <name>-${w}w.${ext}${qualityFlag} resize ${w}`).join("; ");
     return `make it (sharp, one file per width): ${steps}`;
   }
-  return `make it (sharp): npx sharp-cli -i ${input} -o <name>.${ext}`;
+  return `make it (sharp): npx sharp-cli -i ${input} -o <name>.${ext}${qualityFlag}`;
 }
 
 /** Whether a URL carries the query parameter (an unparsable URL has none). */
