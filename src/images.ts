@@ -1142,6 +1142,8 @@ export function keepIfWellCompressed(record: ImageRecord): boolean {
     if (quality >= Math.max(ESTIMATE_MIN_SAVING_BYTES, KEEP_MIN_QUALITY_SHARE * served)) return false;
     record.fix.bytes.saved = Math.max(0, record.fix.bytes.saved - quality);
     record.fix.bytes.quality = 0;
+    // No quality target is left for any consumer to print or count (hints.ts, qualities-cap.ts, check-report.ts).
+    delete record.fix.quality;
     // The fields that name the saving follow it: the vendor line's saved bytes, and a format that was chosen for the re-encode.
     if (record.fix.vendor !== undefined) record.fix.vendor.saved = record.fix.bytes.saved;
     if (record.fix.formatPending !== true && formatChanged) record.fix.format = record.current.format;

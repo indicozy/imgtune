@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hasFix, searchHintsOf, type ImageRecord } from "../src/images.js";
+import { hasFix, keepIfWellCompressed, searchHintsOf, type ImageRecord } from "../src/images.js";
 import {
   callerMapOf,
   combinedSizes,
@@ -1895,6 +1895,21 @@ describe("renderHint: the served line and the keep line", () => {
 
   it("prints no keep line for an ordinary hint", () => {
     expect(renderHint(base, 1).join("\n")).not.toMatch(/keep as is/);
+  });
+});
+
+describe("hintsOf: a kept re-encode has no quality target", () => {
+  it("drops fix.quality when keepIfWellCompressed withdraws the quality bytes", () => {
+    const r = record("a", { saved: 9000 });
+    r.current.format = "jpeg";
+    r.fix.format = "avif";
+    r.fix.bytes = { saved: 9000, addedForSharpness: 0, sizes: 4000, quality: 1000, served: 100_000 };
+    r.fix.quality = { perFormat: { jpeg: 80 }, groupRule: "max-of-targets", group: "Card", samples: 8, current: 90, qualityAssumed: false };
+    expect(keepIfWellCompressed(r)).toBe(true);
+    const [hint] = hintsOf(page([r]));
+    expect(hint.keep).toBe("well-compressed");
+    expect(hint.quality).toBeUndefined();
+    expect(renderHint(hint, 1).join("\n")).not.toMatch(/quality \d+ -> \d+|q\d+ -> \d+/);
   });
 });
 
