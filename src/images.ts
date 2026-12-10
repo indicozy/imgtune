@@ -952,7 +952,10 @@ export function buildImageRecords(input: BuildInput): ImageRecord[] {
     if (member.cdnQuality !== undefined) fix.cdnQuality = { ...member.cdnQuality };
     if (member.formatAuto === true && lossless) fix.formatHandled = true;
     // The AVIF ratio measured on the lossless members (remote.ts estimateQualities): the keep-as-is gate reads it, not the quality target.
-    const avifRatios = members.flatMap((m) => (lossless && m.qualityRatio?.[SCAN_DELTA] !== undefined ? [m.qualityRatio[SCAN_DELTA]] : []));
+    // Only a member whose ratio came from the AVIF branch counts (avifTarget set): a JPEG served as WebP re-encodes to WebP/JPEG, not AVIF.
+    const avifRatios = members.flatMap((m) =>
+      lossless && m.qualityInfo?.avifTarget !== undefined && m.qualityRatio?.[SCAN_DELTA] !== undefined ? [m.qualityRatio[SCAN_DELTA]] : [],
+    );
     if (avifRatios.length > 0) {
       const sorted = [...avifRatios].sort((a, b) => a - b);
       const mid = sorted.length >> 1;

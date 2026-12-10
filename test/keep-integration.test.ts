@@ -100,3 +100,38 @@ describe("keep-as-is at record level: a CSS background keeps its AVIF advice", (
     expect(record.fix.keep).toBeUndefined();
   });
 });
+
+describe("avifRatio: only a member whose ratio came from the AVIF branch counts", () => {
+  // A JPEG-served member sampled through the WebP/AVIF re-quality branch: its ratio is a JPEG re-encode ratio, and it has no avifTarget.
+  const SRC = "https://example.test/grid.webp";
+  const member = (viewport: Viewport, withAvifTarget: boolean): Instance => {
+    const inst = plain(viewport, 190, SRC, 300, 0.97) as unknown as Instance & { qualityInfo?: unknown };
+    inst.qualityInfo = { current: 80, qualityAssumed: false, sampled: true, ...(withAvifTarget ? { avifTarget: 60 } : {}) };
+    return inst;
+  };
+  const build = (withAvifTarget: boolean) => {
+    const instances = [DESK_1X, DESK].map((viewport) => member(viewport, withAvifTarget));
+    const observations = [DESK_1X, DESK].map((viewport) => ({ viewport, responses: new Map(), images: [], load: "fresh", blocked: false, blockedRequests: 0, nextjs: false }));
+    const [record] = buildImageRecords({
+      pageUrl: PAGE,
+      observations: observations as never[],
+      instances,
+      refName: "desk-1x",
+      resolved: new Map(),
+      currentQuality: () => ({ quality: 75, assumed: true }),
+      nextjs: false,
+    });
+    return record;
+  };
+
+  it("sets no avifRatio and no keep for a JPEG member with a ratio but no avifTarget", () => {
+    const record = build(false);
+    expect(record.fix.avifRatio).toBeUndefined();
+    expect(record.fix.keep).toBeUndefined();
+  });
+
+  it("sets avifRatio from the same member when it carries an avifTarget (control)", () => {
+    const record = build(true);
+    expect(record.fix.avifRatio).toBeCloseTo(0.97, 5);
+  });
+});
